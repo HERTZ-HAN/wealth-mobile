@@ -2,7 +2,7 @@ name: 自动采集公开行情并发布手机版 PWA
 
 on:
   schedule:
-    # UTC 时间：美股常规收盘确认后 + 北京时间工作日 10:30 场内 ETF 补查
+    # UTC 时间：美股常规收盘确认后 + 北京时间工作日 10:35 / 15:15 场内 ETF 补查
     - cron: "35 21 * * 1-5"   # 北京时间次日 05:35（夏令时收盘后）
     - cron: "35 22 * * 1-5"   # 北京时间次日 06:35（冬令时收盘后）
     - cron: "35 2 * * 1-5"    # 北京时间工作日 10:35（A 股开盘一小时 ETF 溢价核验）
@@ -27,11 +27,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  update-and-deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
@@ -76,6 +73,13 @@ jobs:
         with:
           path: "./public"
 
-      - name: 部署上线
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 部署上线至 GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
