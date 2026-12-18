@@ -75,9 +75,10 @@ body.wm-mobile-app textarea {
   font-size: 16px;
 }
 
-/* 隐藏原桌面端冗余顶部、中间重复 Tab 栏与仅限 Mac 18766 的桌面哨兵按钮 */
+/* 隐藏原桌面端冗余顶部、中间重复 Tab 栏、桌面滚屏浮窗与仅限 Mac 18766 的桌面哨兵按钮 */
 body.wm-mobile-app .topbar,
 body.wm-mobile-app .workspace-tabs-bar,
+body.wm-mobile-app .v2-quick-dock,
 body.wm-mobile-app #semi-jump-alerts-btn {
   display: none !important;
 }

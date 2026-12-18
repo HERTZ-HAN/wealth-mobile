@@ -7,8 +7,8 @@
  *   严格网络优先（Network-First），离线时优雅回退本地缓存；
  * - 绝不触碰或缓存任何解密后的明文数据。
  */
-const CACHE_NAME = "wealth-mobile-shell-v1.0.3";
-const DATA_CACHE = "wealth-mobile-data-v1.0.3";
+const CACHE_NAME = "wealth-mobile-shell-v1.0.4";
+const DATA_CACHE = "wealth-mobile-data-v1.0.4";
 
 const SHELL_ASSETS = [
   "./",
