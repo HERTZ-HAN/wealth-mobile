@@ -1,14 +1,12 @@
 "use strict";
 
 /**
- * 财富手机APP · Service Worker
- * - App Shell（HTML/CSS/JS/图标）：缓存优先并后台静默更新，二次打开秒开；
- * - 动态公开数据（data/snapshot-public.js, analogs-public.js, vault.enc.json）：
- *   严格网络优先（Network-First），离线时优雅回退本地缓存；
- * - 绝不触碰或缓存任何解密后的明文数据。
+ * 财富手机APP V2 · 极速轻量 Service Worker
+ * - App Shell（1 个 CSS + 3 个核心 JS + 图标）缓存秒开；
+ * - 公开行情快照与密文保险箱严格网络优先（Network-First），断网回退缓存。
  */
-const CACHE_NAME = "wealth-mobile-shell-v1.0.4";
-const DATA_CACHE = "wealth-mobile-data-v1.0.4";
+const CACHE_NAME = "wealth-mobile-v2-shell-20261218";
+const DATA_CACHE = "wealth-mobile-v2-data-20261218";
 
 const SHELL_ASSETS = [
   "./",
@@ -17,25 +15,10 @@ const SHELL_ASSETS = [
   "./icons/icon-180.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
-  "./css/mobile-app.css",
-  "./css/vendor/wealth-guide.css",
-  "./css/vendor/financing-workflow.css",
-  "./css/vendor/v2-dashboard.css",
-  "./css/vendor/v2-charts.css",
-  "./css/vendor/v3-backtest.css",
-  "./css/vendor/v2-research.css",
-  "./css/vendor/v2-ledger.css",
-  "./css/vendor/v2-margin.css",
-  "./css/vendor/v2-analogs.css",
-  "./css/vendor/v2-semi.css",
-  "./css/vendor/v2-qqqm.css",
-  "./css/vendor/v2-montecarlo.css",
-  "./css/vendor/v2-technicals.css",
-  "./css/vendor/v2-ic-memo.css",
-  "./css/vendor/v2-command-palette.css",
-  "./css/vendor/v2-ambient.css",
+  "./css/mobile-v2.css",
   "./js/vault-core.js",
-  "./js/mobile-shell.js",
+  "./js/mobile-charts.js",
+  "./js/mobile-app-v2.js",
 ];
 
 self.addEventListener("install", (event) => {
@@ -64,9 +47,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  const isDynamicData = url.pathname.includes("/data/");
-  if (isDynamicData) {
-    // 公开行情快照与密文包：网络优先，确保实时；断网回退缓存
+  if (url.pathname.includes("/data/")) {
     const cacheKey = new Request(url.origin + url.pathname);
     event.respondWith(
       fetch(req, { cache: "no-store" })
@@ -82,7 +63,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // App Shell & 静态页面：Stale-While-Revalidate
   event.respondWith(
     caches.match(req).then((cached) => {
       const networkFetch = fetch(req)

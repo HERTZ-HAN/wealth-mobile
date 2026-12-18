@@ -40,15 +40,15 @@
       "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "QQQM 建仓",
-      "short_name": "建仓",
-      "url": "./#tab-qqqm",
+      "name": "行情与横屏图",
+      "short_name": "行情",
+      "url": "./#tab-market",
       "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "半导体信号灯",
-      "short_name": "半导体",
-      "url": "./#tab-semi",
+      "name": "策略执行",
+      "short_name": "策略",
+      "url": "./#tab-strategy",
       "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
