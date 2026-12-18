@@ -1,0 +1,1414 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>投行股市点位预测准吗？历史回测审计与 2027 年标普 500 / QQQ / 半导体全景拆解</title>
+<style>
+:root {
+  color-scheme: light;
+  --paper: #F5F5F7;
+  --surface: #FFFFFF;
+  --band: #EEF2F1;
+  --topbar-bg: rgba(245, 245, 247, 0.86);
+  --ink: #11181C;
+  --ink2: #3A474E;
+  --mute: #64748B;
+  --hair: rgba(17, 24, 28, 0.12);
+  --accent: #0C635B;
+  --accent-text: #084C46;
+  --accent-bg: rgba(12, 99, 91, 0.10);
+  --blue: #1D4ED8;
+  --blue-bg: rgba(29, 78, 216, 0.10);
+  --red: #DC2626;
+  --red-text: #B91C1C;
+  --red-bg: rgba(220, 38, 38, 0.10);
+  --green: #15803D;
+  --green-bg: rgba(21, 128, 61, 0.10);
+  --warn-text: #B45309;
+  --warn-bg: rgba(180, 83, 9, 0.12);
+  --shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0C1012;
+  --surface: #151C20;
+  --band: #12191D;
+  --topbar-bg: rgba(12, 16, 18, 0.86);
+  --ink: #F1F5F7;
+  --ink2: #C5D1D6;
+  --mute: #8A99A0;
+  --hair: rgba(255, 255, 255, 0.12);
+  --accent: #2DD4BF;
+  --accent-text: #5EEAD4;
+  --accent-bg: rgba(45, 212, 191, 0.14);
+  --blue: #60A5FA;
+  --blue-bg: rgba(96, 165, 250, 0.14);
+  --red: #F87171;
+  --red-text: #FCA5A5;
+  --red-bg: rgba(248, 113, 113, 0.15);
+  --green: #4ADE80;
+  --green-bg: rgba(74, 222, 128, 0.14);
+  --warn-text: #FBBF24;
+  --warn-bg: rgba(251, 191, 36, 0.15);
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html {
+  font-size: 16px;
+  scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+  line-height: 1.72;
+  color: var(--ink);
+  background: var(--paper);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+a:hover { color: var(--ink); }
+
+code {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  font-size: 0.88em;
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+/* Sticky Top Navigation */
+nav.topnav {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: var(--topbar-bg);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--hair);
+  padding: 11px clamp(18px, 5vw, 84px);
+}
+
+.nav-inner {
+  max-width: 1220px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+
+.nav-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.nav-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  color: var(--ink2);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.nav-back:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.nav-back.sister {
+  background: var(--accent-bg);
+  border-color: transparent;
+  color: var(--accent-text);
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.nav-links a {
+  text-decoration: none;
+  color: var(--mute);
+  font-weight: 500;
+}
+
+.nav-links a:hover { color: var(--accent-text); }
+
+.theme-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  color: var(--ink2);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.theme-toggle:hover { border-color: var(--accent); color: var(--accent-text); }
+
+main {
+  padding: 44px clamp(18px, 5vw, 84px) 96px;
+}
+
+.wrap { max-width: 1220px; margin: 0 auto; }
+.measure { max-width: 78ch; }
+
+/* Hero */
+header.hero {
+  padding-bottom: 34px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  margin-bottom: 14px;
+}
+
+h1 {
+  font-size: clamp(28px, 3.6vw, 44px);
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  max-width: 28ch;
+  color: var(--ink);
+}
+
+.deck {
+  margin-top: 16px;
+  font-size: 16px;
+  line-height: 1.74;
+  color: var(--ink2);
+  max-width: 82ch;
+}
+
+.meta-note {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--mute);
+  max-width: 88ch;
+}
+
+/* KPI Strip */
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+  margin-top: 26px;
+  padding-top: 22px;
+  border-top: 1px solid var(--hair);
+}
+
+.kpi-item {
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-shadow: var(--shadow);
+}
+
+.kpi-num {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  font-size: clamp(22px, 2.5vw, 30px);
+  font-weight: 750;
+  line-height: 1.15;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-num.danger { color: var(--red-text); }
+.kpi-num.warn { color: var(--warn-text); }
+.kpi-num.blue { color: var(--blue); }
+
+.kpi-label {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.kpi-sub {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+
+/* Sections */
+.sec {
+  margin-top: 60px;
+  scroll-margin-top: 76px;
+}
+
+.sec-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-text);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+h2 {
+  font-size: clamp(21px, 2.3vw, 27px);
+  font-weight: 750;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  margin-bottom: 14px;
+}
+
+h3 {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+
+p {
+  font-size: 15px;
+  color: var(--ink2);
+  margin-bottom: 13px;
+}
+
+p:last-child { margin-bottom: 0; }
+strong { color: var(--ink); font-weight: 650; }
+
+/* Band */
+.band {
+  margin-top: 48px;
+  margin-left: calc(-1 * clamp(18px, 5vw, 84px));
+  margin-right: calc(-1 * clamp(18px, 5vw, 84px));
+  padding: 46px clamp(18px, 5vw, 84px);
+  background: var(--band);
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+  scroll-margin-top: 64px;
+}
+
+/* Grids & Cards */
+.two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: 18px;
+}
+
+.three-col {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  margin-top: 18px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: 16px;
+  padding: 22px 24px;
+  box-shadow: var(--shadow);
+}
+
+.card.accent-top { border-top: 3px solid var(--accent); }
+.card.red-top { border-top: 3px solid var(--red); }
+.card.warn-top { border-top: 3px solid var(--warn-text); }
+.card.blue-top { border-top: 3px solid var(--blue); }
+
+.callout {
+  border-radius: 12px;
+  padding: 16px 20px;
+  margin: 20px 0;
+  font-size: 14.5px;
+  line-height: 1.68;
+  border-left: 4px solid var(--accent);
+  background: var(--surface);
+  border-top: 1px solid var(--hair);
+  border-right: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+}
+
+.callout.danger { border-left-color: var(--red); background: var(--red-bg); }
+.callout.warn { border-left-color: var(--warn-text); background: var(--warn-bg); }
+.callout.info { border-left-color: var(--blue); background: var(--blue-bg); }
+.callout.ok { border-left-color: var(--green); background: var(--green-bg); }
+
+.hair-list { list-style: none; margin-top: 10px; }
+.hair-list li {
+  padding: 12px 0;
+  border-top: 1px solid var(--hair);
+  font-size: 14.5px;
+  color: var(--ink2);
+}
+.hair-list li:first-child { border-top: none; padding-top: 0; }
+.hair-list li strong { display: block; margin-bottom: 3px; color: var(--ink); }
+
+/* Figures */
+figure {
+  margin: 26px 0;
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: 16px;
+  padding: 22px 24px;
+  box-shadow: var(--shadow);
+}
+
+.fig-title {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+
+.fig-svg-box {
+  background: #FFFFFF;
+  border-radius: 10px;
+  padding: 10px 8px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  overflow-x: auto;
+}
+
+figure svg {
+  display: block;
+  width: 100%;
+  min-width: 640px;
+  height: auto;
+  overflow: visible;
+}
+
+figcaption {
+  margin-top: 12px;
+  font-size: 12.8px;
+  line-height: 1.6;
+  color: var(--mute);
+}
+
+/* Tables */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 16px;
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.55;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+thead th {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--mute);
+  padding: 12px 14px;
+  border-bottom: 1.5px solid var(--hair);
+  background: var(--band);
+  white-space: nowrap;
+}
+
+tbody td {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--hair);
+  vertical-align: top;
+  color: var(--ink2);
+}
+
+tbody tr:last-child td { border-bottom: none; }
+tbody td:first-child { font-weight: 650; color: var(--ink); }
+
+.num { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+.pos { color: var(--green); font-weight: 650; }
+.neg { color: var(--red-text); font-weight: 650; }
+.warn-c { color: var(--warn-text); font-weight: 650; }
+
+.pill {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.pill-green { background: var(--green-bg); color: var(--green); }
+.pill-red { background: var(--red-bg); color: var(--red-text); }
+.pill-warn { background: var(--warn-bg); color: var(--warn-text); }
+.pill-blue { background: var(--blue-bg); color: var(--blue); }
+.pill-plain { background: var(--band); color: var(--ink2); border: 1px solid var(--hair); }
+
+/* Filter buttons */
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 18px 0 12px;
+}
+
+.filter-group { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.filter-btn {
+  appearance: none;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  color: var(--ink2);
+  font-size: 12.8px;
+  font-weight: 600;
+  padding: 6px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.filter-btn:hover { border-color: var(--accent); color: var(--accent-text); }
+.filter-btn.active { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+
+/* Quote */
+blockquote.pull {
+  margin: 54px 0 28px;
+  padding: 22px 0 22px 24px;
+  border-left: 3.5px solid var(--accent);
+  max-width: 68ch;
+}
+
+blockquote.pull p {
+  font-size: clamp(18px, 2vw, 22px);
+  font-weight: 650;
+  line-height: 1.48;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+
+blockquote.pull footer { font-size: 13px; color: var(--mute); }
+
+.foot {
+  margin-top: 48px;
+  padding-top: 20px;
+  border-top: 1px solid var(--hair);
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+
+@media (max-width: 960px) {
+  .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .two-col, .three-col { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 560px) {
+  .kpi-strip { grid-template-columns: 1fr; }
+  figure { padding: 16px 14px; }
+}
+</style>
+
+<style id="wm-subpage-bar-style">
+.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
+.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
+.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html,body{max-width:100vw;overflow-x:hidden}
+table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+</style>
+</head>
+<body>
+<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more">‹ 返回财富工作台</a><span class="wm-back-title">投行预测回测与2027展望</span></div>
+
+<nav class="topnav">
+  <div class="nav-inner">
+    <div class="nav-left">
+      <a class="nav-back" href="财富工具导览.html#outlook-2027">← 返回财富工作台</a>
+      <a class="nav-back sister" href="2027投行展望整理/index.html">17 家投行展望全景库 →</a>
+    </div>
+    <div class="nav-links">
+      <a href="#backtest">历史回测误差</a>
+      <a href="#why-miss">为何天生不准</a>
+      <a href="#spx-2027">2027 标普点位</a>
+      <a href="#why-no-qqq">为何缺 QQQ/SOX</a>
+      <a href="#qqq-semi-2027">QQQ 与半导体拆解</a>
+      <a href="#workbench-map">V3.2 与 SMH 映射</a>
+      <button type="button" class="theme-toggle" id="themeToggle" title="切换深浅色模式" aria-label="切换深浅色模式">☾</button>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+<div class="wrap">
+
+  <!-- HERO -->
+  <header class="hero">
+    <span class="eyebrow">专题审计 · 华尔街预测准确率回测 × 2027 股市拆解（标普 500 / QQQ / SOX / SMH）</span>
+    <h1>华尔街投行股市点位预测准吗？26 年历史回测与 2027 年标普 500、QQQ、半导体全拆解</h1>
+    <p class="deck">
+      把「2027 年全球 17 家投行展望」聚焦到股票资产，回答三个最实在的问题：<strong>① 投行每年年底喊的标普 500 目标点位到底准不准、历史偏离多大？② 为什么满屏都是标普 500，几乎找不到 QQQ（纳指 100）和费城半导体（SOX/SMH）的官方目标点位？③ 穿透 13 份本地 PDF 原文、最新 2027 华尔街目标与产业数据，如何看懂 2027 年 QQQ 与半导体的真实预期，并与账户 A（QQQ V3.2）和账户 B（SMH 信号灯）纪律衔接？</strong>
+    </p>
+    <p class="meta-note">
+      行情基准日：<strong>2026-11-24 美股收盘</strong>（本机 <code>snapshot.js</code> 实盘读数：标普 500 <strong>7,201.09</strong> / QQQ <strong>$638.10</strong> / SMH <strong>$426.75</strong>）。历史回测数据源：Bespoke Investment Group、Bloomberg 策略师调查、FactSet Earnings Insight（20 年滚动回测）及本地 <code>2027投行展望整理/pdfs/</code> 13 份原始 PDF。
+    </p>
+
+    <div class="kpi-strip">
+      <div class="kpi-item">
+        <span class="kpi-num danger">13.8–14.1pp</span>
+        <span class="kpi-label">策略师年均绝对预测误差</span>
+        <span class="kpi-sub">Bespoke / Bloomberg 2000–2024 回测：标普 500 年度目标平均偏离实盘超 14 个百分点</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-num danger">0 / 6 次</span>
+        <span class="kpi-label">共识提前命中熊市的记录</span>
+        <span class="kpi-sub">2000–2002、2008、2018、2022 六大下跌年，年初共识全部看涨 +4%~+10%，无一预警</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-num blue">7,800–9,000</span>
+        <span class="kpi-label">2027 年底标普 500 华尔街区间</span>
+        <span class="kpi-sub">德银 9,000 最高，高盛/大摩/巴克莱 8,700，小摩/瑞银/富国 8,200，美银 7,800（共识 ~8,470）</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-num warn">12.8x vs +68%</span>
+        <span class="kpi-label">半导体极端撕裂（估值 vs 目标）</span>
+        <span class="kpi-sub">JPM 口径半导体前瞻 P/E 已压至 12.8x，TipRanks 自下而上隐含 SMH +68%（含滞后虚高）</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- EXECUTIVE VERDICT -->
+  <section class="band" aria-label="核心结论速览">
+    <div class="wrap">
+      <h2>结论先行：四句话定性「投行股市点位预测」</h2>
+      <div class="two-col">
+        <div class="card red-top">
+          <h3>1. 投行标普 500 年度点位：极不准确，且方向性择时近乎失效</h3>
+          <p>把 2000–2026 年的华尔街策略师共识做成回测，结论毫不留情：<strong>年初共识本质上只是在当前收盘价上机械加 8%–10%</strong>。遇到熊市（2008 误差 47.7pp、2022 误差 ~28pp）全部踏雷；遇到强牛市（2019、2021、2023、2024）又系统性低估 15–22pp。就连刚过去的 <strong>2026 年</strong>，各大行年初给 7,500–8,000（美银最低 7,100），年中追涨上修，结果 11 月 5 日 AI 抛售直接把标普砸回 6,910–7,201。</p>
+        </div>
+        <div class="card accent-top">
+          <h3>2. 为什么几乎没有 QQQ 和半导体（SOX/SMH）的官方年底点位？</h3>
+          <p>不是投行漏写了，而是<strong>制度考核（Benchmark 是 SPX）、极端集中度（SMH 前三股占 ~40%+，单家财报就能颠覆指数）、高 Beta（1.45x–1.51x 导致点位误差轻松破 ±40%）和合规边界</strong>共同决定的。投行对科技和半导体改用「自下而上个股目标价 + 产业销售额/Capex 增速 + 板块超配/低配 + 情景压力测试」来表达。</p>
+        </div>
+        <div class="card warn-top">
+          <h3>3. 警惕 2026 年 11 月暴跌后的「自下而上（Bottom-up）虚高陷阱」</h3>
+          <p>当前（2026-11-24）QQQ 回撤 -16%、SMH 回撤 -36%，但把华尔街个股分析师目标价按权重汇总（TipRanks），得出 <strong>QQQ 隐含 +42%（$904–$908）、SMH 隐含 +68%（$717–$724）</strong>。FactSet 20 年回测证明自下而上目标长期平均高估 <strong>5.9%–6.2%</strong>，且在急跌初期存在严重的<strong>下行粘性（未及时下修）</strong>——2022 年初就曾高估 +33%，切忌当成抄底保证书。</p>
+        </div>
+        <div class="card blue-top">
+          <h3>4. 投行报告真正值钱的部分，不是点位，而是「分歧与下行边界」</h3>
+          <p>2027 年投行对股票的真正洞察在于<strong>周期拐点与风险矩阵</strong>：高盛预警 AI Capex 增速脉冲 2027 上半年见顶、半导体或迎周期增速顶；摩根大通私行反共识「买 FCF 低谷的云厂商、谨慎芯片」；瑞银给出 AI 泡沫破灭标普 <strong>5,500（-24%）</strong> 的压力锚。这些信息只应用于<strong>理解宏观背景和风险边界，绝不能覆盖 V3.2 与 SMH 信号灯的机械规则</strong>。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 1: HISTORICAL BACKTEST -->
+  <section id="backtest" class="sec">
+    <div class="sec-tag">01 / HISTORICAL BACKTEST AUDIT</div>
+    <h2>历史回测实证：2000–2026 年华尔街策略师点位到底偏离了多少？</h2>
+    <div class="measure">
+      <p>金融研究机构 <strong>Bespoke Investment Group</strong> 与 <strong>Bloomberg</strong> 持续追踪了 2000 年以来每年年初（12 月底至次年 1 月初）华尔街主流策略师对标普 500 年底点位的共识调查；数据商 <strong>FactSet</strong> 则在《Earnings Insight》中持续追踪了过去 20 年「自下而上（汇总 500 家公司个股分析师目标价）」的年度误差。两套独立口径共同指向同一个事实：<strong>无论是自上而下还是自下而上，华尔街对 12 个月后股市点位的预测误差都大到无法直接指导择时。</strong></p>
+    </div>
+
+    <!-- FIGURE 1: Forecast vs Actual Bar Chart -->
+    <figure>
+      <div class="fig-title">图 1 · 2000–2026 年关键年份：华尔街策略师年初共识涨幅预测 vs 标普 500 实际价格涨跌幅（%）</div>
+      <div class="fig-svg-box">
+        <svg viewBox="0 0 880 410" role="img" aria-label="2000至2026年华尔街策略师标普500预测与实际涨跌幅对比图">
+          <!-- Legend -->
+          <rect x="20" y="10" width="14" height="14" rx="3" fill="#94A3B8"/>
+          <text x="40" y="22" font-size="12.5" font-weight="600" fill="#334155">年初华尔街策略师共识预期涨幅（始终粘在 +2% ~ +11%）</text>
+          <rect x="405" y="10" width="14" height="14" rx="3" fill="#0F766E"/>
+          <text x="425" y="22" font-size="12.5" font-weight="600" fill="#0F766E">实际大涨年份（普遍踏空低估）</text>
+          <rect x="645" y="10" width="14" height="14" rx="3" fill="#DC2626"/>
+          <text x="665" y="22" font-size="12.5" font-weight="600" fill="#B91C1C">实际下跌年份（无一提前预警）</text>
+
+          <!-- Y-axis gridlines: range +35% (y=52) to -45% (y=356), scale = 3.8px per 1%, 0% at y=185 -->
+          <line x1="56" y1="52" x2="862" y2="52" stroke="#E2E8F0" stroke-width="1"/>
+          <text x="48" y="56" font-size="11" fill="#64748B" text-anchor="end">+35%</text>
+          <line x1="56" y1="90" x2="862" y2="90" stroke="#E2E8F0" stroke-width="1"/>
+          <text x="48" y="94" font-size="11" fill="#64748B" text-anchor="end">+25%</text>
+          <line x1="56" y1="128" x2="862" y2="128" stroke="#E2E8F0" stroke-width="1"/>
+          <text x="48" y="132" font-size="11" fill="#64748B" text-anchor="end">+15%</text>
+          <line x1="56" y1="166" x2="862" y2="166" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3 3"/>
+          <text x="48" y="170" font-size="11" fill="#64748B" text-anchor="end">+5%</text>
+          <line x1="56" y1="185" x2="862" y2="185" stroke="#0F172A" stroke-width="1.5"/>
+          <text x="48" y="189" font-size="11.5" font-weight="700" fill="#0F172A" text-anchor="end">0%</text>
+          <line x1="56" y1="223" x2="862" y2="223" stroke="#E2E8F0" stroke-width="1"/>
+          <text x="48" y="227" font-size="11" fill="#64748B" text-anchor="end">-10%</text>
+          <line x1="56" y1="261" x2="862" y2="261" stroke="#E2E8F0" stroke-width="1"/>
+          <text x="48" y="265" font-size="11" fill="#64748B" text-anchor="end">-20%</text>
+          <line x1="56" y1="299" x2="862" y2="299" stroke="#E2E8F0" stroke-width="1"/>
+          <text x="48" y="303" font-size="11" fill="#64748B" text-anchor="end">-30%</text>
+          <line x1="56" y1="337" x2="862" y2="337" stroke="#E2E8F0" stroke-width="1"/>
+          <text x="48" y="341" font-size="11" fill="#64748B" text-anchor="end">-40%</text>
+
+          <!-- Shaded "Comfort Band" +5% to +11% -->
+          <rect x="56" y="143.2" width="806" height="22.8" fill="rgba(148,163,184,0.14)"/>
+          <text x="858" y="158" font-size="10.5" fill="#475569" text-anchor="end">华尔街共识“舒适锚定带” (+5% ~ +11%)</text>
+
+          <!-- 12 key years: x spacing = 66px starting at x=70 -->
+          <!-- 2000: F +9.0 (h=34.2, y=150.8) | A -10.1 (h=38.4, y=185) -->
+          <g transform="translate(70,0)">
+            <rect x="0" y="150.8" width="18" height="34.2" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="185" width="18" height="38.4" rx="2" fill="#DC2626"/>
+            <text x="9" y="146" font-size="9.5" fill="#475569" text-anchor="middle">+9%</text>
+            <text x="29" y="236" font-size="10" font-weight="700" fill="#B91C1C" text-anchor="middle">-10.1%</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2000</text>
+            <text x="19" y="391" font-size="9.5" fill="#B91C1C" text-anchor="middle">差19pp</text>
+          </g>
+
+          <!-- 2002: F +10.0 (h=38, y=147) | A -23.4 (h=88.9, y=185) -->
+          <g transform="translate(136,0)">
+            <rect x="0" y="147" width="18" height="38" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="185" width="18" height="88.9" rx="2" fill="#DC2626"/>
+            <text x="9" y="142" font-size="9.5" fill="#475569" text-anchor="middle">+10%</text>
+            <text x="29" y="286" font-size="10" font-weight="700" fill="#B91C1C" text-anchor="middle">-23.4%</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2002</text>
+            <text x="19" y="391" font-size="9.5" fill="#B91C1C" text-anchor="middle">差33pp</text>
+          </g>
+
+          <!-- 2008: F +9.2 (h=35, y=150) | A -38.5 (h=146.3, y=185) -->
+          <g transform="translate(202,0)">
+            <rect x="0" y="150" width="18" height="35" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="185" width="18" height="146.3" rx="2" fill="#DC2626"/>
+            <text x="9" y="145" font-size="9.5" fill="#475569" text-anchor="middle">+9.2%</text>
+            <text x="29" y="344" font-size="10" font-weight="700" fill="#B91C1C" text-anchor="middle">-38.5%</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2008</text>
+            <text x="19" y="391" font-size="9.5" font-weight="700" fill="#B91C1C" text-anchor="middle">差47.7pp</text>
+          </g>
+
+          <!-- 2018: F +6.8 (h=25.8, y=159.2) | A -6.2 (h=23.6, y=185) -->
+          <g transform="translate(268,0)">
+            <rect x="0" y="159.2" width="18" height="25.8" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="185" width="18" height="23.6" rx="2" fill="#DC2626"/>
+            <text x="9" y="154" font-size="9.5" fill="#475569" text-anchor="middle">+6.8%</text>
+            <text x="29" y="221" font-size="10" font-weight="700" fill="#B91C1C" text-anchor="middle">-6.2%</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2018</text>
+            <text x="19" y="391" font-size="9.5" fill="#B91C1C" text-anchor="middle">差13pp</text>
+          </g>
+
+          <!-- 2019: F +6.5 (h=24.7, y=160.3) | A +28.9 (h=109.8, y=75.2) -->
+          <g transform="translate(334,0)">
+            <rect x="0" y="160.3" width="18" height="24.7" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="75.2" width="18" height="109.8" rx="2" fill="#0F766E"/>
+            <text x="9" y="155" font-size="9.5" fill="#475569" text-anchor="middle">+6.5%</text>
+            <text x="29" y="70" font-size="10" font-weight="700" fill="#0F766E" text-anchor="middle">+28.9%</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2019</text>
+            <text x="19" y="391" font-size="9.5" fill="#0F766E" text-anchor="middle">低估22pp</text>
+          </g>
+
+          <!-- 2020: F +7.5 (h=28.5, y=156.5) | A +16.3 (h=61.9, y=123.1) -->
+          <g transform="translate(400,0)">
+            <rect x="0" y="156.5" width="18" height="28.5" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="123.1" width="18" height="61.9" rx="2" fill="#0F766E"/>
+            <text x="9" y="151" font-size="9.5" fill="#475569" text-anchor="middle">+7.5%</text>
+            <text x="29" y="118" font-size="10" font-weight="700" fill="#0F766E" text-anchor="middle">+16.3%</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2020</text>
+            <text x="19" y="391" font-size="9.5" fill="#0F766E" text-anchor="middle">低估9pp</text>
+          </g>
+
+          <!-- 2021: F +8.5 (h=32.3, y=152.7) | A +26.9 (h=102.2, y=82.8) -->
+          <g transform="translate(466,0)">
+            <rect x="0" y="152.7" width="18" height="32.3" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="82.8" width="18" height="102.2" rx="2" fill="#0F766E"/>
+            <text x="9" y="147" font-size="9.5" fill="#475569" text-anchor="middle">+8.5%</text>
+            <text x="29" y="77" font-size="10" font-weight="700" fill="#0F766E" text-anchor="middle">+26.9%</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2021</text>
+            <text x="19" y="391" font-size="9.5" fill="#0F766E" text-anchor="middle">低估18pp</text>
+          </g>
+
+          <!-- 2022: F +4.0 (4950 vs 4766=+3.9%, or +9% wider survey -> plot +3.9% exact Bespoke 4950) -->
+          <g transform="translate(532,0)">
+            <rect x="0" y="170.2" width="18" height="14.8" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="185" width="18" height="73.9" rx="2" fill="#DC2626"/>
+            <text x="9" y="165" font-size="9.5" fill="#475569" text-anchor="middle">+3.9%</text>
+            <text x="29" y="271" font-size="10" font-weight="700" fill="#B91C1C" text-anchor="middle">-19.4%</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2022</text>
+            <text x="19" y="391" font-size="9.5" font-weight="700" fill="#B91C1C" text-anchor="middle">差23.3pp</text>
+          </g>
+
+          <!-- 2023: F +4.4 (4007 vs 3839.5=+4.4%) | A +24.2 (h=92, y=93) -->
+          <g transform="translate(598,0)">
+            <rect x="0" y="168.3" width="18" height="16.7" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="93" width="18" height="92" rx="2" fill="#0F766E"/>
+            <text x="9" y="163" font-size="9.5" fill="#475569" text-anchor="middle">+4.4%</text>
+            <text x="29" y="87" font-size="10" font-weight="700" fill="#0F766E" text-anchor="middle">+24.2%</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2023</text>
+            <text x="19" y="391" font-size="9.5" font-weight="700" fill="#0F766E" text-anchor="middle">低估19.8pp</text>
+          </g>
+
+          <!-- 2024: F +1.9 (4861 vs 4769.8=+1.9%) | A +23.3 (h=88.5, y=96.5) -->
+          <g transform="translate(664,0)">
+            <rect x="0" y="177.8" width="18" height="7.2" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="96.5" width="18" height="88.5" rx="2" fill="#0F766E"/>
+            <text x="9" y="172" font-size="9.5" fill="#475569" text-anchor="middle">+1.9%</text>
+            <text x="29" y="91" font-size="10" font-weight="700" fill="#0F766E" text-anchor="middle">+23.3%</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2024</text>
+            <text x="19" y="391" font-size="9.5" font-weight="700" fill="#0F766E" text-anchor="middle">低估21.4pp</text>
+          </g>
+
+          <!-- 2025: F +10.7 (6512 vs 5881.6=+10.7%) | A +16.4 (h=62.3, y=122.7) -->
+          <g transform="translate(730,0)">
+            <rect x="0" y="144.3" width="18" height="40.7" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="122.7" width="18" height="62.3" rx="2" fill="#1D4ED8"/>
+            <text x="9" y="139" font-size="9.5" fill="#475569" text-anchor="middle">+10.7%</text>
+            <text x="29" y="117" font-size="10" font-weight="700" fill="#1D4ED8" text-anchor="middle">+16.4%</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2025</text>
+            <text x="19" y="391" font-size="9.5" fill="#1D4ED8" text-anchor="middle">较准(-5.7)</text>
+          </g>
+
+          <!-- 2026 YTD (as of 11/24): F +11.0 (7600 vs 6845.5=+11.0%) | A +5.2 (7201 vs 6845.5=+5.2%) -->
+          <g transform="translate(796,0)">
+            <rect x="0" y="143.2" width="18" height="41.8" rx="2" fill="#94A3B8"/>
+            <rect x="20" y="165.2" width="18" height="19.8" rx="2" fill="#D97706"/>
+            <text x="9" y="138" font-size="9.5" fill="#475569" text-anchor="middle">+11.0%</text>
+            <text x="29" y="160" font-size="10" font-weight="700" fill="#B45309" text-anchor="middle">+5.2%*</text>
+            <text x="19" y="376" font-size="11.5" font-weight="650" fill="#0F172A" text-anchor="middle">2026*</text>
+            <text x="19" y="391" font-size="9.5" fill="#B45309" text-anchor="middle">秋跌回吐</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption>
+        注：实际收益均为标普 500 <strong>纯价格涨跌幅</strong>（不含股息），与策略师点位目标同口径。共识点位口径来自 Bespoke / Bloomberg 年度调查（如 2022 共识 4,950、2023 共识 4,007、2024 共识 4,861、2025 共识 ~6,512、2026 年初共识 ~7,600）。*2026 年数据截至 2026-11-24 收盘 7,201.09（较 2025 年终 6,845.50 涨 +5.19%；11 月 5 日 AI 暴跌中曾一度跌至 ~6,910，跌穿包括美银 7,100 在内的所有大行年初目标）。
+      </figcaption>
+    </figure>
+
+    <div class="two-col">
+      <div class="card">
+        <h3>口径 A：自上而下策略师共识（Bespoke / Bloomberg 25 年）</h3>
+        <ul class="hair-list">
+          <li><strong>年均绝对误差 13.8–14.1 个百分点</strong>在 2000–2024 年样本中，策略师共识平均每年偏离实际收盘约 14pp；若以当前 7,200 点折算，相当于单年预测误差区间高达 <strong>±1,000 点</strong>。</li>
+          <li><strong>永远看涨（Zero Bearish Years）</strong>自 2000 年以来，华尔街策略师共识<strong>从未</strong>给出过负收益的年度预期，长期预测均值稳定在 <strong>+8% ~ +10%</strong>。</li>
+          <li><strong>反身性滞后（2023–2024 连续大踏空）</strong>2022 熊市把策略师吓破胆，导致 2023 年初（4,007）和 2024 年初（4,861）给出极度保守目标，结果标普两年连涨 +24.2% 和 +23.3%，各大行被迫在年中连调 3–4 次目标价“追行情”。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>口径 B：自下而上个股目标汇总（FactSet 20 年）</h3>
+        <ul class="hair-list">
+          <li><strong>20 年平均系统性高估 5.9%–6.2%</strong>FactSet 统计 2005–2024 年数据：把标普 500 全部成分股行业分析师的 12 个月目标价加权汇总，平均比年底真实收盘价<strong>高估约 5.9%</strong>。</li>
+          <li><strong>熊市高估极度失真，牛市反而低估</strong>2022 年初 FactSet 自下而上目标高达 5,264.5，最终收盘仅 3,839.5（<strong>高估 +33% 以上</strong>）；而在 2024 年初目标 5,131.9，最终被大牛市甩开 <strong>-13%~-15.7%</strong>。</li>
+          <li><strong>对 QQQ / SMH 的直接警示</strong>行业分析师在急跌后有强烈的“心理锚定”，不愿立刻砍目标价——这直接解释了为何 2026 年 11 月大跌后，SMH 的自下而上隐含涨幅高达 +68%！</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3 style="margin-top:28px;">四大顶级美系投行近四年（2023–2026）实盘打脸成绩单：没有常胜将军</h3>
+    <p class="measure">就算不看“平均数”，单挑华尔街名气最大的四大美系投行策略主管，近四年的真实战绩也充分说明：<strong>去年封神的空头，今年往往是大踏空；今年追高转多，秋天又可能被深套。</strong></p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>年份</th>
+            <th>标普实际收盘<br><small>（全年价格涨幅）</small></th>
+            <th>高盛 Goldman Sachs<br><small>年初目标 / 偏差</small></th>
+            <th>摩根士丹利 MS<br><small>年初目标 / 偏差</small></th>
+            <th>摩根大通 JPM<br><small>年初目标 / 偏差</small></th>
+            <th>美国银行 BofA<br><small>年初目标 / 偏差</small></th>
+            <th>当年核心失误复盘</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>2023</td>
+            <td class="num pos">4,769.83<br>(+24.2%)</td>
+            <td class="num">4,000<br><span class="neg">低估 770 点 (-16.1%)</span></td>
+            <td class="num">3,900<br><span class="neg">低估 870 点 (-18.2%)</span></td>
+            <td class="num">4,200<br><span class="neg">低估 570 点 (-11.9%)</span></td>
+            <td class="num">4,000<br><span class="neg">低估 770 点 (-16.1%)</span></td>
+            <td>一致押注“史上最明确衰退”，全面踏空生成式 AI 元年与消费韧性。</td>
+          </tr>
+          <tr>
+            <td>2024</td>
+            <td class="num pos">5,881.63<br>(+23.3%)</td>
+            <td class="num">4,700<br><span class="neg">低估 1,182 点 (-20.1%)</span></td>
+            <td class="num">4,500<br><span class="neg">低估 1,382 点 (-23.5%)</span></td>
+            <td class="num">4,200<br><span class="neg">低估 1,682 点 (-28.6%)</span></td>
+            <td class="num">5,000<br><span class="warn-c">低估 882 点 (-15.0%)</span></td>
+            <td>连续第二年低估 Mag 7 与 AI 盈利，高盛年内被迫连上修至 5,600→6,000。</td>
+          </tr>
+          <tr>
+            <td>2025</td>
+            <td class="num pos">6,845.50<br>(+16.4%)</td>
+            <td class="num">6,500<br><span class="pos">偏离 -346 点 (-5.0%)</span></td>
+            <td class="num">6,500<br><span class="pos">偏离 -346 点 (-5.0%)</span></td>
+            <td class="num">6,500<br><span class="pos">偏离 -346 点 (-5.0%)</span></td>
+            <td class="num">6,666<br><span class="pos">偏离 -180 点 (-2.6%)</span></td>
+            <td>连踏空两年后集体转向看多，碰上温和上涨年，成为近年少有的高命中年份。</td>
+          </tr>
+          <tr>
+            <td>2026*<br><small>截至11/24</small></td>
+            <td class="num warn-c">7,201.09*<br>(+5.2% YTD)</td>
+            <td class="num">7,600<br><span class="warn-c">暂高估 +399 点 (+5.5%)</span></td>
+            <td class="num">7,800<br><span class="neg">暂高估 +599 点 (+8.3%)</span></td>
+            <td class="num">7,500<br><span class="warn-c">暂高估 +299 点 (+4.2%)</span></td>
+            <td class="num">7,100<br><span class="pos">暂低估 -101 点 (-1.4%)</span></td>
+            <td>年中冲高近 8,000 时多家上调目标，11 月 5 日 AI/能源冲击砸穿 6,910，一度跌破所有大行年初目标。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 2: WHY STRATEGISTS MISS -->
+  <section id="why-miss" class="sec">
+    <div class="sec-tag">02 / STRUCTURAL DIAGNOSIS</div>
+    <h2>底层机制：为什么手握顶级数据的华尔街策略师，点位预测天生不准？</h2>
+    <div class="three-col">
+      <div class="card">
+        <h3>① 职业风险严重不对称</h3>
+        <p>在华尔街，<strong>“和同行一起错”不会丢饭碗，“独自看空却踏空牛市”会被立刻边缘化</strong>（2023–2024 年几位坚定空头的惨痛教训历历在目）。同时，卖方还要顾及投行承销与机构客户关系，导致共识永远锁定在安全、政治正确的 <strong>+8% ~ +10%</strong>。</p>
+      </div>
+      <div class="card">
+        <h3>② EPS 可算，P/E 不可算</h3>
+        <p>点位公式只有两项：<code>目标点位 = 预测 EPS × 目标 P/E</code>。FactSet 证明在无衰退年份，华尔街对未来 12 个月盈利（EPS）的估算并不差；但单年涨幅里 <strong>60% 以上来自 P/E 估值倍数的情绪摆动</strong>（受利率、地缘、AI 叙事切换驱动），根本无法提前 12 个月精确求解。</p>
+      </div>
+      <div class="card">
+        <h3>③ “均值年份”的统计幻觉</h3>
+        <p>标普 500 百年年均涨幅约 +9%，但单年分布是典型的<strong>厚尾双峰</strong>——历史上有超过 2/3 的年份要么大涨 &gt;15%，要么下跌。拿均值去猜单年，就像猜测每天气温都等于全年平均温度一样，必然长期产生两位数的绝对误差。</p>
+      </div>
+    </div>
+    <div class="callout info">
+      <strong>一个残酷但实用的规律——目标价是“价格的影子”：</strong>每当市场在年中大涨突破年底目标，投行策略师都会在 Q2–Q3 集中上修目标价（例如 2024 年高盛从 4,700 调至 6,000，2026 年秋天多家冲向 8,000 后旋即遭遇 11 月抛售）。因此，<strong>点位目标本质是滞后确认指标，绝不是前瞻领先指标</strong>。
+    </div>
+  </section>
+
+  <!-- SECTION 3: 2027 S&P 500 TARGETS -->
+  <section id="spx-2027" class="sec">
+    <div class="sec-tag">03 / 2027 S&amp;P 500 TARGET MAP</div>
+    <h2>2027 年标普 500 华尔街目标全图谱（整合本地 17 家库 + 截至 11/25 最新披露）</h2>
+    <div class="measure">
+      <p>截至 <strong>2026 年 11 月 25 日</strong>，2027 年度展望季正进入密集发布期。将本地 <code>2027投行展望整理</code> 17 家机构库与最新披露的卖方策略目标合并，目前已有 <strong>8 家主流华尔街机构</strong>给出明确的 2027 年底标普 500 点位目标（其余买方资管与宏观机构刻意只给 EPS、配置倾向与 5–15 年 CMA）。以 2026-11-24 真实收盘 <strong>7,201.09</strong> 为基准，华尔街共识均值约 <strong>8,470 点（+17.6%）</strong>，但内部多空撕裂高达 <strong>1,200 点</strong>，加上瑞银的极端情景，全谱跨度达到 <strong>4,000 点（5,500–9,500）</strong>。</p>
+    </div>
+
+    <!-- FIGURE 2: 2027 S&P 500 Targets Range Plot -->
+    <figure>
+      <div class="fig-title">图 2 · 2027 年底标普 500 华尔街目标点位与情景边界分布（对比 2026-11-24 实盘 7,201）</div>
+      <div class="fig-svg-box">
+        <svg viewBox="0 0 880 435" role="img" aria-label="2027年底标普500各大投行目标点位与瑞银情景区间图">
+          <!-- X scale: 5000 (x=210) to 10000 (x=810), 5000 pts = 600px -> 0.12px per pt -->
+          <!-- Gridlines -->
+          <line x1="210" y1="30" x2="210" y2="380" stroke="#E2E8F0" stroke-width="1"/>
+          <line x1="330" y1="30" x2="330" y2="380" stroke="#E2E8F0" stroke-width="1"/>
+          <line x1="450" y1="30" x2="450" y2="380" stroke="#E2E8F0" stroke-width="1"/>
+          <line x1="570" y1="30" x2="570" y2="380" stroke="#E2E8F0" stroke-width="1"/>
+          <line x1="690" y1="30" x2="690" y2="380" stroke="#E2E8F0" stroke-width="1"/>
+          <line x1="810" y1="30" x2="810" y2="380" stroke="#E2E8F0" stroke-width="1"/>
+
+          <!-- Current spot 7,201 => x = 210 + 2201*0.12 = 474.1 -->
+          <line x1="474.1" y1="22" x2="474.1" y2="382" stroke="#DC2626" stroke-width="2" stroke-dasharray="5 4"/>
+          <rect x="415" y="4" width="122" height="20" rx="4" fill="#FEE2E2"/>
+          <text x="476" y="18" font-size="11" font-weight="700" fill="#B91C1C" text-anchor="middle">11/24 实盘 7,201</text>
+
+          <!-- Consensus avg 8,470 => x = 210 + 3470*0.12 = 626.4 -->
+          <line x1="626.4" y1="28" x2="626.4" y2="380" stroke="#0F766E" stroke-width="1.5" stroke-dasharray="3 3"/>
+          <text x="632" y="42" font-size="11" font-weight="700" fill="#0F766E">主流均值 ~8,470 (+17.6%)</text>
+
+          <!-- Rows: y starts at 64, step 30 -->
+          <!-- UBS Upside 9500 => x = 750 -->
+          <text x="198" y="68" font-size="12.5" font-weight="600" fill="#64748B" text-anchor="end">瑞银 · 乐观情景 (Upside)</text>
+          <line x1="474.1" y1="64" x2="750" y2="64" stroke="#93C5FD" stroke-width="2" stroke-dasharray="4 3"/>
+          <circle cx="750" cy="64" r="5.5" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.5"/>
+          <text x="762" y="68" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="#1D4ED8">9,500 (+31.9%)</text>
+
+          <!-- Deutsche Bank 9000 => x = 690 -->
+          <text x="198" y="98" font-size="13" font-weight="700" fill="#0F172A" text-anchor="end">德意志银行 (DB)</text>
+          <line x1="474.1" y1="94" x2="690" y2="94" stroke="#1D4ED8" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="690" cy="94" r="6" fill="#1D4ED8"/>
+          <text x="702" y="98" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#1E3A8A">9,000 (+25.0%)</text>
+
+          <!-- Goldman Sachs 8700 => x = 654 -->
+          <text x="198" y="128" font-size="13" font-weight="700" fill="#0F172A" text-anchor="end">高盛 (GS · PDF p27)</text>
+          <line x1="474.1" y1="124" x2="654" y2="124" stroke="#0F766E" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="606" cy="124" r="3.5" fill="#99F6E4" stroke="#0F766E" stroke-width="1.5"/>
+          <circle cx="630" cy="124" r="3.5" fill="#99F6E4" stroke="#0F766E" stroke-width="1.5"/>
+          <circle cx="654" cy="124" r="6" fill="#0F766E"/>
+          <text x="666" y="128" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#0F766E">8,700 (+20.8% · 路径 8300→8500→8700)</text>
+
+          <!-- Morgan Stanley 8700 => x = 654 -->
+          <text x="198" y="158" font-size="13" font-weight="700" fill="#0F172A" text-anchor="end">摩根士丹利 (MS)</text>
+          <line x1="474.1" y1="154" x2="654" y2="154" stroke="#0F766E" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="654" cy="154" r="6" fill="#0F766E"/>
+          <text x="666" y="158" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#0F766E">8,700 (+20.8% · 19x EPS $458)</text>
+
+          <!-- Barclays 8700 => x = 654 -->
+          <text x="198" y="188" font-size="13" font-weight="700" fill="#0F172A" text-anchor="end">巴克莱策略 (Barclays)</text>
+          <line x1="474.1" y1="184" x2="654" y2="184" stroke="#0F766E" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="654" cy="184" r="6" fill="#0F766E"/>
+          <text x="666" y="188" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#0F766E">8,700 (+20.8% · EPS $434)</text>
+
+          <!-- JPMorgan 8200 => x = 594 -->
+          <text x="198" y="218" font-size="13" font-weight="700" fill="#0F172A" text-anchor="end">摩根大通 (JPM 全球)</text>
+          <line x1="474.1" y1="214" x2="594" y2="214" stroke="#0284C7" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="594" cy="214" r="6" fill="#0284C7"/>
+          <text x="606" y="218" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#0369A1">8,200 (+13.9% · 警惕沃什紧缩)</text>
+
+          <!-- UBS Base 8200 => x = 594 -->
+          <text x="198" y="248" font-size="13" font-weight="700" fill="#0F172A" text-anchor="end">瑞银 CIO (PDF p60)</text>
+          <line x1="474.1" y1="244" x2="594" y2="244" stroke="#0284C7" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="570" cy="244" r="3.5" fill="#BAE6FD" stroke="#0284C7" stroke-width="1.5"/>
+          <circle cx="594" cy="244" r="6" fill="#0284C7"/>
+          <text x="606" y="248" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#0369A1">8,200 (+13.9% · 年中 8,000，美股中性)</text>
+
+          <!-- Wells Fargo 8200 => x = 594 -->
+          <text x="198" y="278" font-size="13" font-weight="700" fill="#0F172A" text-anchor="end">富国银行 (WFII)</text>
+          <line x1="474.1" y1="274" x2="594" y2="274" stroke="#0284C7" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="594" cy="274" r="6" fill="#0284C7"/>
+          <text x="606" y="278" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#0369A1">8,200 (+13.9% · 盈利放缓、流动性中性)</text>
+
+          <!-- BofA 7800 => x = 546 -->
+          <text x="198" y="308" font-size="13" font-weight="700" fill="#0F172A" text-anchor="end">美国银行 (BofA)</text>
+          <line x1="474.1" y1="304" x2="546" y2="304" stroke="#D97706" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="546" cy="304" r="6" fill="#D97706"/>
+          <text x="558" y="308" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#B45309">7,800 (+8.3% · 全场最谨慎：高债+集中度)</text>
+
+          <!-- UBS Yield Repricing 7000 => x = 450 -->
+          <text x="198" y="338" font-size="12.5" font-weight="600" fill="#64748B" text-anchor="end">瑞银 · 利率重估下行 (10%)</text>
+          <line x1="450" y1="334" x2="474.1" y2="334" stroke="#F59E0B" stroke-width="3" stroke-dasharray="4 3"/>
+          <circle cx="450" cy="334" r="5.5" fill="#FFFFFF" stroke="#D97706" stroke-width="2.5"/>
+          <text x="438" y="338" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="#B45309" text-anchor="end">7,000 (-2.8%)</text>
+
+          <!-- UBS AI Bust 5500 => x = 270 -->
+          <text x="198" y="368" font-size="12.5" font-weight="700" fill="#B91C1C" text-anchor="end">瑞银 · AI 泡沫破灭 (20%)</text>
+          <line x1="270" y1="364" x2="474.1" y2="364" stroke="#DC2626" stroke-width="3.5" stroke-dasharray="5 3"/>
+          <circle cx="270" cy="364" r="6" fill="#DC2626"/>
+          <text x="282" y="357" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700" fill="#B91C1C">5,500 (-23.6%)</text>
+
+          <!-- X-axis labels -->
+          <text x="210" y="402" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#475569" text-anchor="middle">5,000</text>
+          <text x="330" y="402" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#475569" text-anchor="middle">6,000</text>
+          <text x="450" y="402" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#475569" text-anchor="middle">7,000</text>
+          <text x="570" y="402" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#475569" text-anchor="middle">8,000</text>
+          <text x="690" y="402" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#475569" text-anchor="middle">9,000</text>
+          <text x="810" y="402" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#475569" text-anchor="middle">10,000</text>
+          <text x="510" y="425" font-size="12.5" fill="#475569" text-anchor="middle">2027 年底标普 500 目标点位（相对 2026-11-24 收盘 7,201.09 涨跌幅）</text>
+        </svg>
+      </div>
+      <figcaption>
+        数据溯源：高盛数据直接取自本地 <code>05_Goldman_Sachs_Macro_Outlook_2027.pdf</code> 第 27 页（11/11 基准 7,619 → 3M 8,300 / 6M 8,500 / 12M 8,700）；瑞银数据取自本地 <code>16_UBS_Year_Ahead_2027.pdf</code> 第 30–33 页与第 60 页（基准 8,200、乐观 9,500、利率重估 7,000、AI 泡沫破灭 5,500）；德银（9,000）、摩根士丹利（8,700）、巴克莱策略（8,700）、摩根大通（8,200）、富国（8,200）、美银（7,800）均来自 2026 年 11 月公开年度展望报告。注：花旗（Citi）暂披露 2027 初步 EPS 预测 $400，未锁定最终点位。
+      </figcaption>
+    </figure>
+
+    <div class="callout warn">
+      <strong>为什么你之前整理的 17 家机构里，多数没写标普点位？</strong><br>
+      因为那 17 份报告中有一半以上属于<strong>全球买方资管（摩根资管、PGIM、DWS、景顺、路博迈、哥伦比亚天利）与商业银行宏观团队（ING、荷兰银行、桑坦德）</strong>。成熟买方深知单年点位误差太大，因此普遍只给 <strong>① 标普盈利增速预测（11%–16%，较 2026 年 27%–36% 显著放缓）</strong>、<strong>② 区域强弱（美股 vs 欧元区/亚洲）</strong> 以及 <strong>③ 5–15 年资本市场假设 CMA（如天利预期发达市场股票长期年化仅 5.0%–5.4%）</strong>。
+    </div>
+  </section>
+
+  <!-- SECTION 4: WHY NO QQQ OR SOX TARGETS -->
+  <section id="why-no-qqq" class="sec">
+    <div class="sec-tag">04 / WHY ONLY S&amp;P 500</div>
+    <h2>核心追问：为什么投行满屏都在预测标普 500，几乎找不到 QQQ 或半导体（SOX）的年度点位？</h2>
+    <p class="measure">如果你翻遍本地 13 份 PDF 原文，会发现一个极有意思的现象：<strong>几乎每份报告都在浓墨重彩地讨论 AI、云厂商和半导体，但 17 家机构里没有一家给出 2027 年底 QQQ 或费城半导体指数（SOX）的官方目标点位</strong>。这背后有四条硬核的华尔街底层逻辑：</p>
+
+    <div class="two-col">
+      <div class="card">
+        <h3>1. 机构考核基准（Benchmark）决定研究预算</h3>
+        <p>全球养老金、主权基金和公募基金超过 90% 的美股考核基准是 <strong>S&amp;P 500</strong>（或 MSCI ACWI）。首席策略师的 Top-down 宏观模型是围绕美国 GDP、美联储利率、企业总利润与风险溢价搭建的，只有标普 500 能映射“全美经济”，纳指 100 和半导体在机构资产配置表里只是“子风格/子行业”，不会单列宏观年底点位。</p>
+      </div>
+      <div class="card">
+        <h3>2. 极端集中度：猜指数 = 赌三家公司财报</h3>
+        <p>QQQ 前 10 大股票权重超过 50%；而半导体 ETF <strong>SMH 仅有 25 只成分股，NVDA + TSM + AVGO 三家合计权重就逼近 40%–45%</strong>。只要英伟达推迟一代机柜量产、台积电调整资本开支或美国出台一条出口管制新规，指数单月就能剧烈跳动 ±20%——宏观模型在个股黑天鹅面前毫无意义。</p>
+      </div>
+      <div class="card">
+        <h3>3. 1.5x 高 Beta 放大误差至 ±40% 以上</h3>
+        <p>标普 500 的策略师预测误差都已经高达 14 个百分点。放到年化波动率常年 40%–90% 的半导体（SMH 5 年 Beta 达 1.45x，当前 20 日波动高达 93.86%）上，12 个月点位误差轻松达到 <strong>±35% ~ ±60%</strong>。策略师公开喊一个 SOX 点位，纯属给自己挖坑、消耗机构公信力。</p>
+      </div>
+      <div class="card">
+        <h3>4. 卖方内部分工与合规防火墙</h3>
+        <p>投行严格划分<strong>「宏观策略师（看大盘 SPX 与大类资产）」</strong>与<strong>「行业股票分析师（覆盖 NVDA/MSFT/AVGO 等单票）」</strong>；同时，QQQ 和 SMH 本身是第三方资管发行的 ETF 壳，合规部门通常禁止研究部直接对第三方 ETF 给出“官方目标价”，只允许对成分股单独评级。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5: QQQ & SEMICONDUCTOR 2027 DEEP DIVE -->
+  <section id="qqq-semi-2027" class="sec">
+    <div class="sec-tag">05 / QQQ &amp; SEMICONDUCTOR (SOX / SMH) 2027 OUTLOOK</div>
+    <h2>替代穿透方案：用“三大锚”完整拆解 2027 年 QQQ 与半导体的华尔街真实预期</h2>
+    <p class="measure">既然找不到官方年度点位，我们就用机构级研究真正使用的<strong>三套替代锚</strong>来还原 2027 年 QQQ 与半导体（SOX/SMH）的完整图景：<strong>① 自下而上成分股汇总隐含目标（附防坑折价）</strong>、<strong>② 产业硬数据（WSTS / Gartner / 云商 Capex / 估值水位）</strong>、<strong>③ 顶级投行对“云商 vs 芯片 vs 软件”的立场撕裂表</strong>。</p>
+
+    <!-- FIGURE 3: QQQ & SMH Implied Targets & Caution Band -->
+    <figure>
+      <div class="fig-title">图 3 · 2026-11-24 暴跌后的极端反差：QQQ 与 SMH 实盘水位 vs 自下而上分析师汇总目标 vs 情景走廊</div>
+      <div class="fig-svg-box">
+        <svg viewBox="0 0 880 320" role="img" aria-label="QQQ与SMH当前价、前高、自下而上目标价与审慎走廊对比图">
+          <!-- Left panel: QQQ ($400 to $1000) -->
+          <text x="20" y="24" font-size="14" font-weight="750" fill="#0F172A">A. 纳指 100 (QQQ) · 实盘 $638.10（距前高 -16.0%）</text>
+          <rect x="20" y="42" width="400" height="240" rx="10" fill="#F8FAFC" stroke="#E2E8F0"/>
+          <!-- Scale inside left panel: x from 50 ($400) to 390 ($1000), 600$ = 340px -> 0.5667px/$ -->
+          <!-- Ticks: 400(50), 500(106.7), 600(163.3), 700(220), 800(276.7), 900(333.3), 1000(390) -->
+          <line x1="50" y1="60" x2="50" y2="250" stroke="#E2E8F0"/>
+          <line x1="106.7" y1="60" x2="106.7" y2="250" stroke="#E2E8F0"/>
+          <line x1="163.3" y1="60" x2="163.3" y2="250" stroke="#E2E8F0"/>
+          <line x1="220" y1="60" x2="220" y2="250" stroke="#E2E8F0"/>
+          <line x1="276.7" y1="60" x2="276.7" y2="250" stroke="#E2E8F0"/>
+          <line x1="333.3" y1="60" x2="333.3" y2="250" stroke="#E2E8F0"/>
+          <line x1="390" y1="60" x2="390" y2="250" stroke="#E2E8F0"/>
+
+          <!-- Current QQQ $638.1 => x = 50 + 238.1*0.5667 = 184.9 -->
+          <line x1="184.9" y1="54" x2="184.9" y2="252" stroke="#DC2626" stroke-width="2" stroke-dasharray="4 3"/>
+          <text x="184.9" y="51" font-size="10.5" font-weight="700" fill="#B91C1C" text-anchor="middle">现价 $638</text>
+
+          <!-- Bar 1: TipRanks Bottom-up $906 => x = 50 + 506*0.5667 = 336.7 -->
+          <text x="54" y="83" font-size="11.5" font-weight="650" fill="#334155">TipRanks 个股加权目标（含滞后虚高）</text>
+          <line x1="184.9" y1="96" x2="336.7" y2="96" stroke="#F59E0B" stroke-width="6" stroke-linecap="round"/>
+          <circle cx="336.7" cy="96" r="5.5" fill="#D97706"/>
+          <text x="345" y="100" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700" fill="#B45309">$906 (+42%)</text>
+
+          <!-- Bar 2: Quantitative Base Corridor $660 - $765 => 197.3 to 256.8 -->
+          <text x="54" y="133" font-size="11.5" font-weight="650" fill="#334155">2027 中性估值走廊（21x–24x 前瞻 P/E）</text>
+          <rect x="197.3" y="142" width="59.5" height="12" rx="6" fill="#0F766E"/>
+          <text x="264" y="152" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700" fill="#0F766E">$660–$765 (+3%~+20%)</text>
+
+          <!-- Bar 3: 5Y Peak ~$760 => x = 254 -->
+          <text x="54" y="183" font-size="11.5" font-weight="650" fill="#334155">2026 前期历史高点（待收复失地）</text>
+          <line x1="184.9" y1="196" x2="254" y2="196" stroke="#64748B" stroke-width="3" stroke-dasharray="3 3"/>
+          <circle cx="254" cy="196" r="4.5" fill="#475569"/>
+          <text x="263" y="200" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="650" fill="#475569">~$760 (+19%)</text>
+
+          <!-- Bar 4: Stress Bear $460 - $630 => 84 to 180.3 -->
+          <text x="54" y="230" font-size="11.5" font-weight="650" fill="#B91C1C">AI Capex 失速压力区（对应瑞银 5,500）</text>
+          <rect x="84" y="237" width="96.3" height="10" rx="5" fill="#FCA5A5" stroke="#DC2626"/>
+          <text x="84" y="230" font-size="10" fill="#B91C1C"></text>
+          <text x="188" y="246" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#B91C1C">$460–$630</text>
+
+          <text x="50" y="268" font-size="10.5" fill="#64748B" text-anchor="middle">$400</text>
+          <text x="163.3" y="268" font-size="10.5" fill="#64748B" text-anchor="middle">$600</text>
+          <text x="276.7" y="268" font-size="10.5" fill="#64748B" text-anchor="middle">$800</text>
+          <text x="390" y="268" font-size="10.5" fill="#64748B" text-anchor="middle">$1,000</text>
+
+          <!-- Right panel: SMH ($200 to $800) -->
+          <text x="455" y="24" font-size="14" font-weight="750" fill="#0F172A">B. 半导体 (SMH) · 实盘 $426.75（距前高 -36.2%）</text>
+          <rect x="455" y="42" width="405" height="240" rx="10" fill="#F8FAFC" stroke="#E2E8F0"/>
+          <!-- Scale inside right panel: x from 485 ($200) to 825 ($800), 600$ = 340px -> 0.5667px/$ -->
+          <line x1="485" y1="60" x2="485" y2="250" stroke="#E2E8F0"/>
+          <line x1="598.3" y1="60" x2="598.3" y2="250" stroke="#E2E8F0"/>
+          <line x1="711.7" y1="60" x2="711.7" y2="250" stroke="#E2E8F0"/>
+          <line x1="825" y1="60" x2="825" y2="250" stroke="#E2E8F0"/>
+
+          <!-- Current SMH $426.75 => x = 485 + 226.75*0.5667 = 613.5 -->
+          <line x1="613.5" y1="54" x2="613.5" y2="252" stroke="#DC2626" stroke-width="2" stroke-dasharray="4 3"/>
+          <text x="613.5" y="51" font-size="10.5" font-weight="700" fill="#B91C1C" text-anchor="middle">现价 $427</text>
+
+          <!-- Bar 1: TipRanks Bottom-up $721 => x = 485 + 521*0.5667 = 780.2 -->
+          <text x="489" y="83" font-size="11.5" font-weight="650" fill="#334155">TipRanks 个股加权目标（重度粘性滞后）</text>
+          <line x1="613.5" y1="96" x2="780.2" y2="96" stroke="#F59E0B" stroke-width="6" stroke-linecap="round"/>
+          <circle cx="780.2" cy="96" r="5.5" fill="#D97706"/>
+          <text x="780" y="114" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700" fill="#B45309" text-anchor="end">$717–$724 (+68%~+70%)</text>
+
+          <!-- Bar 2: 2026 ATH $668.91 => x = 485 + 468.91*0.5667 = 750.7 -->
+          <text x="489" y="138" font-size="11.5" font-weight="650" fill="#334155">2026 前期历史高点（$668.91）</text>
+          <line x1="613.5" y1="150" x2="750.7" y2="150" stroke="#0F766E" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="750.7" cy="150" r="5" fill="#0F766E"/>
+          <text x="758" y="154" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700" fill="#0F766E">$669 (+56.7%)</text>
+
+          <!-- Bar 3: MA20 right-side threshold $483.86 => x = 485 + 283.86*0.5667 = 645.9 -->
+          <text x="489" y="185" font-size="11.5" font-weight="650" fill="#334155">信号灯右侧企稳门槛（MA20 = $483.86）</text>
+          <line x1="613.5" y1="197" x2="645.9" y2="197" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="645.9" cy="197" r="5" fill="#2563EB"/>
+          <text x="654" y="201" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700" fill="#1D4ED8">$484 (+13.4% 才谈右侧)</text>
+
+          <!-- Bar 4: Deep cycle bear $270-$350 => 524.7 to 570 -->
+          <text x="489" y="230" font-size="11.5" font-weight="650" fill="#B91C1C">历史周期深熊压力（-50% ~ -60% 距高点）</text>
+          <rect x="524.7" y="237" width="45.3" height="10" rx="5" fill="#FCA5A5" stroke="#DC2626"/>
+          <text x="577" y="246" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#B91C1C">$270–$350</text>
+
+          <text x="485" y="268" font-size="10.5" fill="#64748B" text-anchor="middle">$200</text>
+          <text x="598.3" y="268" font-size="10.5" fill="#64748B" text-anchor="middle">$400</text>
+          <text x="711.7" y="268" font-size="10.5" fill="#64748B" text-anchor="middle">$600</text>
+          <text x="825" y="268" font-size="10.5" fill="#64748B" text-anchor="middle">$800</text>
+
+          <text x="440" y="308" font-size="12" fill="#475569" text-anchor="middle">关键提醒：暴跌后的 TipRanks 个股汇总目标价尚未充分消化盈利下修风险，历史上常滞后 1–2 个财报季才下调</text>
+        </svg>
+      </div>
+      <figcaption>
+        数据来源：实盘价格取自本机 <code>snapshot.js</code>（2026-11-24 收盘：QQQ $638.10、SMH $426.75、MA20 $483.86、前高 $668.91）；自下而上目标价来自 TipRanks 2026 年 11 月成分股加权汇总（QQQ ~$904–$908、SMH ~$717–$724、SOXX ~$220.6）；QQQ 中性估值与压力走廊综合市场量化 P/E 跟踪模型与瑞银 AI 情景。
+      </figcaption>
+    </figure>
+
+    <!-- Anchor 2: Semiconductor Fundamentals -->
+    <div class="callout danger">
+      <strong>读懂 2027 半导体最核心的「12.8x 估值悖论」：为什么这么便宜市场还在砸盘？</strong><br>
+      据本地 <code>03_JPMorgan_AM_Market_Outlook_2027_APAC.pdf</code>（p18）与 <code>01_JPMorgan_AM_Investment_Outlook_2027.pdf</code>（p11）披露：
+      一方面，行业基本面绝对值依然炸裂——<strong>WSTS 预计 2027 年全球半导体销售额再增 +27% 至 $1.9 万亿</strong>，Gartner 预计存储单板块突破 $1 万亿，市场一致预期 2027 年美国半导体盈利增长 <strong>+78%</strong>，且前瞻 P/E 已被杀跌压至 <strong>12.8x</strong>（SOX 逼近 2022 年周期谷底 ~12x，远低于云商 21.6x、硬件 24.7x、软件 24.4x）；<br>
+      但另一方面，半导体是经典的<strong>“周期顶低 P/E”行业</strong>——股价交易的不是绝对利润高不高，而是<strong>二阶导（增速见顶）</strong>。高盛明确警告 2027 上半年 AI Capex 增速脉冲见顶，五大云商自由现金流转负且大举发债（2026 年 AI 债发行达 $3,000–$3,500 亿），市场正在激烈博弈：<strong>12.8x 究竟是错杀黄金坑，还是“2027 盈利即将下修前的估值陷阱”？</strong>
+    </div>
+
+    <!-- Anchor 3: Institutional Stance Table on QQQ / Tech / Semis -->
+    <h3 style="margin-top:26px;">主流投行与产业机构对 2027 年「QQQ / 云厂商 / 半导体（SOX/SMH）」立场全对照</h3>
+    <div class="controls">
+      <div class="filter-group" id="stanceFilter">
+        <button class="filter-btn active" data-stance="all">全部立场 (11)</button>
+        <button class="filter-btn" data-stance="bull">偏多 / 视大跌为买点 (4)</button>
+        <button class="filter-btn" data-stance="rotate">内部轮动 / 买云与应用避芯片 (4)</button>
+        <button class="filter-btn" data-stance="caution">谨慎 / 预警增速见顶或泡沫 (3)</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table id="stanceTable">
+        <thead>
+          <tr>
+            <th style="width:17%;">机构 / 来源</th>
+            <th style="width:12%;">核心立场</th>
+            <th style="width:24%;">对 QQQ / 云厂商与软件观点</th>
+            <th style="width:25%;">对半导体（SOX / SMH）观点</th>
+            <th style="width:22%;">核心量化锚与出处</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-stance="bull">
+            <td>WSTS / Gartner<br><small>权威产业机构</small></td>
+            <td><span class="pill pill-green">产业高增</span></td>
+            <td>AI 数据中心占全球芯片营收比从 2026 年 36.5% 升向 2030 年 53%+。</td>
+            <td>2027 全球半导体销售额再增 <strong>+27%</strong> 至 <strong>$1.9T–$2.34T</strong>；存储单板块破 $1T（HBM 领跑）。</td>
+            <td>反映绝对需求极强，但未对冲二级市场估值收缩与周期波动。</td>
+          </tr>
+          <tr data-stance="bull">
+            <td>摩根士丹利<br><small>Morgan Stanley</small></td>
+            <td><span class="pill pill-green">积极看多</span></td>
+            <td>称 2026 年 11 月抛售为“绝佳击球点（fat pitch）”；最高超配股票。</td>
+            <td>2027 云商 AI Capex 达 <strong>$1.6T–$1.7T</strong>（增速从 100%+ 正常化至 ~60%）；瓶颈在电力审批而非需求。</td>
+            <td>标普目标 8,700（19x EPS $458）；偏好具即期变现与电网配套标的。</td>
+          </tr>
+          <tr data-stance="bull">
+            <td>汇丰私行<br><small>HSBC PB</small></td>
+            <td><span class="pill pill-green">乐观拐点</span></td>
+            <td>全场最乐观于 AI 变现拐点：预计 <strong>2027 年云厂商营收增速反超资本开支增速</strong>。</td>
+            <td>超配全球科技与 AI 电力基建，认可半导体已兑现的强劲盈利。</td>
+            <td>本地 PDF <code>08_HSBC_Think_Future_2027.pdf</code> (p3)。</td>
+          </tr>
+          <tr data-stance="bull">
+            <td>摩根大通（全球市场）<br><small>JPM Research</small></td>
+            <td><span class="pill pill-blue">温和偏多</span></td>
+            <td>AI 超级周期远未结束，企业工作流真实算力需求是当前供给的数倍。</td>
+            <td>台积电与 HBM/先进封装订单锁至 2027 年底，但需警惕美联储紧缩压制流动性。</td>
+            <td>标普目标 8,200（盈利 +15%）；看重产能锁定龙头。</td>
+          </tr>
+          <tr data-stance="rotate">
+            <td>摩根大通私行<br><small>JPM Private Bank</small></td>
+            <td><span class="pill pill-warn">买云避芯</span></td>
+            <td><strong>反共识看好云巨头</strong>：2027 是超大规模云厂商自由现金流（FCF）低谷，反而应逆向布局。</td>
+            <td><strong>对半导体转为谨慎</strong>：芯片作为卖水人已享受最高利润弹性，后续面临高基数与 Capex 增速放缓。</td>
+            <td>本地 PDF <code>02_JPMorgan_Private_Bank_Outlook_2027.pdf</code> (p28, p36)。</td>
+          </tr>
+          <tr data-stance="rotate">
+            <td>摩根资管<br><small>JPM AM 全球/亚太</small></td>
+            <td><span class="pill pill-warn">降集中度</span></td>
+            <td>AI 产业链已占标普权重 <strong>48.6%</strong>；云商回购因 FCF 承压而下滑，债市开始严查 neoclouds。</td>
+            <td>美股半导体占标普 <strong>14.8%</strong>、前瞻 P/E <strong>12.8x</strong>；但 2027 盈利共识高达 <strong>+78%</strong>，一旦 Capex 放缓极易触发盈利下修！</td>
+            <td>本地 PDF <code>01</code> (p11, p14) 与 <code>03</code> (p18)。</td>
+          </tr>
+          <tr data-stance="rotate">
+            <td>景顺 / 路博迈<br><small>Invesco / NB</small></td>
+            <td><span class="pill pill-warn">切向应用</span></td>
+            <td>领涨重心从基础设施层切换至<strong>软件、数据平台与 AI 行业应用者</strong>；美股或跑输非美。</td>
+            <td>明确看淡纯硬件赋能者（Hardware Enablers），主张扩散至中盘与周期价值股。</td>
+            <td>2027 展望专题（<em>Beyond Concentration</em> / <em>Solving for 2027</em>）。</td>
+          </tr>
+          <tr data-stance="rotate">
+            <td>巴克莱<br><small>Barclays</small></td>
+            <td><span class="pill pill-warn">控集中度</span></td>
+            <td>超配美股与科技/医疗/能源，但警示高利率与前十集中度；标普盈利增速从 32.7% 降至 16.1%。</td>
+            <td>全球算力芯片支出超 $1.5T，但高度依赖少数 AI 硬件龙头是最大隐忧，韩台芯片与美股高度同源。</td>
+            <td>策略组标普 8,700；本地 PDF <code>06_Barclays</code> (p19)。</td>
+          </tr>
+          <tr data-stance="caution">
+            <td>高盛<br><small>Goldman Sachs</small></td>
+            <td><span class="pill pill-red">增速见顶</span></td>
+            <td>AI 贡献标普峰值市值增量 <strong>92%</strong>、盈利增量 <strong>62%</strong>，却仅占 GDP 增量 <strong>21%</strong>；大盘 8,700 但路径更颠簸。</td>
+            <td><strong>明确警示 2027 或是半导体盈利增速周期高点</strong>：AI Capex 同比增速脉冲在 <strong>2027 上半年见顶</strong>，云商现金流消耗受限。</td>
+            <td>本地 PDF <code>04</code> (p4–5) &amp; <code>05</code> (p22, p27) + Delta One 交易台。</td>
+          </tr>
+          <tr data-stance="caution">
+            <td>美国银行<br><small>BofA Securities</small></td>
+            <td><span class="pill pill-red">全场最慎</span></td>
+            <td>给出全场最低标普目标 <strong>7,800</strong>：高估值、云商举债扩张与拥挤持仓压制估值扩张空间。</td>
+            <td>半导体基准增速预期最保守（<strong>+11.6%</strong>），提示 2026 超强周期后的正常化回调风险。</td>
+            <td>2027 美股策略展望（Savita Subramanian）。</td>
+          </tr>
+          <tr data-stance="caution">
+            <td>瑞银 / DWS<br><small>UBS / DWS</small></td>
+            <td><span class="pill pill-red">泡沫风控</span></td>
+            <td>瑞银将美股降至<strong>中性</strong>、独选欧元区；DWS 披露大企业仅约 30% 能证明量化 AI 回报，前瞻盈利较 Shiller 均值溢价近 90%。</td>
+            <td>瑞银给出 <strong>20% 概率“AI 泡沫破灭”情景（标普 5,500）</strong>，点名半导体与数据中心供应链将首当其冲遭遇陡峭盈利下修。</td>
+            <td>本地 PDF <code>16_UBS</code> (p33, p60) &amp; <code>12_DWS</code> (p13)。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 6: PRACTICAL PLAYBOOK FOR WORKBENCH -->
+  <section id="workbench-map" class="sec">
+    <div class="sec-tag">06 / WORKBENCH INTEGRATION</div>
+    <h2>去伪存真：如何把投行展望正确接入「账户 A（QQQ V3.2）+ 账户 B（SMH 信号灯）」？</h2>
+    <p class="measure">既然历史回测证明“靠投行点位炒股必吃大亏”，那阅读这 17+ 家投行报告的正确姿势是什么？答案是：<strong>剥离“点位噪音”，提取“宏观引信与极端情景”，并严格服从本机量化系统的机械风控红线。</strong></p>
+
+    <!-- FIGURE 4: Signal vs Noise Matrix -->
+    <figure>
+      <div class="fig-title">图 4 · 华尔街年度展望“去伪存真”使用指南与双账户实战对接</div>
+      <div class="fig-svg-box">
+        <svg viewBox="0 0 880 260" role="img" aria-label="华尔街投行展望高噪音项与高价值项对照及双账户实盘规则映射">
+          <!-- Left: Ignore / Low Signal -->
+          <rect x="16" y="16" width="268" height="226" rx="12" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.5"/>
+          <text x="34" y="44" font-size="14" font-weight="750" fill="#991B1B">✕ 高噪音 / 绝不用于择时</text>
+          <line x1="34" y1="56" x2="266" y2="56" stroke="#FECACA"/>
+          <text x="34" y="80" font-size="12.5" font-weight="650" fill="#7F1D1D">• 单年标普目标点位（8,700 vs 8,200）</text>
+          <text x="44" y="98" font-size="11.5" fill="#991B1B">历史年均误差 ±14pp（±1,000点）</text>
+          <text x="34" y="126" font-size="12.5" font-weight="650" fill="#7F1D1D">• 暴跌后 TipRanks 个股汇总目标</text>
+          <text x="44" y="144" font-size="11.5" fill="#991B1B">QQQ +42% / SMH +68% 含严重粘性虚高</text>
+          <text x="34" y="172" font-size="12.5" font-weight="650" fill="#7F1D1D">• “基准无衰退”的一致线性外推</text>
+          <text x="44" y="190" font-size="11.5" fill="#991B1B">2000/2008/2022 熊市前全部一致看涨</text>
+          <text x="34" y="218" font-size="12.5" font-weight="650" fill="#7F1D1D">• 年中随大盘暴涨后的连续上修</text>
+
+          <!-- Middle: Extract / High Signal -->
+          <rect x="306" y="16" width="268" height="226" rx="12" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.5"/>
+          <text x="324" y="44" font-size="14" font-weight="750" fill="#0F766E">✓ 高价值 / 提炼为宏观雷达</text>
+          <line x1="324" y1="56" x2="556" y2="56" stroke="#99F6E4"/>
+          <text x="324" y="80" font-size="12.5" font-weight="650" fill="#115E59">• 极端下行压力锚（仓位承压测试）</text>
+          <text x="334" y="98" font-size="11.5" fill="#0F766E">瑞银 AI 破灭 5,500 / 巴克莱 40% 下行概率</text>
+          <text x="324" y="126" font-size="12.5" font-weight="650" fill="#115E59">• 二阶导拐点与信用暗礁</text>
+          <text x="334" y="144" font-size="11.5" fill="#0F766E">27H1 Capex 增速顶 + AI 发债利差走阔</text>
+          <text x="324" y="172" font-size="12.5" font-weight="650" fill="#115E59">• 利率与汇率风险日历</text>
+          <text x="334" y="190" font-size="11.5" fill="#0F766E">沃什框架评估 + 4–6月法国大选 + 人民币升值</text>
+          <text x="324" y="218" font-size="12.5" font-weight="650" fill="#115E59">• 产业链内部分歧（云商 vs 芯片）</text>
+
+          <!-- Arrow -->
+          <line x1="574" y1="129" x2="594" y2="129" stroke="#0F766E" stroke-width="2.5"/>
+          <polygon points="594,123 604,129 594,135" fill="#0F766E"/>
+
+          <!-- Right: Workbench Execution -->
+          <rect x="606" y="16" width="258" height="226" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.5"/>
+          <text x="624" y="44" font-size="14" font-weight="750" fill="#1E40AF">★ 本机双账户机械执行红线</text>
+          <line x1="624" y1="56" x2="846" y2="56" stroke="#BFDBFE"/>
+          <text x="624" y="80" font-size="12.5" font-weight="700" fill="#1E3A8A">账户 A · QQQ V3.2 两融（现状态：关）</text>
+          <text x="624" y="98" font-size="11.5" fill="#1D4ED8">• 11/24 波动 48.0% &gt;&gt; 30% 断崖，严禁开融</text>
+          <text x="624" y="115" font-size="11.5" fill="#1D4ED8">• BAA10Y/NFCI 双灯精准盯防 AI 信用债</text>
+          <text x="624" y="132" font-size="11.5" fill="#1D4ED8">• 人民币看升(6.45–6.6)叠加溢价护栏</text>
+          <line x1="624" y1="148" x2="846" y2="148" stroke="#BFDBFE" stroke-dasharray="3 3"/>
+          <text x="624" y="170" font-size="12.5" font-weight="700" fill="#1E3A8A">账户 B · SMH 现货信号灯（现：橙灯）</text>
+          <text x="624" y="188" font-size="11.5" fill="#1D4ED8">• 11/24 波动 93.9% &gt;&gt; 45% 红线，冻结左侧</text>
+          <text x="624" y="205" font-size="11.5" fill="#1D4ED8">• 等波动 &lt;45% 且连 3 日站稳上行 MA20</text>
+          <text x="624" y="222" font-size="11.5" fill="#1D4ED8">• 20% 港股税下严防无盈利割肉重置成本</text>
+        </svg>
+      </div>
+    </figure>
+
+    <div class="two-col">
+      <div class="card accent-top">
+        <h3>账户 A（A 股两融 · 纳指 QQQ V3.2）当下对照</h3>
+        <p>截至 <strong>2026-11-24</strong>，QQQ 收盘 <strong>$638.10</strong>，距前高回撤 <strong>-16.0%</strong>，20 日年化波动率高达 <strong>48.0%</strong>（远超 30% 凯利方差拖累红线），距 200 日均线 <strong>-6.63%</strong>，V3.2 基础信号为<strong>「关闭」</strong>。</p>
+        <p>此时哪怕高盛、大摩齐喊标普 8,700，TipRanks 显示 QQQ 隐含 +42%，也<strong>绝不能提前违规加杠杆</strong>。2027 年投行高度一致指出的「AI 债发行暴增与 neoclouds 利差走阔」，正好由 V3.2 现成的 <strong>BAA10Y + NFCI 信用双灯</strong> 自动监控——若未来触发 65% 修复条款时双灯亮红，系统会自动下调至 45%，无需人工拍脑袋猜宏观。</p>
+      </div>
+      <div class="card warn-top">
+        <h3>账户 B（港美股现货 · 半导体 SMH 信号灯）当下对照</h3>
+        <p>截至 <strong>2026-11-24</strong>，SMH 收盘 <strong>$426.75</strong>，距前高 $668.91 深跌 <strong>-36.2%</strong>，20 日波动率飙升至 <strong>93.86%</strong>（远超 45% 物理断崖），SMH/QQQ 回撤剪刀差达 <strong>20.2 个百分点</strong>，信号灯亮<strong>「橙灯 · 高波踩踏冻结」</strong>。</p>
+        <p>投行关于「2027 上半年 AI Capex 增速脉冲见顶」与「半导体 12.8x 低 P/E 可能是周期增速顶博弈」的深度分歧，恰恰验证了信号灯<strong>严禁在高波期左侧硬接飞刀</strong>的必要性：必须等到波动率回落至 45% 下方并连续 3 日站稳上行 MA20（现 $483.86）后再谈右侧动作；在港股 20% 税制下，若年内无已实现盈利，更切勿因恐慌割肉而跌入成本重置陷阱。</p>
+      </div>
+    </div>
+  </section>
+
+  <blockquote class="pull">
+    <p>“华尔街点位目标最大的用处，不是告诉你明年 12 月 31 日市场会在哪里，而是告诉你此刻市场的一致预期有多拥挤、以及一旦剧本反转，底部压力锚可能砸到哪里。”</p>
+    <footer>—— 综合 Bespoke/Bloomberg 25 年策略师回测、FactSet 20 年个股目标审计与 2027 全球 17+ 家投行展望整理</footer>
+  </blockquote>
+
+  <footer class="foot">
+    <span>独立专题分析 · 已接入「财富研究工作台」与「2027 全球投行展望库」 · 数据基准 2026-11-25</span>
+    <span>
+      <a href="财富工具导览.html#reports-hub">返回研报中心</a> ·
+      <a href="2027投行展望整理/index.html">查看 17 家机构原文 PDF 库</a> ·
+      <a href="#top">回到顶部 ↑</a>
+    </span>
+  </footer>
+
+</div>
+</main>
+
+<script>
+(function() {
+  // 1. Sync theme with 财富工具导览.html
+  const themeKey = 'wealth-guide-theme.v1';
+  const themeBtn = document.getElementById('themeToggle');
+  const sysDark = window.matchMedia('(prefers-color-scheme: dark)');
+  function applyTheme(mode) {
+    const dark = mode === 'dark' || (mode !== 'light' && sysDark.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    if (themeBtn) {
+      themeBtn.textContent = dark ? '☀' : '☾';
+      themeBtn.title = dark ? '切换至浅色模式' : '切换至深色模式';
+    }
+  }
+  const getSaved = () => { try { return localStorage.getItem(themeKey); } catch { return null; } };
+  applyTheme(getSaved());
+  sysDark.addEventListener('change', () => applyTheme(getSaved()));
+  themeBtn?.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem(themeKey, next); } catch {}
+    applyTheme(next);
+  });
+
+  // 2. Stance filter for QQQ/Semiconductor table
+  const btns = document.querySelectorAll('#stanceFilter .filter-btn');
+  const rows = document.querySelectorAll('#stanceTable tbody tr');
+  btns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      btns.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const target = btn.getAttribute('data-stance');
+      rows.forEach(r => {
+        r.style.display = (target === 'all' || r.getAttribute('data-stance') === target) ? '' : 'none';
+      });
+    });
+  });
+})();
+</script>
+</body>
+</html>

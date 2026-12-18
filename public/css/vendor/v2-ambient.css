@@ -1,0 +1,1125 @@
+/* ==========================================================================
+   Tri-Mode Visual & Atmosphere Engine (v3 — Maximum Contrast & Fun):
+   1. [data-ambient-mode="calm"]   : Minimalist watchmaker micro-breathing
+   2. [data-ambient-mode="vivid"]  : Serene VisionOS silk aura & water ripple
+      (Zero tiring line streaks)
+   3. [data-ambient-mode="casino"] : FULL VEGAS HIGH-ROLLER ARCADE PIT —
+      Heartbeat lockdown vignette, chasing bulb borders, 3-reel playable slot
+      machine with physical pull-lever, pocket poker cards, screen shake,
+      JACKPOT banner, chip-tap bursts & WebAudio arcade synthesizer!
+   ========================================================================== */
+
+/* --- Keyframes: Calm & Refined Vivid --- */
+@keyframes wg-breathe-calm {
+  0% { transform: scale(0.85); opacity: 0.72; }
+  65% { transform: scale(2.45); opacity: 0; }
+  100% { transform: scale(2.45); opacity: 0; }
+}
+@keyframes wg-breathe-sleep {
+  0% { transform: scale(0.9); opacity: 0.56; }
+  70% { transform: scale(2.2); opacity: 0; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+@keyframes wg-ripple-vivid {
+  0% { transform: scale(0.88); opacity: 0.68; }
+  76% { transform: scale(2.75); opacity: 0; }
+  100% { transform: scale(2.75); opacity: 0; }
+}
+@keyframes wg-horizon-soft {
+  0%, 100% { opacity: 0.10; }
+  50% { opacity: 0.26; }
+}
+@keyframes wg-aurora-drift-1 {
+  0%, 100% { transform: translate3d(-3%, -2%, 0) scale(1); }
+  50% { transform: translate3d(6%, 5%, 0) scale(1.08); }
+}
+@keyframes wg-aurora-drift-2 {
+  0%, 100% { transform: translate3d(4%, 2%, 0) scale(1.03); }
+  50% { transform: translate3d(-6%, -4%, 0) scale(0.94); }
+}
+@keyframes wg-aurora-drift-3 {
+  0%, 100% { transform: translate3d(0%, 3%, 0) scale(0.97); }
+  50% { transform: translate3d(5%, -5%, 0) scale(1.1); }
+}
+@keyframes wg-specular-gentle {
+  0% { transform: translateX(-140%) skewX(-22deg); opacity: 0; }
+  10% { opacity: 0.65; }
+  28% { transform: translateX(240%) skewX(-22deg); opacity: 0; }
+  100% { transform: translateX(240%) skewX(-22deg); opacity: 0; }
+}
+@keyframes wg-dot-heartbeat {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.88); }
+}
+@keyframes wg-curve-fade-grow {
+  0% { opacity: 0.22; }
+  100% { opacity: 1; }
+}
+@keyframes wg-band-bloom {
+  0% { opacity: 0; transform: scaleY(0.95); }
+  100% { opacity: 1; transform: scaleY(1); }
+}
+@keyframes wg-toast-pop {
+  0% { opacity: 0; transform: translate(-50%, -10px) scale(0.96); }
+  14% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  84% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -6px) scale(0.98); }
+}
+
+/* --- Keyframes: Over-the-Top Vegas Casino Mode --- */
+@keyframes wg-casino-marquee-scroll {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
+}
+@keyframes wg-casino-sonar-urgent {
+  0% { transform: scale(0.65); opacity: 1; }
+  75% { transform: scale(4.8); opacity: 0; }
+  100% { transform: scale(4.8); opacity: 0; }
+}
+@keyframes wg-casino-core-strobe {
+  0%, 100% { transform: scale(1); filter: drop-shadow(0 0 8px #fbbf24) drop-shadow(0 0 18px #ef4444); }
+  50% { transform: scale(1.45); filter: drop-shadow(0 0 14px #fef08a) drop-shadow(0 0 26px #f59e0b); }
+}
+@keyframes wg-casino-surge {
+  0% { stroke-dashoffset: 1140; opacity: 0; }
+  10% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { stroke-dashoffset: -140; opacity: 0; }
+}
+@keyframes wg-casino-push-ring {
+  0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.85), 0 4px 18px rgba(220, 38, 38, 0.45); transform: scale(1); }
+  55% { box-shadow: 0 0 0 11px rgba(245, 158, 11, 0), 0 6px 24px rgba(245, 158, 11, 0.65); transform: scale(1.035); }
+  100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0), 0 4px 18px rgba(220, 38, 38, 0.45); transform: scale(1); }
+}
+@keyframes wg-casino-border-pulse {
+  0%, 100% {
+    border-color: rgba(251, 191, 36, 0.85);
+    box-shadow: 0 0 26px -3px rgba(245, 158, 11, 0.42), inset 0 0 22px rgba(245, 158, 11, 0.10);
+  }
+  50% {
+    border-color: rgba(239, 68, 68, 0.92);
+    box-shadow: 0 0 36px -1px rgba(239, 68, 68, 0.52), inset 0 0 28px rgba(251, 191, 36, 0.16);
+  }
+}
+@keyframes wg-casino-bulbs-chase {
+  0%, 49.9% { background-position: 0 0; }
+  50%, 100% { background-position: 18px 0; }
+}
+@keyframes wg-casino-vignette-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 0.92; }
+}
+@keyframes wg-casino-lockdown-throb {
+  0%, 100% { box-shadow: inset 0 0 45px rgba(220, 38, 38, 0.28); }
+  22% { box-shadow: inset 0 0 95px rgba(239, 68, 68, 0.68), inset 0 0 25px rgba(251, 191, 36, 0.35); }
+  44% { box-shadow: inset 0 0 50px rgba(220, 38, 38, 0.32); }
+  66% { box-shadow: inset 0 0 115px rgba(239, 68, 68, 0.78), inset 0 0 30px rgba(251, 191, 36, 0.42); }
+}
+@keyframes wg-casino-chip-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes wg-casino-urgent-bar {
+  0% { width: 6%; background-position: 0% 50%; }
+  88% { width: 100%; background-position: 100% 50%; }
+  100% { width: 6%; background-position: 0% 50%; }
+}
+@keyframes wg-casino-clock-flash {
+  0%, 100% { background: linear-gradient(135deg, #7f1d1d, #dc2626); }
+  50% { background: linear-gradient(135deg, #b91c1c, #ef4444); box-shadow: 0 0 18px rgba(239, 68, 68, 0.9); }
+}
+@keyframes wg-slot-jackpot-pop {
+  0% { transform: scale(1.22); color: #fef08a; text-shadow: 0 0 20px rgba(250, 204, 21, 1); }
+  100% { transform: scale(1); }
+}
+@keyframes wg-reel-blur-spin {
+  0% { transform: translateY(-6px); filter: blur(1.4px); }
+  50% { transform: translateY(6px); filter: blur(2px); }
+  100% { transform: translateY(-6px); filter: blur(1.4px); }
+}
+@keyframes wg-screen-shake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  15% { transform: translate3d(-5px, 3px, 0) rotate(-0.3deg); }
+  30% { transform: translate3d(5px, -4px, 0) rotate(0.3deg); }
+  45% { transform: translate3d(-4px, -2px, 0) rotate(-0.2deg); }
+  60% { transform: translate3d(4px, 3px, 0) rotate(0.2deg); }
+  75% { transform: translate3d(-2px, 1px, 0); }
+}
+@keyframes wg-jackpot-banner-slam {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.45) rotate(-6deg); }
+  18% { opacity: 1; transform: translate(-50%, -50%) scale(1.08) rotate(1.5deg); }
+  28% { transform: translate(-50%, -50%) scale(0.97) rotate(-0.5deg); }
+  38%, 82% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(0deg); }
+  100% { opacity: 0; transform: translate(-50%, -62%) scale(0.92); }
+}
+@keyframes wg-poker-float {
+  0%, 100% { transform: translateY(0) rotate(-6deg); }
+  50% { transform: translateY(-4px) rotate(-3deg); }
+}
+@keyframes wg-confetti-fall {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  100% { opacity: 0; transform: translate3d(var(--tx, 40px), var(--ty, -160px), 0) rotate(var(--rot, 320deg)) scale(0.5); }
+}
+
+body.wg-casino-shaking > main,
+body.wg-casino-shaking > .wrap {
+  animation: wg-screen-shake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* ==========================================================================
+   0. Topbar 3-Way Segmented Mode Switcher (`静谧 | ✦ 灵动 | ♠ 赌场`)
+   ========================================================================== */
+.ambient-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2.5px;
+  border-radius: 999px;
+  background: var(--card-2, var(--surface-2, rgba(148, 163, 184, 0.14)));
+  border: 1px solid var(--line-strong, var(--border, rgba(148, 163, 184, 0.28)));
+}
+.ambient-mode-seg.is-inline-calc {
+  margin-left: 8px;
+  vertical-align: middle;
+}
+.ambient-mode-seg button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted, #64748b);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 5px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ambient-mode-seg button:hover {
+  color: var(--ink, #0f172a);
+}
+.ambient-mode-seg button[aria-pressed="true"][data-ambient-set="calm"] {
+  background: var(--card-solid, var(--surface, #ffffff));
+  color: var(--ink, #0f172a);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+.ambient-mode-seg button[aria-pressed="true"][data-ambient-set="vivid"] {
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--accent, #0ea5e9) 18%, var(--card-solid, var(--surface, #fff))),
+    color-mix(in srgb, #10b981 12%, var(--card-solid, var(--surface, #fff))));
+  color: var(--ink, #0f172a);
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--accent, #0ea5e9) 24%, transparent);
+}
+.ambient-mode-seg button[aria-pressed="true"][data-ambient-set="casino"] {
+  background: linear-gradient(135deg, #dc2626 0%, #d97706 50%, #fbbf24 100%);
+  color: #1c0a04;
+  font-weight: 850;
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.75);
+}
+
+.wg-mode-toast {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1005;
+  pointer-events: none;
+  padding: 8px 18px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 720;
+  color: var(--ink, #0f172a);
+  background: color-mix(in srgb, var(--card-solid, var(--surface, #ffffff)) 90%, transparent);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  border: 1px solid color-mix(in srgb, var(--accent, var(--s1, #0ea5e9)) 42%, var(--line, rgba(148,163,184,0.25)));
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.24);
+  animation: wg-toast-pop 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+:root[data-ambient-mode="casino"] .wg-mode-toast {
+  background: linear-gradient(135deg, rgba(24, 10, 8, 0.96), rgba(58, 14, 10, 0.96));
+  color: #fef08a;
+  border: 1.5px solid #fbbf24;
+  box-shadow: 0 0 32px rgba(245, 158, 11, 0.62);
+}
+
+/* ==========================================================================
+   1. Ambient Stage + Casino High-Tension Edge Heartbeat Vignette
+   ========================================================================== */
+.wg-aurora-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.45s ease, visibility 0.45s ease;
+}
+:root[data-ambient-mode="vivid"] .wg-aurora-stage,
+:root[data-ambient-mode="casino"] .wg-aurora-stage {
+  opacity: 1;
+  visibility: visible;
+}
+body > header,
+body > main,
+body > footer,
+body > .wrap {
+  position: relative;
+  z-index: 1;
+}
+
+.wg-aurora-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(88px);
+  will-change: transform;
+}
+.wg-aurora-orb.is-1 {
+  top: -16%; left: -6%;
+  width: min(54vw, 650px); height: min(42vw, 480px);
+  background: radial-gradient(circle, rgba(14, 165, 233, 0.12) 0%, rgba(16, 185, 129, 0.07) 50%, transparent 74%);
+}
+.wg-aurora-orb.is-2 {
+  top: -12%; right: -8%;
+  width: min(50vw, 600px); height: min(40vw, 460px);
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.10) 0%, rgba(99, 102, 241, 0.06) 50%, transparent 72%);
+}
+.wg-aurora-orb.is-3 {
+  bottom: -20%; left: 26%;
+  width: min(54vw, 680px); height: min(38vw, 420px);
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.09) 0%, transparent 70%);
+}
+[data-theme="dark"] .wg-aurora-orb.is-1 {
+  background: radial-gradient(circle, rgba(20, 184, 166, 0.16) 0%, rgba(14, 165, 233, 0.09) 50%, transparent 74%);
+}
+[data-theme="dark"] .wg-aurora-orb.is-2 {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.13) 0%, rgba(139, 92, 246, 0.08) 50%, transparent 72%);
+}
+[data-theme="dark"] .wg-aurora-orb.is-3 {
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.10) 0%, transparent 70%);
+}
+:root[data-ambient-mode="vivid"] .wg-aurora-orb.is-1 { animation: wg-aurora-drift-1 22s ease-in-out infinite; }
+:root[data-ambient-mode="vivid"] .wg-aurora-orb.is-2 { animation: wg-aurora-drift-2 26s ease-in-out infinite; }
+:root[data-ambient-mode="vivid"] .wg-aurora-orb.is-3 { animation: wg-aurora-drift-3 30s ease-in-out infinite; }
+
+/* Casino Pit Felt Pattern + Adrenaline Vignette Frame */
+:root[data-ambient-mode="casino"] .wg-aurora-stage {
+  background-image:
+    radial-gradient(rgba(251, 191, 36, 0.11) 1px, transparent 1px),
+    radial-gradient(rgba(220, 38, 38, 0.08) 1px, transparent 1px);
+  background-size: 26px 26px;
+  background-position: 0 0, 13px 13px;
+}
+:root[data-ambient-mode="casino"] .wg-aurora-orb.is-1 {
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.34) 0%, rgba(217, 119, 6, 0.16) 50%, transparent 74%);
+  animation: wg-aurora-drift-1 7s ease-in-out infinite;
+}
+:root[data-ambient-mode="casino"] .wg-aurora-orb.is-2 {
+  background: radial-gradient(circle, rgba(220, 38, 38, 0.32) 0%, rgba(245, 158, 11, 0.14) 50%, transparent 74%);
+  animation: wg-aurora-drift-2 8.5s ease-in-out infinite;
+}
+:root[data-ambient-mode="casino"] .wg-aurora-orb.is-3 {
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.25) 0%, rgba(234, 179, 8, 0.12) 52%, transparent 74%);
+  animation: wg-aurora-drift-3 8s ease-in-out infinite;
+}
+
+.wg-casino-vignette {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  pointer-events: none;
+  box-shadow: inset 0 0 55px rgba(220, 38, 38, 0.22), inset 0 0 18px rgba(245, 158, 11, 0.18);
+  animation: wg-casino-vignette-pulse 2.4s ease-in-out infinite;
+}
+:root[data-ambient-mode="casino"] .wg-casino-vignette {
+  display: block;
+}
+/* Final 10-second High-Tension Heartbeat Lockdown! */
+:root[data-ambient-mode="casino"][data-casino-lockdown="true"] .wg-casino-vignette {
+  animation: wg-casino-lockdown-throb 1.0s ease-in-out infinite !important;
+}
+
+/* ==========================================================================
+   2. SVG Live Endpoint & Curve Treatments
+   ========================================================================== */
+.wg-live-anchor {
+  --pulse-color: var(--accent, var(--s1, #2563eb));
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+.wg-live-anchor[data-hover-dim="true"] { opacity: 0.24; }
+.wg-live-anchor[data-pulse-tone="sleep"],
+.wg-live-anchor[data-pulse-tone="orange"] { --pulse-color: #f59e0b; }
+.wg-live-anchor[data-pulse-tone="ok"],
+.wg-live-anchor[data-pulse-tone="green"] { --pulse-color: #10b981; }
+.wg-live-anchor[data-pulse-tone="blue"] { --pulse-color: #0ea5e9; }
+.wg-live-anchor[data-pulse-tone="red"] { --pulse-color: #ef4444; }
+
+.wg-live-halo,
+.wg-live-halo-2 {
+  transform-box: fill-box;
+  transform-origin: center;
+  fill: var(--pulse-color);
+  will-change: transform, opacity;
+}
+.wg-live-halo {
+  animation: wg-breathe-calm 3.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.wg-live-anchor[data-pulse-tone="sleep"] .wg-live-halo,
+.wg-live-anchor[data-pulse-tone="orange"] .wg-live-halo {
+  animation: wg-breathe-sleep 4.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.wg-live-halo-2,
+.wg-live-horizon { display: none; }
+
+/* Vivid: Serene double water ripple, zero moving line streaks */
+:root[data-ambient-mode="vivid"] .wg-live-halo {
+  animation: wg-ripple-vivid 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite !important;
+}
+:root[data-ambient-mode="vivid"] .wg-live-halo-2 {
+  display: inline;
+  fill: none;
+  stroke: var(--pulse-color);
+  stroke-width: 1.25;
+  animation: wg-ripple-vivid 3.6s cubic-bezier(0.22, 1, 0.36, 1) 1.35s infinite !important;
+}
+:root[data-ambient-mode="vivid"] .wg-live-horizon {
+  display: inline;
+  stroke: var(--pulse-color);
+  stroke-width: 1;
+  stroke-dasharray: 2 5;
+  pointer-events: none;
+  animation: wg-horizon-soft 4.2s ease-in-out infinite;
+}
+
+/* Casino: Urgent Roulette Target Strobe */
+:root[data-ambient-mode="casino"] .wg-live-anchor { --pulse-color: #f59e0b !important; }
+:root[data-ambient-mode="casino"] .wg-live-halo {
+  fill: rgba(239, 68, 68, 0.72);
+  animation: wg-casino-sonar-urgent 0.92s cubic-bezier(0.12, 0.8, 0.25, 1) infinite !important;
+}
+:root[data-ambient-mode="casino"] .wg-live-halo-2 {
+  display: inline;
+  fill: none;
+  stroke: #fde047;
+  stroke-width: 2.3;
+  animation: wg-casino-sonar-urgent 0.92s cubic-bezier(0.12, 0.8, 0.25, 1) 0.42s infinite !important;
+}
+:root[data-ambient-mode="casino"] .wg-live-horizon {
+  display: inline;
+  stroke: #fbbf24;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.wg-live-core {
+  transform-box: fill-box;
+  transform-origin: center;
+  fill: var(--pulse-color);
+  stroke: var(--card-solid, var(--surface, #ffffff));
+  stroke-width: 1.75;
+}
+:root[data-ambient-mode="casino"] .wg-live-core {
+  fill: #fef08a;
+  stroke: #dc2626;
+  stroke-width: 2.2;
+  animation: wg-casino-core-strobe 0.85s ease-in-out infinite;
+}
+
+:root[data-sandbox="true"] .wg-live-halo {
+  animation: none !important;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.3;
+  stroke-dasharray: 2 2;
+  transform: scale(1.75);
+  opacity: 0.75;
+}
+:root[data-sandbox="true"] .wg-live-halo-2,
+:root[data-sandbox="true"] .wg-live-horizon { display: none !important; }
+
+.wg-vivid-underglow,
+.wg-casino-surge-path {
+  display: none;
+  fill: none !important;
+  pointer-events: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:root[data-ambient-mode="vivid"]:not([data-sandbox="true"]) .wg-vivid-underglow {
+  display: inline;
+  stroke-width: 4.8px !important;
+  opacity: 0.14;
+  filter: blur(2.8px);
+}
+[data-theme="dark"][data-ambient-mode="vivid"]:not([data-sandbox="true"]) .wg-vivid-underglow {
+  opacity: 0.20;
+  filter: blur(3.4px);
+}
+:root[data-ambient-mode="casino"]:not([data-sandbox="true"]) .wg-vivid-underglow {
+  display: inline;
+  stroke: #f59e0b !important;
+  stroke-width: 8px !important;
+  opacity: 0.38;
+  filter: blur(4px);
+}
+:root[data-ambient-mode="casino"]:not([data-sandbox="true"]) .wg-casino-surge-path {
+  display: inline;
+  stroke: #fef08a;
+  stroke-width: 3.4px !important;
+  stroke-dasharray: 105 1000;
+  filter: drop-shadow(0 0 6px #fbbf24) drop-shadow(0 0 14px #ef4444);
+  animation: wg-casino-surge 1.35s linear infinite;
+}
+
+/* ==========================================================================
+   3. Card Optics, Chasing Marquee Bulbs & Pocket Poker Cards
+   ========================================================================== */
+.wg-card-optics {
+  display: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+:root[data-ambient-mode="vivid"] .bento-primary-card,
+:root[data-ambient-mode="vivid"] .semi-hero,
+:root[data-ambient-mode="vivid"] .semi-pacing-card,
+:root[data-ambient-mode="vivid"] .mc-verdict-banner,
+:root[data-ambient-mode="casino"] .bento-primary-card,
+:root[data-ambient-mode="casino"] .semi-hero,
+:root[data-ambient-mode="casino"] .semi-pacing-card,
+:root[data-ambient-mode="casino"] .mc-verdict-banner {
+  position: relative;
+}
+:root[data-ambient-mode="vivid"] .wg-card-optics,
+:root[data-ambient-mode="casino"] .wg-card-optics {
+  display: block;
+}
+
+:root[data-ambient-mode="vivid"] .wg-card-optics::after {
+  content: "";
+  position: absolute;
+  top: -20%; left: 0;
+  width: 34%; height: 140%;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.07) 50%, transparent 100%);
+  animation: wg-specular-gentle 12s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Casino Chasing Bulb Strip along Top of Hero Cards! */
+:root[data-ambient-mode="casino"] .wg-card-optics::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 6px;
+  background-image: radial-gradient(circle, #fef08a 2.2px, #f59e0b 3px, transparent 3.6px);
+  background-size: 18px 6px;
+  animation: wg-casino-bulbs-chase 0.65s steps(1) infinite;
+}
+:root[data-ambient-mode="casino"] .wg-card-optics::after {
+  content: "";
+  position: absolute;
+  top: -20%; left: 0;
+  width: 45%; height: 140%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(251, 191, 36, 0.08) 38%,
+    rgba(254, 240, 138, 0.26) 50%,
+    rgba(239, 68, 68, 0.10) 62%,
+    transparent 100%
+  );
+  animation: wg-specular-gentle 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Floating Pocket Aces / Dealer Stamp Badge on Hero Cards */
+.wg-poker-badge {
+  display: none;
+  position: absolute;
+  right: 16px;
+  bottom: 10px;
+  z-index: 2;
+  pointer-events: none;
+  align-items: center;
+  gap: 6px;
+  animation: wg-poker-float 3.2s ease-in-out infinite;
+}
+:root[data-ambient-mode="casino"] .wg-poker-badge {
+  display: inline-flex;
+}
+.wg-mini-card {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 32px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #ffffff 0%, #fef3c7 100%);
+  border: 1.2px solid #f59e0b;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  color: #111827;
+}
+.wg-mini-card.is-red { color: #dc2626; transform: rotate(8deg); margin-left: -10px; }
+.wg-dealer-stamp {
+  padding: 2.5px 8px;
+  border-radius: 5px;
+  background: rgba(185, 28, 28, 0.9);
+  border: 1px solid #fde047;
+  color: #fef08a;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.5);
+}
+
+:root[data-ambient-mode="casino"] .bento-primary-card,
+:root[data-ambient-mode="casino"] .semi-hero,
+:root[data-ambient-mode="casino"] .semi-pacing-card,
+:root[data-ambient-mode="casino"] .mc-semi-card {
+  border-width: 1.5px !important;
+  animation: wg-casino-border-pulse 1.9s ease-in-out infinite !important;
+}
+
+:root[data-ambient-mode="casino"] .semi-lamp-val,
+:root[data-ambient-mode="casino"] .mc-kpi strong,
+:root[data-ambient-mode="casino"] .semi-plan-kpis strong,
+:root[data-ambient-mode="casino"] .v3-metric-card strong,
+:root[data-ambient-mode="casino"] .kpi .v {
+  color: #d97706 !important;
+  text-shadow: 0 0 14px rgba(245, 158, 11, 0.35);
+}
+[data-theme="dark"][data-ambient-mode="casino"] .semi-lamp-val,
+[data-theme="dark"][data-ambient-mode="casino"] .mc-kpi strong,
+[data-theme="dark"][data-ambient-mode="casino"] .semi-plan-kpis strong,
+[data-theme="dark"][data-ambient-mode="casino"] .v3-metric-card strong,
+[data-theme="dark"][data-ambient-mode="casino"] .kpi .v {
+  color: #fde047 !important;
+  text-shadow: 0 0 18px rgba(250, 204, 21, 0.55), 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+.wg-slot-landed {
+  animation: wg-slot-jackpot-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-ambient-mode="casino"] #semi-open-brief-btn,
+:root[data-ambient-mode="casino"] #round-manual-refresh,
+:root[data-ambient-mode="casino"] .mc-reshuffle-btn {
+  background: linear-gradient(135deg, #dc2626 0%, #d97706 50%, #fbbf24 100%) !important;
+  color: #1c0802 !important;
+  border-color: #fef08a !important;
+  font-weight: 900 !important;
+  animation: wg-casino-push-ring 1.25s ease-in-out infinite !important;
+}
+
+/* Cursor Spotlight */
+:root[data-ambient-mode="vivid"] [data-wg-spot],
+:root[data-ambient-mode="casino"] [data-wg-spot] {
+  position: relative;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.22s ease;
+}
+:root[data-ambient-mode="vivid"] [data-wg-spot]:hover {
+  transform: translateY(-1.5px);
+  border-color: color-mix(in srgb, var(--accent, var(--s1, #0ea5e9)) 36%, var(--line, rgba(148,163,184,0.25)));
+  background-image: radial-gradient(
+    280px circle at var(--wg-mx, 50%) var(--wg-my, 50%),
+    color-mix(in srgb, var(--accent, var(--s1, #38bdf8)) 8%, transparent),
+    transparent 72%
+  );
+}
+:root[data-ambient-mode="casino"] [data-wg-spot]:hover {
+  transform: translateY(-3px) scale(1.008);
+  border-color: #fde047 !important;
+  box-shadow: 0 12px 30px -6px rgba(245, 158, 11, 0.45);
+  background-image: radial-gradient(
+    260px circle at var(--wg-mx, 50%) var(--wg-my, 50%),
+    rgba(251, 191, 36, 0.20),
+    transparent 70%
+  );
+}
+
+/* ==========================================================================
+   4. Top Vegas Neon Marquee + Final 10s Lockdown Alert
+   ========================================================================== */
+.wg-casino-marquee {
+  display: none;
+  align-items: center;
+  background: linear-gradient(90deg, #160a06 0%, #271009 50%, #160a06 100%);
+  border-top: 1px solid rgba(251, 191, 36, 0.5);
+  border-bottom: 2px solid #f59e0b;
+  color: #fef3c7;
+  font-size: 12px;
+  height: 36px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+:root[data-ambient-mode="casino"] .wg-casino-marquee {
+  display: flex;
+}
+.wg-casino-clock-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0 14px;
+  font-weight: 850;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border-right: 1.5px solid #fbbf24;
+  animation: wg-casino-clock-flash 1.05s ease-in-out infinite;
+  z-index: 2;
+}
+:root[data-ambient-mode="casino"][data-casino-lockdown="true"] .wg-casino-clock-box {
+  animation-duration: 0.38s !important;
+  background: #ef4444 !important;
+}
+.wg-casino-clock-box code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 13px;
+  font-weight: 900;
+  color: #fef08a;
+  letter-spacing: 0.04em;
+}
+.wg-casino-round-clock {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(254, 240, 138, 0.5);
+  font-size: 11px;
+  color: #fde047;
+}
+.wg-casino-track-wrap {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+.wg-casino-track {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  will-change: transform;
+  animation: wg-casino-marquee-scroll 24s linear infinite;
+}
+.wg-casino-track:hover { animation-play-state: paused; }
+.wg-casino-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 22px;
+  font-weight: 700;
+  color: #fde68a;
+}
+.wg-casino-item b { color: #4ade80; font-weight: 850; }
+.wg-casino-item em { font-style: normal; color: #fb7185; font-weight: 850; }
+.wg-suit-red { color: #fb7185; font-size: 13.5px; }
+.wg-suit-gold { color: #fbbf24; font-size: 13.5px; }
+
+/* ==========================================================================
+   5. Playable 3-Reel Destiny Slot Machine Arcade Cabinet + Pull Lever!
+   ========================================================================== */
+.wg-casino-hud {
+  display: none;
+  position: fixed;
+  left: 18px;
+  bottom: 18px;
+  z-index: 95;
+  flex-direction: column;
+  width: 348px;
+  max-width: calc(100vw - 36px);
+  border-radius: 18px;
+  background: linear-gradient(165deg, #1f0d08 0%, #120805 60%, #240c08 100%);
+  border: 2px solid #f59e0b;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.72), 0 0 28px rgba(245, 158, 11, 0.42), inset 0 1px 0 rgba(254, 240, 138, 0.4);
+  color: #fef3c7;
+  padding: 11px 13px 12px;
+  gap: 9px;
+  user-select: none;
+}
+:root[data-ambient-mode="casino"] .wg-casino-hud {
+  display: flex;
+}
+.wg-casino-hud.is-minimized {
+  width: auto;
+  border-radius: 999px;
+  padding: 7px 12px;
+  flex-direction: row;
+  align-items: center;
+}
+.wg-casino-hud.is-minimized .wg-slot-body,
+.wg-casino-hud.is-minimized .wg-dealer-callout-bar {
+  display: none;
+}
+
+.wg-slot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wg-slot-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fde047;
+  letter-spacing: 0.04em;
+}
+.wg-poker-chip {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  animation: wg-casino-chip-spin 5.5s linear infinite;
+}
+.wg-slot-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.wg-slot-icon-btn {
+  appearance: none;
+  cursor: pointer;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(255, 255, 255, 0.07);
+  color: #fde68a;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 750;
+  transition: background 0.15s ease;
+}
+.wg-slot-icon-btn:hover {
+  background: rgba(245, 158, 11, 0.25);
+}
+
+/* Dealer Urgent Callout Speech Bar */
+.wg-dealer-callout-bar {
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: rgba(220, 38, 38, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  font-size: 11px;
+  line-height: 1.4;
+  color: #fecaca;
+  font-weight: 700;
+}
+.wg-dealer-callout-bar strong {
+  color: #fde047;
+}
+.wg-dealer-meter {
+  margin-top: 5px;
+  width: 100%;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.wg-dealer-meter > i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #f59e0b, #ef4444, #fef08a);
+  background-size: 200% 100%;
+  animation: wg-casino-urgent-bar 5s linear infinite;
+}
+
+/* 3-Reel Window + Mechanical Ball-Top Pull Lever */
+.wg-slot-body {
+  display: grid;
+  grid-template-columns: 1fr 44px;
+  gap: 9px;
+  align-items: stretch;
+}
+.wg-slot-reels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  padding: 6px;
+  border-radius: 11px;
+  background: #090403;
+  border: 1.5px solid #b45309;
+  box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.9);
+}
+.wg-reel-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 58px;
+  padding: 4px 3px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #1c1410 0%, #2b1d14 50%, #17100c 100%);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  overflow: hidden;
+}
+.wg-reel-cell.is-spinning .wg-reel-val {
+  animation: wg-reel-blur-spin 0.11s linear infinite;
+}
+.wg-reel-lbl {
+  font-size: 9.5px;
+  color: #a8a29e;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+.wg-reel-val {
+  font-size: 11px;
+  font-weight: 850;
+  line-height: 1.22;
+  color: #fef08a;
+}
+.wg-reel-val b {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 1px;
+}
+
+/* Physical Red Ball-Top Arcade Pull Lever */
+.wg-lever-track {
+  appearance: none;
+  cursor: pointer;
+  position: relative;
+  border: 1.5px solid #fbbf24;
+  border-radius: 11px;
+  background: linear-gradient(180deg, #29150c 0%, #140905 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 6px 2px;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.8), 0 0 12px rgba(245, 158, 11, 0.35);
+}
+.wg-lever-shaft {
+  position: absolute;
+  top: 14px;
+  bottom: 20px;
+  width: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #9ca3af, #f3f4f6, #6b7280);
+  transform-origin: bottom center;
+  transition: transform 0.18s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.wg-lever-ball {
+  position: absolute;
+  top: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 30%, #fca5a5 0%, #ef4444 38%, #991b1b 100%);
+  border: 1.5px solid #fde047;
+  box-shadow: 0 3px 8px rgba(239, 68, 68, 0.75);
+  transition: top 0.18s cubic-bezier(0.3, 1.4, 0.5, 1), transform 0.18s ease;
+}
+.wg-lever-track.is-pulled .wg-lever-ball {
+  top: 34px;
+  transform: scale(1.1);
+}
+.wg-lever-track.is-pulled .wg-lever-shaft {
+  transform: scaleY(0.38);
+}
+.wg-lever-caption {
+  font-size: 9.5px;
+  font-weight: 900;
+  color: #fde047;
+  letter-spacing: 0.02em;
+  z-index: 2;
+}
+
+.wg-slot-cta-btn {
+  appearance: none;
+  cursor: pointer;
+  width: 100%;
+  border: 1.5px solid #fef08a;
+  border-radius: 10px;
+  padding: 7px 12px;
+  background: linear-gradient(180deg, #fde047 0%, #f59e0b 48%, #b45309 100%);
+  color: #1c0a02;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  box-shadow: 0 3px 0 #78350f, 0 0 16px rgba(251, 191, 36, 0.55);
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+.wg-slot-cta-btn:hover { filter: brightness(1.06); }
+.wg-slot-cta-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #78350f;
+}
+
+/* Full-Screen JACKPOT / BLACK SWAN Slam Banner */
+.wg-jackpot-banner {
+  position: fixed;
+  top: 46%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1010;
+  pointer-events: none;
+  text-align: center;
+  padding: 18px 32px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(24, 8, 4, 0.97), rgba(69, 10, 10, 0.97));
+  border: 2.5px solid #fde047;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.8), 0 0 50px rgba(250, 204, 21, 0.75);
+  animation: wg-jackpot-banner-slam 2.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.wg-jackpot-banner.is-warn {
+  border-color: #f87171;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.85), 0 0 50px rgba(239, 68, 68, 0.78);
+}
+.wg-jackpot-banner h4 {
+  margin: 0 0 4px;
+  font-size: clamp(20px, 2.8vw, 28px);
+  font-weight: 950;
+  color: #fef08a;
+  text-shadow: 0 0 20px rgba(250, 204, 21, 0.95), 0 2px 4px rgba(0, 0, 0, 0.9);
+  letter-spacing: 0.04em;
+}
+.wg-jackpot-banner p {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 750;
+  color: #fed7aa;
+}
+
+.wg-casino-particle {
+  position: fixed;
+  z-index: 1008;
+  pointer-events: none;
+  font-size: 17px;
+  font-weight: 900;
+  will-change: transform, opacity;
+  animation: wg-confetti-fall 1.05s cubic-bezier(0.16, 0.85, 0.35, 1) forwards;
+}
+
+/* ==========================================================================
+   6. Shared Curve Reveal, Magnetic Crosshair, Clock Capsule & Sync Ring
+   ========================================================================== */
+.wg-curve-reveal {
+  animation: wg-curve-fade-grow 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.wg-band-reveal {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wg-band-bloom 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.wg-magnetic-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: cx 0.065s cubic-bezier(0.22, 1, 0.36, 1),
+              cy 0.065s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  filter: drop-shadow(0 1px 4px rgba(15, 23, 42, 0.24));
+}
+svg:hover .wg-magnetic-dot { transform: scale(1.2); }
+
+.wg-ambient-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3.5px 10px;
+  border-radius: 999px;
+  background: var(--card-2, var(--surface-2, rgba(148, 163, 184, 0.1)));
+  border: 1px solid var(--line, var(--border, rgba(148, 163, 184, 0.2)));
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+:root[data-ambient-mode="casino"] .wg-ambient-capsule {
+  background: rgba(185, 28, 28, 0.18);
+  border-color: rgba(251, 191, 36, 0.78);
+}
+.wg-ambient-capsule strong { font-weight: 680; color: var(--ink); }
+.wg-ambient-capsule small { color: var(--muted); font-size: 11.5px; }
+.wg-ambient-dot {
+  width: 6.5px; height: 6.5px;
+  border-radius: 999px;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+.wg-ambient-capsule[data-phase="us_open"] .wg-ambient-dot,
+.wg-ambient-capsule[data-phase="cn_open"] .wg-ambient-dot {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+  animation: wg-dot-heartbeat 2.4s ease-in-out infinite;
+}
+.wg-ambient-capsule[data-phase="us_post"] .wg-ambient-dot,
+.wg-ambient-capsule[data-phase="us_overnight"] .wg-ambient-dot {
+  background: #6366f1;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.22);
+  animation: wg-dot-heartbeat 3.2s ease-in-out infinite;
+}
+.wg-ambient-capsule[data-phase="us_pre"] .wg-ambient-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22);
+  animation: wg-dot-heartbeat 2.8s ease-in-out infinite;
+}
+:root[data-ambient-mode="casino"] .wg-ambient-dot {
+  background: #ef4444 !important;
+  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.4) !important;
+  animation: wg-dot-heartbeat 0.75s ease-in-out infinite !important;
+}
+
+.wg-sync-ring {
+  width: 13px; height: 13px;
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+  vertical-align: -2px;
+}
+.wg-sync-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink) 14%, transparent);
+  stroke-width: 2.2;
+}
+.wg-sync-ring-bar {
+  fill: none;
+  stroke: var(--ok, #10b981);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.6s ease;
+}
+
+/* ==========================================================================
+   7. Zero-Power Background Pause & Reduced-Motion Accessibility
+   ========================================================================== */
+:root[data-ambient-paused="true"] *,
+:root[data-ambient-paused="true"] *::before,
+:root[data-ambient-paused="true"] *::after {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wg-live-halo,
+  .wg-live-halo-2,
+  .wg-live-core,
+  .wg-casino-surge-path,
+  .wg-aurora-orb,
+  .wg-card-optics::after,
+  .wg-casino-track,
+  .wg-poker-chip,
+  .wg-ambient-dot,
+  .wg-curve-reveal,
+  .wg-band-reveal {
+    animation: none !important;
+  }
+}
+
+@media (max-width: 820px) {
+  .wg-ambient-capsule { margin-left: 0; margin-top: 6px; }
+  .wg-ambient-capsule small { display: none; }
+  .wg-casino-hud { width: 300px; left: 10px; bottom: 10px; }
+}

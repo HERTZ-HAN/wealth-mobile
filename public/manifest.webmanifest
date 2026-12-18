@@ -1,0 +1,55 @@
+{
+  "id": "./",
+  "name": "财富研究 · 纳指与半导体决策工作台",
+  "short_name": "财富研究",
+  "description": "机械纪律驱动的跨市场投资决策终端：纳指 V3.2 融资周检、QQQM 纯时间建仓、SMH 半导体信号灯与端到端加密个人账户保险箱。",
+  "start_url": "./?source=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#0b1117",
+  "theme_color": "#0f2e32",
+  "lang": "zh-CN",
+  "categories": ["finance", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "今日决策",
+      "short_name": "今日",
+      "url": "./#tab-today",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "QQQM 建仓",
+      "short_name": "建仓",
+      "url": "./#tab-qqqm",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "半导体信号灯",
+      "short_name": "半导体",
+      "url": "./#tab-semi",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

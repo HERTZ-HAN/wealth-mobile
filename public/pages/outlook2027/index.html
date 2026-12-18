@@ -1,0 +1,1232 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2027年全球17家投行与资管机构投资展望全景整理</title>
+<style>
+:root {
+  color-scheme: light;
+  --paper: #F5F5F7;
+  --surface: #FFFFFF;
+  --band: #EEF2F1;
+  --topbar-bg: rgba(245, 245, 247, 0.84);
+  --ink: #11181C;
+  --ink2: #3A474E;
+  --mute: #68767D;
+  --hair: rgba(17, 24, 28, 0.12);
+  --accent: #0C635B;
+  --accent-text: #084C46;
+  --accent-bg: rgba(12, 99, 91, 0.10);
+  --accent-2: #0F766E;
+  --accent-2-text: #0B6E5F;
+  --accent-2-bg: rgba(11, 110, 95, 0.10);
+  --warn-text: #B26B00;
+  --warn-bg: rgba(178, 107, 0, 0.11);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0C1012;
+  --surface: #161C1F;
+  --band: #141B1E;
+  --topbar-bg: rgba(12, 16, 18, 0.84);
+  --ink: #F1F5F7;
+  --ink2: #C5D1D6;
+  --mute: #8A99A0;
+  --hair: rgba(255, 255, 255, 0.12);
+  --accent: #2DD4BF;
+  --accent-text: #5EEAD4;
+  --accent-bg: rgba(45, 212, 191, 0.14);
+  --accent-2: #34D399;
+  --accent-2-text: #34D399;
+  --accent-2-bg: rgba(52, 211, 153, 0.14);
+  --warn-text: #FBBF24;
+  --warn-bg: rgba(251, 191, 36, 0.15);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-size: 16px;
+  scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+  line-height: 1.72;
+  color: var(--ink);
+  background: var(--paper);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+a:hover {
+  color: var(--ink);
+}
+
+/* Sticky Top Navigation */
+nav.topnav {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: var(--topbar-bg);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--hair);
+  padding: 12px clamp(20px, 6vw, 96px);
+}
+
+.nav-inner {
+  max-width: 1220px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  flex-wrap: wrap;
+}
+
+.nav-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.nav-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  color: var(--ink2);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.nav-back:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.nav-brand {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.nav-links a {
+  text-decoration: none;
+  color: var(--mute);
+  font-weight: 500;
+}
+
+.nav-links a:hover {
+  color: var(--accent-text);
+}
+
+.theme-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  color: var(--ink2);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.theme-toggle:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+:root[data-theme="dark"] figure svg {
+  background: #F8FAFC;
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.search-input {
+  background: var(--surface);
+}
+
+main {
+  padding: 48px clamp(20px, 6vw, 96px) 96px;
+}
+
+.wrap {
+  max-width: 1220px;
+  margin: 0 auto;
+}
+
+.measure {
+  max-width: 72ch;
+}
+
+/* Hero */
+header.hero {
+  padding-bottom: 36px;
+  border-bottom: 2px solid var(--ink);
+}
+
+h1 {
+  font-size: clamp(30px, 3.8vw, 46px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  max-width: 26ch;
+  color: var(--ink);
+}
+
+.deck {
+  margin-top: 18px;
+  font-size: 16.5px;
+  line-height: 1.72;
+  color: var(--ink2);
+  max-width: 76ch;
+}
+
+.meta-note {
+  margin-top: 12px;
+  font-size: 13.5px;
+  color: var(--mute);
+  max-width: 82ch;
+}
+
+/* 4-Metric Strip */
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 28px;
+  padding-top: 22px;
+  border-top: 1px solid var(--hair);
+}
+
+.kpi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kpi-num {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  font-size: clamp(24px, 2.8vw, 34px);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.kpi-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.kpi-sub {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+
+/* Sections */
+.sec {
+  margin-top: 64px;
+  scroll-margin-top: 72px;
+}
+
+h2 {
+  font-size: clamp(22px, 2.4vw, 28px);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  margin-bottom: 16px;
+  text-wrap: balance;
+}
+
+h3 {
+  font-size: 17.5px;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+
+p {
+  font-size: 15.5px;
+  color: var(--ink2);
+  margin-bottom: 14px;
+}
+
+p:last-child {
+  margin-bottom: 0;
+}
+
+strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Band */
+.band {
+  margin-top: 48px;
+  margin-left: calc(-1 * clamp(20px, 6vw, 96px));
+  margin-right: calc(-1 * clamp(20px, 6vw, 96px));
+  padding: 48px clamp(20px, 6vw, 96px);
+  background: var(--band);
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+  scroll-margin-top: 64px;
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 44px;
+}
+
+.split-col {
+  display: grid;
+  grid-template-columns: minmax(0, 4.2fr) minmax(0, 7.8fr);
+  gap: 36px;
+  align-items: start;
+}
+
+.hair-list {
+  list-style: none;
+  margin-top: 12px;
+}
+
+.hair-list li {
+  padding: 13px 0;
+  border-top: 1px solid var(--hair);
+  font-size: 15px;
+  color: var(--ink2);
+}
+
+.hair-list li:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.hair-list li strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink);
+}
+
+/* Figures */
+figure {
+  margin: 28px 0;
+  width: 100%;
+}
+
+.fig-title {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+
+figure svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+figcaption {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--mute);
+}
+
+/* Tail risks grid */
+.strip-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 30px 44px;
+  margin-top: 22px;
+}
+
+.strip-item {
+  padding-top: 16px;
+  border-top: 2px solid var(--ink);
+}
+
+.strip-item.secondary {
+  border-top-color: var(--accent);
+}
+
+.strip-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-text);
+  margin-bottom: 6px;
+}
+
+.strip-item p {
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+
+/* Filter Controls */
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 20px 0 14px;
+}
+
+.filter-group {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.filter-btn {
+  appearance: none;
+  border: 1px solid var(--hair);
+  background: var(--paper);
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.filter-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.filter-btn.active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #FFFFFF;
+}
+
+.search-input {
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  padding: 7px 12px;
+  font-size: 13.5px;
+  color: var(--ink);
+  min-width: 240px;
+  outline: none;
+}
+
+.search-input:focus {
+  border-color: var(--accent);
+}
+
+/* Tables */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 16px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.8px;
+  line-height: 1.56;
+  text-align: left;
+}
+
+thead th {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 11px 12px 11px 0;
+  border-bottom: 2px solid var(--ink);
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+tbody td {
+  padding: 13px 12px 13px 0;
+  border-bottom: 1px solid var(--hair);
+  vertical-align: top;
+  color: var(--ink2);
+}
+
+tbody td:first-child {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pill {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  margin-top: 5px;
+  margin-right: 4px;
+  text-decoration: none;
+}
+
+.pill-local {
+  background: var(--accent-2-bg);
+  color: var(--accent-2-text);
+  border: 1px solid #99F6E4;
+}
+
+.pill-local:hover {
+  background: #CCFBF1;
+  color: var(--ink);
+}
+
+.pill-web {
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  border: 1px solid #BFDBFE;
+}
+
+.pill-web:hover {
+  background: #DBEAFE;
+  color: var(--ink);
+}
+
+.pill-warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border: 1px solid #FED7AA;
+}
+
+/* Pull Quote */
+blockquote.pull {
+  margin: 60px 0 48px;
+  padding: 24px 0 24px 26px;
+  border-left: 3px solid var(--accent);
+  max-width: 60ch;
+}
+
+blockquote.pull p {
+  font-size: clamp(20px, 2.2vw, 25px);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+
+blockquote.pull footer {
+  font-size: 13.5px;
+  color: var(--mute);
+}
+
+.empty-state {
+  display: none;
+  padding: 24px 0;
+  font-size: 14.5px;
+  color: var(--mute);
+}
+
+@media (max-width: 900px) {
+  .kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .two-col, .split-col, .strip-grid {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+}
+</style>
+
+<style id="wm-subpage-bar-style">
+.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
+.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
+.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html,body{max-width:100vw;overflow-x:hidden}
+table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+</style>
+</head>
+<body>
+<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more">‹ 返回财富工作台</a><span class="wm-back-title">2027 全球投行展望</span></div>
+
+<nav class="topnav">
+  <div class="nav-inner">
+    <div class="nav-left">
+      <a class="nav-back" href="../../index.html#tab-more">← 返回财富研究</a>
+      <a class="nav-brand" href="#top">2027 全球投行展望研究库</a>
+    </div>
+    <div class="nav-links">
+      <a href="#consensus">共识与分歧</a>
+      <a href="#macro">宏观与通胀</a>
+      <a href="#rates">央行与利率</a>
+      <a href="#ai">AI周期大考</a>
+      <a href="#assets">跨资产矩阵</a>
+      <a href="#risks">四大尾部风险</a>
+      <a href="#directory">17家机构与PDF库</a>
+      <a href="../投行股市预测准确率回测与QQQ半导体2027展望.html" style="color:var(--accent-text);font-weight:650;">点位准不准 &amp; QQQ/半导体 ↗</a>
+      <button type="button" class="theme-toggle" id="themeToggle" title="切换深色模式" aria-label="切换深色模式">☾</button>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+<div class="wrap">
+
+  <header class="hero">
+    <h1>2027年全球投资展望：增长具韧性，但资本重新定价、AI进入变现大考</h1>
+    <p class="deck">本页面系统整理了摩根大通、高盛、摩根士丹利、瑞银、巴克莱、汇丰、PGIM、DWS、景顺等17家全球主流投行与资管机构的2027年度展望。核心结论清晰：基准情景普遍排除全球衰退，但市场逻辑已从2025–2026年的“算力基建狂欢”切换为“万亿美元资本开支的ROIC验证、5%+利率下的债市纪律，以及美联储利率路径的剧烈分歧”。</p>
+    <p class="meta-note">本地资料库状态：项目目录 <code>pdfs/</code> 已自动下载并校验 <strong>13/16 份原始 PDF</strong>（总计约 39.9 MB，表格中可直接点击“打开本地PDF”阅读）；其余 3 份（PGIM、Invesco、Neuberger Berman）因官网反爬校验拦截了命令行下载，表格中已保留直链供你在浏览器中一键保存，Morgan Stanley 为官方网页版原文。</p>
+
+    <div class="kpi-strip">
+      <div class="kpi-item">
+        <span class="kpi-num">2.0%–2.4%</span>
+        <span class="kpi-label">美国2027年GDP预测区间</span>
+        <span class="kpi-sub">9家给出具体数值的机构全部看好美国稳守2%以上，无一预测基准衰退</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-num">$1.3T–$1.8T</span>
+        <span class="kpi-label">2027年AI资本开支规模</span>
+        <span class="kpi-sub">绝对额再创新高，但高盛与景顺均预计同比增速脉冲在2027上半年见顶</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-num">3.75%–5.00%</span>
+        <span class="kpi-label">2027年底美联储利率分歧</span>
+        <span class="kpi-sub">从荷银降息至3.75%–4.00%到PGIM加息至5.00%，跨度超100bp</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-num">4.60%–4.75%</span>
+        <span class="kpi-label">2027年底10年期美债目标</span>
+        <span class="kpi-sub">高盛、瑞银、ING与荷银一致看收益率从5.1%–5.2%高位温和回落</span>
+      </div>
+    </div>
+  </header>
+
+  <section id="consensus" class="band">
+    <div class="wrap">
+      <h2>三大核心共识与四大关键分歧决定了2027年的收益来源</h2>
+      <div class="two-col">
+        <div>
+          <h3>机构高度一致的三大共识</h3>
+          <ul class="hair-list">
+            <li>
+              <strong>1. 基准情景“无衰退”，但增长窄化且波动放大</strong>
+              2026年中东/伊朗冲突推高能源价格与通胀，迫使多国央行重启加息，但全球经济在AI资本开支、国防与财政支出托举下展现出超预期韧性。进入2027年，能源高基数消退将缓解通胀，但财政刺激退坡与高利率使市场路径更颠簸（摩根资管称“Still up, but a bumpier path”）。
+            </li>
+            <li>
+              <strong>2. AI从“建基础设施”切换至“验证商业变现（ROIC）”</strong>
+              AI相关股票已占标普500权重的48%–50%。五大超大规模云厂商自由现金流转负并大举发债（2026年AI公开债发行达3,000–3,500亿美元），市场不再盲目奖励资本开支上修，而是严查盈利兑现、电力/散热/审批瓶颈与信用利差分化。
+            </li>
+            <li>
+              <strong>3. 债券重新获得定价权，高质量固收回归组合核心</strong>
+              10年期美债站上5.1%–5.2%、投资级信用债收益率突破6%，债券重新具备厚实票息与抗衰退保护功能。同时，债市“义警”正严格约束高赤字政府（尤其是4–5月大选前的法国）与高杠杆算力发行人（如neoclouds）。
+            </li>
+          </ul>
+        </div>
+        <div>
+          <h3>决定超额收益的四大剧烈分歧</h3>
+          <ul class="hair-list">
+            <li>
+              <strong>1. 美联储到底“继续加息”还是“年底转降”？</strong>
+              <a href="https://www.pgim.com/content/dam/pgim/us/en/pgim-center/active/documents/campaigns/PGIM_2027%20Global%20Market%20Outlook.pdf" target="_blank" rel="noopener noreferrer">PGIM</a>最鹰派，预计再加息100bp至5.0%；<a href="./pdfs/16_UBS_Year_Ahead_2027.pdf" target="_blank">瑞银</a>看4.50%后走平；而<a href="./pdfs/05_Goldman_Sachs_Macro_Outlook_2027.pdf" target="_blank">高盛</a>、<a href="./pdfs/10_ING_Global_Outlook_2027.pdf" target="_blank">ING</a>与<a href="./pdfs/11_ABN_AMRO_Global_Economic_Outlook_2027.pdf" target="_blank">荷兰银行</a>预计2027年底重启降息；<a href="https://www.invesco.com/content/dam/invesco/hk/en/pdf/quicklink/invesco-2027-outlook-hk-nov-26-david-chao.pdf" target="_blank" rel="noopener noreferrer">景顺</a>与<a href="./pdfs/03_JPMorgan_AM_Market_Outlook_2027_APAC.pdf" target="_blank">摩根资管（亚太）</a>认为市场对加息定价过度。
+            </li>
+            <li>
+              <strong>2. 股市押注“美国例外论延续”还是“非美/欧洲补涨”？</strong>
+              <a href="https://www.morganstanley.com/insights/articles/stock-market-investment-outlook-2027" target="_blank" rel="noopener noreferrer">摩根士丹利</a>给出最高超配股票建议并看标普500至8,700（+15%），巴克莱与汇丰同样超配美股；<a href="./pdfs/16_UBS_Year_Ahead_2027.pdf" target="_blank">瑞银</a>则将美股降至中性、独选欧元区为首选；景顺明确预判美股跑输非美，DWS力推“新欧洲”。
+            </li>
+            <li>
+              <strong>3. 美元走向：利差支撑走强 vs 周期性回落</strong>
+              摩根资管（亚太）结构性看多美元、摩根士丹利看美元温和走强；但高盛（贸易加权美元跌约3%）、瑞银（EUR/USD 1.16、USD/CNY 6.45）、ING（EUR/USD 1.18）与景顺均看空美元。
+            </li>
+            <li>
+              <strong>4. AI产业链内部：买云厂商、卖水人还是行业应用者？</strong>
+              摩根大通私行逆向看好处于自由现金流低谷的超大规模云厂商、对半导体转谨慎；路博迈旗帜鲜明看好“AI应用者”而非“硬件赋能者”；汇丰则乐观预计2027年云厂商营收增速将反超资本开支增速。
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="macro" class="sec">
+    <h2>宏观与通胀：美强欧弱格局延续，通胀回落但难返2%舒适区</h2>
+    <div class="measure">
+      <p>回看2026年，中东战事引发的能源供给冲击一度将全球总体通胀推高至3.7%–3.8%，但AI资本开支、国防支出与居民消费缓冲使全球经济未失速。展望2027年，随着霍尔木兹海峡与中东原油供应逐步适应（高盛看布伦特原油年底回落至78美元/桶，ING看均值77美元，荷兰银行看75美元，瑞银看80美元），能源对增长的拖累有望转为温和顺风。</p>
+      <p>区域分化依然刺眼。<strong>美国</strong>在AI硬件与国防开支支撑下稳守2.0%–2.4%区间，即便2026年退税红利消退也未见衰退；<strong>欧元区</strong>分歧最大，桑坦德（1.4%）与巴克莱（1.3%）寄望德国财政支出与投资复苏，而高盛（0.9%）与荷兰银行（1.0%）警告能源滞后传导、欧盟复苏基金（RRF）退坡与法国紧缩将拖累欧元区潜在增速；<strong>中国</strong>普遍落在4.4%–4.7%（仅巴克莱给到4.0%，汇丰最乐观给到4.7%），共同特征是出口与高科技制造强劲、地产与内需偏弱，荷兰银行特别估算中国“六张网”五年基建计划约25万亿元人民币有望托底投资。</p>
+    </div>
+
+    <figure>
+      <div class="fig-title">美国2027年GDP预测紧聚2.0%–2.4%，欧元区与中国机构分歧明显拉大</div>
+      <svg viewBox="0 0 720 380" width="100%" role="img" aria-label="主要经济体2027年实际GDP增速机构预测区间对比图">
+        <line x1="140" y1="36" x2="140" y2="310" stroke="#CBD5E1" stroke-width="1"/>
+        <line x1="234.5" y1="36" x2="234.5" y2="310" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="329.1" y1="36" x2="329.1" y2="310" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="423.6" y1="36" x2="423.6" y2="310" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="518.2" y1="36" x2="518.2" y2="310" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="612.7" y1="36" x2="612.7" y2="310" stroke="#E2E8F0" stroke-width="1"/>
+
+        <text x="140" y="332" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">0%</text>
+        <text x="234.5" y="332" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">1%</text>
+        <text x="329.1" y="332" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">2%</text>
+        <text x="423.6" y="332" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">3%</text>
+        <text x="518.2" y="332" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">4%</text>
+        <text x="612.7" y="332" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">5%</text>
+        <text x="400" y="362" font-size="13" fill="#475569" text-anchor="middle">2027年实际GDP同比增速预测（%）</text>
+
+        <!-- China -->
+        <text x="124" y="80" font-size="15" font-weight="600" fill="#0F172A" text-anchor="end">中国</text>
+        <line x1="518.2" y1="75" x2="584.4" y2="75" stroke="#1D4ED8" stroke-width="4"/>
+        <circle cx="518.2" cy="75" r="6" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="2.5"/>
+        <circle cx="556.0" cy="75" r="4.5" fill="#94A3B8"/>
+        <circle cx="565.5" cy="75" r="5" fill="#1D4ED8"/>
+        <circle cx="574.9" cy="75" r="4.5" fill="#94A3B8"/>
+        <circle cx="584.4" cy="75" r="6" fill="#1D4ED8"/>
+        <text x="512" y="57" font-size="13" fill="#475569" text-anchor="end">巴克莱 4.0%</text>
+        <text x="596" y="80" font-size="13.5" font-weight="600" fill="#1E3A8A" text-anchor="start">汇丰 4.7%</text>
+        <text x="565.5" y="102" font-size="12.5" fill="#475569" text-anchor="middle">高盛/ING/荷银 4.5% · 瑞银 4.6%</text>
+
+        <!-- Global -->
+        <text x="124" y="150" font-size="15" font-weight="600" fill="#0F172A" text-anchor="end">全球</text>
+        <line x1="395.3" y1="145" x2="470.9" y2="145" stroke="#0F766E" stroke-width="4"/>
+        <circle cx="395.3" cy="145" r="6" fill="#FFFFFF" stroke="#0F766E" stroke-width="2.5"/>
+        <circle cx="404.7" cy="145" r="4.5" fill="#94A3B8"/>
+        <circle cx="442.5" cy="145" r="4.5" fill="#94A3B8"/>
+        <circle cx="461.4" cy="145" r="4.5" fill="#94A3B8"/>
+        <circle cx="470.9" cy="145" r="6" fill="#0F766E"/>
+        <text x="385" y="150" font-size="13" fill="#475569" text-anchor="end">汇丰 2.7% · 高盛 2.8%</text>
+        <text x="483" y="150" font-size="13.5" font-weight="600" fill="#115E59" text-anchor="start">瑞银 3.5%（桑坦德 3.4%）</text>
+
+        <!-- US -->
+        <text x="124" y="220" font-size="15" font-weight="600" fill="#0F172A" text-anchor="end">美国</text>
+        <line x1="329.1" y1="215" x2="366.9" y2="215" stroke="#1D4ED8" stroke-width="4"/>
+        <circle cx="329.1" cy="215" r="6" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="2.5"/>
+        <circle cx="338.5" cy="215" r="4.5" fill="#94A3B8"/>
+        <circle cx="348.0" cy="215" r="4.5" fill="#94A3B8"/>
+        <circle cx="357.5" cy="215" r="5" fill="#1D4ED8"/>
+        <circle cx="366.9" cy="215" r="6" fill="#1D4ED8"/>
+        <text x="318" y="220" font-size="13" fill="#475569" text-anchor="end">摩根资管 ~2.0%</text>
+        <text x="379" y="220" font-size="13.5" font-weight="600" fill="#1E3A8A" text-anchor="start">高盛 2.4%（瑞银/汇丰/ING/荷银 2.3%）</text>
+
+        <!-- Eurozone -->
+        <text x="124" y="285" font-size="15" font-weight="600" fill="#0F172A" text-anchor="end">欧元区</text>
+        <line x1="225.1" y1="280" x2="272.4" y2="280" stroke="#0F766E" stroke-width="4"/>
+        <circle cx="225.1" cy="280" r="6" fill="#FFFFFF" stroke="#0F766E" stroke-width="2.5"/>
+        <circle cx="234.5" cy="280" r="4.5" fill="#94A3B8"/>
+        <circle cx="253.5" cy="280" r="4.5" fill="#94A3B8"/>
+        <circle cx="262.9" cy="280" r="4.5" fill="#94A3B8"/>
+        <circle cx="272.4" cy="280" r="6" fill="#0F766E"/>
+        <text x="215" y="285" font-size="13" fill="#475569" text-anchor="end">高盛 0.9%</text>
+        <text x="285" y="285" font-size="13.5" font-weight="600" fill="#115E59" text-anchor="start">桑坦德 1.4%（瑞银/ING/天利 1.2%，汇丰/荷银 1.0%）</text>
+      </svg>
+      <figcaption>单位：实际GDP同比增速（%）。数据来源：高盛、瑞银、汇丰、巴克莱、桑坦德、ING、荷兰银行、哥伦比亚天利及摩根资产管理2027年展望报告（截至2026年11月）。</figcaption>
+    </figure>
+  </section>
+
+  <section id="rates" class="sec">
+    <h2>央行与利率：凯文·沃什执掌下的美联储路径分化最大</h2>
+    <div class="split-col">
+      <div>
+        <h3>三大央行关键脉络</h3>
+        <p><strong>美联储（Fed）：</strong>新任主席凯文·沃什（Kevin Warsh）自2026年5月履新后明显转鹰，强调终结“廉价资金时代”。巴克莱指出沃什将于2027年初公布框架评估，甚至可能取消点阵图并继续缩表。争议焦点在于2026年底至2027年初再加息1–2次后，下半年能否因通胀回落（高盛看核心PCE从3.2%降至2.4%，ING看CPI从3.5%降至2.4%）而转向降息。</p>
+        <p><strong>欧央行与英央行：</strong>ECB普遍预计加至2.75%–3.00%见顶（ING与荷兰银行看4Q27小幅降息）；英国因2027年CPI可能反弹至3.3%–3.8%，BoE预计在2027年一季度再加一次至4.25%。</p>
+        <p><strong>日本央行（BoJ）：</strong>共识最明确——持续正常化。2026年10月利率在1.25%，瑞银、PGIM与ING均看2027年中升至1.75%，10年期日债已破2.8%。</p>
+      </div>
+      <div>
+        <figure style="margin-top:0;">
+          <div class="fig-title">2027年底美联储利率预测跨度达112.5bp，长端美债却一致看温和回落</div>
+          <svg viewBox="0 0 680 410" width="100%" role="img" aria-label="2027年底美联储政策利率与10年期美债收益率预测对比">
+            <line x1="170" y1="36" x2="170" y2="345" stroke="#CBD5E1" stroke-width="1"/>
+            <line x1="285" y1="36" x2="285" y2="345" stroke="#E2E8F0" stroke-width="1"/>
+            <line x1="400" y1="36" x2="400" y2="345" stroke="#E2E8F0" stroke-width="1"/>
+            <line x1="515" y1="36" x2="515" y2="345" stroke="#E2E8F0" stroke-width="1"/>
+            <line x1="630" y1="36" x2="630" y2="345" stroke="#E2E8F0" stroke-width="1"/>
+
+            <line x1="285" y1="36" x2="285" y2="190" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="4 4"/>
+            <text x="291" y="48" font-size="12.5" fill="#475569">2026年11月Fed上限 4.00%</text>
+
+            <line x1="545" y1="215" x2="545" y2="345" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="4 4"/>
+            <text x="539" y="226" font-size="12.5" fill="#475569" text-anchor="end">2026年11月10Y美债 ~5.13%</text>
+
+            <text x="160" y="78" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">PGIM（Fed终端）</text>
+            <line x1="285" y1="73" x2="515" y2="73" stroke="#1D4ED8" stroke-width="3"/>
+            <circle cx="515" cy="73" r="6" fill="#1D4ED8"/>
+            <text x="527" y="78" font-family="ui-monospace, Menlo, monospace" font-size="13.5" font-weight="600" fill="#1E3A8A">5.00%</text>
+
+            <text x="160" y="114" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">瑞银（Fed上限）</text>
+            <line x1="285" y1="109" x2="400" y2="109" stroke="#1D4ED8" stroke-width="3"/>
+            <circle cx="400" cy="109" r="6" fill="#1D4ED8"/>
+            <text x="412" y="114" font-family="ui-monospace, Menlo, monospace" font-size="13.5" font-weight="600" fill="#1E3A8A">4.50%</text>
+
+            <text x="160" y="150" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">ING（4Q27转降）</text>
+            <circle cx="285" cy="145" r="6" fill="#1D4ED8"/>
+            <text x="298" y="150" font-family="ui-monospace, Menlo, monospace" font-size="13.5" font-weight="600" fill="#1E3A8A">4.00%（先升至4.25%）</text>
+
+            <text x="160" y="186" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">荷银（12月首降）</text>
+            <line x1="227.5" y1="181" x2="285" y2="181" stroke="#1D4ED8" stroke-width="3"/>
+            <circle cx="256.2" cy="181" r="6" fill="#1D4ED8"/>
+            <text x="296" y="186" font-family="ui-monospace, Menlo, monospace" font-size="13.5" font-weight="600" fill="#1E3A8A">3.75%–4.00%</text>
+
+            <line x1="20" y1="208" x2="660" y2="208" stroke="#CBD5E1" stroke-width="1"/>
+
+            <text x="160" y="254" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">瑞银 &amp; ING（10Y）</text>
+            <line x1="457.5" y1="249" x2="545" y2="249" stroke="#0F766E" stroke-width="3"/>
+            <circle cx="457.5" cy="249" r="6" fill="#0F766E"/>
+            <text x="445" y="254" font-family="ui-monospace, Menlo, monospace" font-size="13.5" font-weight="600" fill="#115E59" text-anchor="end">4.75%</text>
+
+            <text x="160" y="290" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">荷兰银行（10Y）</text>
+            <line x1="434.5" y1="285" x2="545" y2="285" stroke="#0F766E" stroke-width="3"/>
+            <circle cx="434.5" cy="285" r="6" fill="#0F766E"/>
+            <text x="422" y="290" font-family="ui-monospace, Menlo, monospace" font-size="13.5" font-weight="600" fill="#115E59" text-anchor="end">4.65%</text>
+
+            <text x="160" y="326" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">高盛（10Y）</text>
+            <line x1="423" y1="321" x2="545" y2="321" stroke="#0F766E" stroke-width="3"/>
+            <circle cx="423" cy="321" r="6" fill="#0F766E"/>
+            <text x="410" y="326" font-family="ui-monospace, Menlo, monospace" font-size="13.5" font-weight="600" fill="#115E59" text-anchor="end">4.60%</text>
+
+            <text x="170" y="368" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">3.5%</text>
+            <text x="285" y="368" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">4.0%</text>
+            <text x="400" y="368" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">4.5%</text>
+            <text x="515" y="368" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">5.0%</text>
+            <text x="630" y="368" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">5.5%</text>
+            <text x="400" y="396" font-size="13" fill="#475569" text-anchor="middle">2027年底目标利率 / 收益率（%）</text>
+          </svg>
+          <figcaption>注：高盛亦预计美联储先加息两次再于2027年底转向降息；摩根士丹利预计欧美英降息推迟至2028年；景顺提醒10年期美债5.0%–5.5%属新常态，6.0%才是风险警戒线。</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="ai" class="sec">
+    <h2>AI周期大考：万亿资本开支继续爬坡，但焦点切换至现金流与信用风险</h2>
+    <div class="measure">
+      <p>17份报告无一例外把AI置于2027年核心位置，但论调已明显从2025–2026年的“不计成本扩产”转向冷静审视。<strong>高盛</strong>给出最犀利的量化警示：AI仅贡献美国GDP增长的21%，却贡献了美国资本开支增量的62%、标普500盈利增量的62%以及市值增量的92%（峰值）——这意味着<strong>AI资本开支增速脉冲一旦在2027上半年见顶，对金融市场的冲击将远大于对实体经济的冲击</strong>。</p>
+      <p><strong>融资结构变化是2027年的新暗礁。</strong><a href="./pdfs/01_JPMorgan_AM_Investment_Outlook_2027.pdf" target="_blank">摩根资管（全球）</a>与<a href="./pdfs/12_DWS_10_Investment_Themes_2027.pdf" target="_blank">DWS</a>均指出，五大美国超大规模云厂商（Alphabet、Amazon、Meta、Microsoft、Oracle）汇总自由现金流已转负并大举发债，AI相关发债已占2026年美元IG发行量20%以上；而商业模式单一、高杠杆的“新云厂商（neoclouds，如CoreWeave）”信用利差已率先剧烈走阔。<a href="./pdfs/15_Columbia_Threadneedle_Multi_Asset_Outlook_2027.pdf" target="_blank">哥伦比亚天利</a>还独到警示，中国低价开源大模型虽利好全社会生产率普及，但可能直接侵蚀美国云巨头的资本回报率（ROIC）。</p>
+    </div>
+
+    <figure>
+      <div class="fig-title">各机构预计2027年AI资本开支升至1.1–1.8万亿美元，但物理瓶颈与债务融资同步放大</div>
+      <svg viewBox="0 0 720 365" width="100%" role="img" aria-label="各大机构对2027年AI资本开支规模预测对比">
+        <line x1="210" y1="24" x2="210" y2="306" stroke="#0F172A" stroke-width="1.5"/>
+        <line x1="415" y1="24" x2="415" y2="306" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="620" y1="24" x2="620" y2="306" stroke="#E2E8F0" stroke-width="1"/>
+
+        <text x="198" y="54" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">高盛（全球名义AI投资）</text>
+        <rect x="210" y="38" width="369" height="24" fill="#1D4ED8"/>
+        <text x="588" y="55" font-family="ui-monospace, Menlo, monospace" font-size="14" font-weight="600" fill="#1E3A8A">$1.8T</text>
+
+        <text x="198" y="96" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">摩根士丹利（云商及相关）</text>
+        <rect x="210" y="80" width="348.5" height="24" fill="#1D4ED8"/>
+        <text x="568" y="97" font-family="ui-monospace, Menlo, monospace" font-size="14" font-weight="600" fill="#1E3A8A">$1.7T</text>
+
+        <text x="198" y="138" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">巴克莱（全球算力与芯片）</text>
+        <rect x="210" y="122" width="307.5" height="24" fill="#3B82F6"/>
+        <text x="527" y="139" font-family="ui-monospace, Menlo, monospace" font-size="14" font-weight="600" fill="#1E3A8A">&gt;$1.5T</text>
+
+        <text x="198" y="180" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">瑞银 / 景顺 / 天利</text>
+        <rect x="210" y="164" width="287" height="24" fill="#0F766E"/>
+        <text x="506" y="181" font-family="ui-monospace, Menlo, monospace" font-size="14" font-weight="600" fill="#115E59">$1.4T（瑞银共识$1.6T）</text>
+
+        <text x="198" y="222" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">荷兰银行（美中欧三地）</text>
+        <rect x="210" y="206" width="266.5" height="24" fill="#0F766E"/>
+        <text x="486" y="223" font-family="ui-monospace, Menlo, monospace" font-size="14" font-weight="600" fill="#115E59">$1.3T（增速放缓至~35%）</text>
+
+        <text x="198" y="264" font-size="14" font-weight="600" fill="#0F172A" text-anchor="end">摩根资管（头部云厂商）</text>
+        <rect x="210" y="248" width="225.5" height="24" fill="#64748B"/>
+        <text x="445" y="265" font-family="ui-monospace, Menlo, monospace" font-size="14" font-weight="600" fill="#334155">$1.1T（2028年$1.3T）</text>
+
+        <text x="210" y="328" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">$0</text>
+        <text x="415" y="328" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">$1.0T</text>
+        <text x="620" y="328" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#475569" text-anchor="middle">$2.0T</text>
+        <text x="415" y="354" font-size="13" fill="#475569" text-anchor="middle">2027年预测AI资本开支规模（万亿美元，统计口径略有差异）</text>
+      </svg>
+      <figcaption>注：摩根大通私人银行测算，到2030年代初全球数据中心需每年产生约3.0万亿美元终端收入才能实现盈亏平衡；汇丰与桑坦德强调电力瓶颈（IEA预计2035年数据中心用电量增3–4倍），DWS补充了缺水地区数据中心冷却引发的水资源重定价。</figcaption>
+    </figure>
+  </section>
+
+  <section id="assets" class="sec">
+    <h2>跨资产配置矩阵：去集中化、吃票息与精选实物资产</h2>
+    <p class="measure">综合所有提供资产配置建议的机构，2027年不再适合单押美股芯片或现金躺平。跨资产主线清晰指向三个方向：<strong>股市向高质量盈利、非AI工业/电力/医疗及非美市场拓宽</strong>；<strong>固收以中短久期和高质量IG债锁定5%–6%以上票息</strong>；<strong>黄金、工业金属（铜）、基础设施与私募二手份额（Secondaries）承担抗通胀与去相关化角色</strong>。</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:14%;">资产类别</th>
+            <th style="width:28%;">主流共识</th>
+            <th style="width:32%;">代表性量化目标与配置倾向</th>
+            <th style="width:26%;">核心分歧与避雷区</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>美股与全球股票</td>
+            <td>盈利增速从2026年约27%–36%放缓至11%–16%，估值扩张空间有限，需降低头部集中度（前十占比约40%）。</td>
+            <td><a href="https://www.morganstanley.com/insights/articles/stock-market-investment-outlook-2027" target="_blank" rel="noopener noreferrer">摩根士丹利</a>看标普500至<strong>8,700</strong>（+15%）；<a href="./pdfs/16_UBS_Year_Ahead_2027.pdf" target="_blank">瑞银</a>看<strong>8,200</strong>（中性）；摩根大通私行看上行15%–20%。行业共识偏好电力/电网、工业、医疗保健、国防与网络安全。</td>
+            <td>瑞银独选<strong>欧元区</strong>（斯托克50目标7,000），景顺看美股跑输非美，DWS力推“新欧洲”；巴克莱则低配欧元区与日本、超配美股。</td>
+          </tr>
+          <tr>
+            <td>中国与亚洲市场</td>
+            <td>亚洲科技枢纽（韩/台/日）直接受益于AI周期，但指数高度集中于少数芯片商；中国呈“K型”分化，重科技与“反内卷”。</td>
+            <td>汇丰看好日/韩/港股，中国采“创新+高质量高股息”杠铃（股息贡献亚洲长期回报40%–65%）；瑞银看MSCI中国至79、TOPIX至4,200；高盛建议用等权重EM指数降集中度。</td>
+            <td>巴克莱与荷银提示韩台芯片与美股AI高度同源，分散度有限；荷银指出美国开支若转向本土国防，亚洲硬件出口脉冲将放缓。</td>
+          </tr>
+          <tr>
+            <td>利率债与久期</td>
+            <td>初始收益率处于20年高位，债券重新具备票息与防衰退价值；但财政赤字与发债供给限制超长端下行空间。</td>
+            <td>10Y美债年底目标：高盛<strong>4.60%</strong>、荷银<strong>4.65%</strong>、瑞银/ING<strong>4.75%</strong>。巴克莱偏好中段久期（美3–5年、欧/英4–6年），瑞银选2–10年，高盛与摩根士丹利点名看好英国与德国国债。</td>
+            <td>PGIM警示“断言长端见顶为时过早”而谨慎长久期；汇丰逆势建议欧元IG拉长至7–10年；多机构预警法国OAT在4–5月大选前波动。</td>
+          </tr>
+          <tr>
+            <td>信用债与证券化</td>
+            <td>历史窄利差下赚取票息为主，2027年利差趋阔且行业/评级分化加剧，优先高质量投资级（IG）。</td>
+            <td>摩根大通私行指出IG收益率金融危机后首破<strong>6%</strong>；PGIM与景顺看好<strong>AAA CLO</strong>等优质证券化；汇丰看好亚洲HY优于IG；瑞银看好EM债（约7%）与高质量BB级美HY。</td>
+            <td>一致规避高杠杆<strong>neocloud</strong>算力债与<strong>CCC级</strong>高收益债；摩根资管披露2026年10月美元HY AI篮子利差单月走阔147bp至478bp。</td>
+          </tr>
+          <tr>
+            <td>外汇（美元/非美）</td>
+            <td>美元走势呈现明显两极分化；套息融资货币因日债收益率破2.8%正发生结构性轮动。</td>
+            <td>看弱派：高盛看广义美元跌约<strong>3%</strong>，瑞银看EUR/USD 1.16、USD/CNY 6.45，ING看EUR/USD 1.18、USD/JPY 152；看强派：摩根资管（亚太）结构性看多美元，摩根士丹利看温和走强。</td>
+            <td>摩根资管（亚太）与瑞银均指出套息融资正从日元转向<strong>瑞郎（CHF）</strong>；高盛与摩根士丹利提示欧元在法国大选前承压。</td>
+          </tr>
+          <tr>
+            <td>黄金、能源与另类</td>
+            <td>能源基准温和回落但保留地缘看涨对冲；黄金回调后重获战略分散认可；另类资产成“必需品”。</td>
+            <td><strong>黄金</strong>：瑞银看年底<strong>$5,000/盎司</strong>（建议4,000下方逢低买），摩根士丹利列为首选商品。<strong>铜</strong>：瑞银看<strong>$15,500/吨</strong>。<strong>布油</strong>：荷银$75、ING $77、高盛$78、瑞银$80。</td>
+            <td>路博迈警示PE超3万家企业待退出，力推<strong>二手份额（Secondaries）</strong>与中期跟投；天利推荐<strong>巨灾债券</strong>；DWS看好<strong>水资源与太空基建</strong>。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="risks" class="sec">
+    <h2>四大尾部风险可能打破2027年的“稳健基准”</h2>
+    <p class="measure">多家机构给出了量化情景推演：巴克莱将2027年下行冲击（Broken Time）总概率定为<strong>40%</strong>（滞胀15%、AI/增长冲击15%、财政冲击10%），瑞银则将“AI泡沫破裂”（20%）与“收益率重估”（10%）合计定为<strong>30%</strong>。</p>
+
+    <div class="strip-grid">
+      <div class="strip-item">
+        <div class="strip-meta">风险一 · 能源二次通胀与滞胀</div>
+        <h3>中东战事升级推高油价重返120–132美元</h3>
+        <p>PGIM评估中东爆发全面战争概率达30%（油价远超$120/桶）；高盛上行情景下油价冲至$132/桶；ING警示若叠加欧洲晚冬寒潮或强厄尔尼诺（巴克莱指发生概率超90%）推高气价与食品通胀，央行将被迫“加息直到某些环节断裂”，引发股债双杀。</p>
+      </div>
+      <div class="strip-item secondary">
+        <div class="strip-meta">风险二 · AI变现证伪与财富负反馈</div>
+        <h3>资本开支骤降触发估值重估与信用传染</h3>
+        <p>瑞银测算“AI泡沫破裂”下行情景（20%概率）将把标普500打至<strong>5,500点</strong>、10Y美债压至3.0%、黄金冲至$5,500；ING测算若美股深跌30%将蒸发24.5万亿美元居民财富并拖入衰退；荷兰银行指出美国家庭高持股下股市跌25%即会实质挤压消费。</p>
+      </div>
+      <div class="strip-item secondary">
+        <div class="strip-meta">风险三 · 财政赤字与欧洲大选潮</div>
+        <h3>法国4–5月大选引爆主权债利差危机</h3>
+        <p>2027年法国总统（4–5月）与议会（6月）大选是最大政治节点。法德10年期国债利差已达150–175bp高位。ING警示极端抛售下10Y美债可破6%、法德利差破200bp；荷兰银行指出若法国出现拒绝妥协的极端选举结果，EUR/USD可能跌向平价；美国则面临赤字超6%–8%及2027年债务上限博弈。</p>
+      </div>
+      <div class="strip-item">
+        <div class="strip-meta">风险四 · 制度重构、网络攻击与财政主导</div>
+        <h3>关税升级、失控AI智能体与央行独立性考验</h3>
+        <p>PGIM预计美国平均关税率可能从约10%升至近15%；桑坦德统计过去一年受新贸易限制影响的贸易额翻三倍至近2.5万亿欧元；路博迈与汇丰警示针对电力/金融基建的重大网络攻击与“失控AI智能体”；ING更在“大胆预测”中提出高债务可能倒逼全球走向“财政主导（YCC）”。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="directory" class="sec">
+    <h2>17家投行与资管机构2027年观点全览与本地PDF原文库</h2>
+    <p class="measure">支持按机构类别一键筛选或输入关键词（如“黄金”“法国”“欧元区”“降息”“AI”“沃什”）实时检索。点击绿色标签可直接打开已下载至本地 <code>pdfs/</code> 目录的原始 PDF 文件。</p>
+
+    <div class="controls">
+      <div class="filter-group" id="filterGroup">
+        <button class="filter-btn active" data-filter="all">全部 (17)</button>
+        <button class="filter-btn" data-filter="us-bank">美系顶级投行 (6)</button>
+        <button class="filter-btn" data-filter="eu-bank">欧英银行与私行 (6)</button>
+        <button class="filter-btn" data-filter="am">全球资管机构 (5)</button>
+        <button class="filter-btn" data-filter="local">已下载本地PDF (13)</button>
+      </div>
+      <input type="search" id="searchInput" class="search-input" placeholder="搜索机构、观点或关键词（如：黄金、法国、8700）">
+    </div>
+
+    <div class="table-wrap">
+      <table id="bankTable">
+        <thead>
+          <tr>
+            <th style="width:15%;">机构</th>
+            <th style="width:20%;">报告原文与本地PDF</th>
+            <th style="width:20%;">宏观与央行核心判断</th>
+            <th style="width:23%;">资产配置与AI核心立场</th>
+            <th style="width:22%;">最具特色 / 反共识观点</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-cat="us-bank" data-local="yes">
+            <td>01. J.P. Morgan AM（全球）</td>
+            <td><strong>Investment Outlook 2027</strong><br>
+              <a class="pill pill-local" href="./pdfs/01_JPMorgan_AM_Investment_Outlook_2027.pdf" target="_blank">打开本地PDF (2.32MB)</a>
+              <a class="pill pill-web" href="https://cdn.jpmorganfunds.com/content/dam/jpm-am-aem/global/en/insights/market-insights/investment-outlook-2027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>政府与企业“渴望支出”支撑增长；柴油与食品通胀具粘性但工资受控，央行仅小幅警告性加息。</td>
+            <td>看好美债、德债、欧洲边缘国债与IG/HY票息；AI从“建设”转向“铺开”，看好欧股与基建/中小PE。</td>
+            <td>直言“债市不再是空白支票簿”，点名CoreWeave等neoclouds脆弱；视欧洲政治引发的回调为买点。</td>
+          </tr>
+          <tr data-cat="us-bank" data-local="yes">
+            <td>02. J.P. Morgan Private Bank</td>
+            <td><strong>Outlook 2027: The Price of Progress</strong><br>
+              <a class="pill pill-local" href="./pdfs/02_JPMorgan_Private_Bank_Outlook_2027.pdf" target="_blank">打开本地PDF (4.10MB)</a>
+              <a class="pill pill-web" href="https://assets.jpmprivatebank.com/content/dam/jpm-pb-aem/global/en/custom/outlook-2027/documents/2027-annual-outlook.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>37家央行中17家在加息；预计Fed于26年12月与27Q1加息，ECB加至3.0%，收益率27H1见顶。</td>
+            <td>美股隐含15%–20%上行；IG债破6%极香；看好黄金、基建、对冲基金、私募与国防/能源安全。</td>
+            <td>口号“资本重新有了价格”；认为2027是云巨头FCF低谷反而应买云巨头、谨慎半导体；测算2030s初AI需3万亿美元年收入盈亏平衡。</td>
+          </tr>
+          <tr data-cat="us-bank" data-local="yes">
+            <td>03. J.P. Morgan AM（亚太）</td>
+            <td><strong>Market Outlook 2027: Stay BID</strong><br>
+              <a class="pill pill-local" href="./pdfs/03_JPMorgan_AM_Market_Outlook_2027_APAC.pdf" target="_blank">打开本地PDF (1.22MB)</a>
+              <a class="pill pill-web" href="https://am.jpmorgan.com/content/dam/jpm-am-aem/asiapacific/regional/en/insights/market-insights/market-outlook-2027/MI-Market%20Outlook%202027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>美GDP放缓至~2%；Fed全年“长期按兵不动”（市场定价过鹰+34bp）；BoJ维持1.25%并暗示续加。</td>
+            <td>“拓宽、收益、分散”：拓宽至美工业/材料、欧资本品、日、中科技与反内卷；黄金回调后长期逻辑完好。</td>
+            <td>逆共识<strong>结构性看多美元</strong>；独到提出日债破2.8%后套息融资从日元转向瑞郎与人民币，并警示跨资产隐性AI集中度。</td>
+          </tr>
+          <tr data-cat="us-bank" data-local="yes">
+            <td>04. Goldman Sachs（全球市场）</td>
+            <td><strong>Global Markets Outlook 2027: Growing Pains</strong><br>
+              <a class="pill pill-local" href="./pdfs/04_Goldman_Sachs_Global_Markets_Outlook_2027.pdf" target="_blank">打开本地PDF (0.85MB)</a>
+              <a class="pill pill-web" href="https://www.gspublishing.com/content/research/en/reports/2026/11/12/20639be2-7e87-4525-a462-ece229e47acb.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>市场对美英加息定价过鹰；Fed于27年底–28年初转降；10Y美债27年底降至4.6%。</td>
+            <td>标普盈利增速从36%降至11%；全面看多久期与英债（Gilts）；信用利差温和走阔，看欧债与结构化信贷；美元跌约3%。</td>
+            <td>量化揭示AI对市场影响（92%峰值市值）远大于经济（21% GDP）；给出完整尾部对冲工具箱（多日元、欧气看涨价差、期权替代现货）。</td>
+          </tr>
+          <tr data-cat="us-bank" data-local="yes">
+            <td>05. Goldman Sachs（宏观）</td>
+            <td><strong>Macro Outlook 2027: Steady Baseline, Downside Risks</strong><br>
+              <a class="pill pill-local" href="./pdfs/05_Goldman_Sachs_Macro_Outlook_2027.pdf" target="_blank">打开本地PDF (1.38MB)</a>
+              <a class="pill pill-web" href="https://www.gspublishing.com/content/research/en/reports/2026/11/12/0c0ea955-0dca-4122-bf64-1ba3ee02be8b.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>全球GDP 2.8%、美2.4%、欧0.9%、中4.5%；核心PCE从3.2%降至2.4%；Fed再加2次、ECB加1次后27年底转降。</td>
+            <td>全球AI投资增至$1.8T（增速脉冲27H1见顶）；布油年底$78（风险情景$132）；看好债券恢复对冲价值。</td>
+            <td>首次捕捉到美国非制造业AI采用率与失业率呈统计显著正相关（t=4.13），并预警内存涨价推升美国核心通胀。</td>
+          </tr>
+          <tr data-cat="eu-bank" data-local="yes">
+            <td>06. Barclays Private Bank</td>
+            <td><strong>Outlook 2027: Until the Music Stops</strong><br>
+              <a class="pill pill-local" href="./pdfs/06_Barclays_Private_Bank_Outlook_2027.pdf" target="_blank">打开本地PDF (3.07MB)</a>
+              <a class="pill pill-web" href="https://privatebank.barclays.com/content/dam/privatebank-barclays-com/en-gb/private-bank/documents/insights/2026/outlook-2027/Barclays_Private_Bank_Outlook_2027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>全球GDP 3.2%、美2.1%、欧1.3%、中4.0%；Fed跨年前后加1–2次后暂停；ECB 26年12月最后加息；BoE 27Q1再加1次。</td>
+            <td>股票中性（超配美、低配欧/日），标普盈利+16.1%；超配科技/医疗/能源；中段久期；偏好IG、低配HY；保留黄金敞口。</td>
+            <td>独创<strong>JAZZ框架</strong>，主张按“收益驱动因子”而非“资产标签”分散；详析沃什可能取消点阵图与再缩表1万亿美元+。</td>
+          </tr>
+          <tr data-cat="am" data-local="no">
+            <td>07. PGIM（保德信）</td>
+            <td><strong>2027 Global Market Outlook: Growth Without Goldilocks</strong><br>
+              <a class="pill pill-warn" href="https://www.pgim.com/content/dam/pgim/us/en/pgim-center/active/documents/campaigns/PGIM_2027%20Global%20Market%20Outlook.pdf" target="_blank" rel="noopener noreferrer">浏览器下载PDF (403拦截)</a>
+            </td>
+            <td>美基准情景“过热（40%）”、衰退25%；<strong>全场最鹰</strong>：预计Fed再加100bp至5.0%、ECB至2.75%、BoJ至1.75%+。</td>
+            <td>谨慎长久期、偏好中短久期票息与AAA CLO/RMBS；股市拓宽至亚洲供应链、电力设备与航空航天；看好私募信贷ABF与地产信贷。</td>
+            <td>坚决将AI定性为“推升通胀的需求拉动故事”而非已兑现的去通胀生产率红利，且押注高油价（$90–$120）与美关税升至~15%。</td>
+          </tr>
+          <tr data-cat="eu-bank" data-local="yes">
+            <td>08. HSBC Private Bank</td>
+            <td><strong>Think Future 2027</strong><br>
+              <a class="pill pill-local" href="./pdfs/08_HSBC_Think_Future_2027.pdf" target="_blank">打开本地PDF (1.40MB)</a>
+              <a class="pill pill-web" href="https://www.hsbc.com.my/content/dam/hsbc/en/docs/wealth-insights/market-outlook/investment-outlook/think-future-2027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>全球GDP 2.7%、美2.3%、欧1.0%、中<strong>4.7%</strong>（唯一看升）；利率更高更久但市场对Fed加息定价过高。</td>
+            <td>看多美股及日/韩/港，中国采“创新+高股息”；全球超配科技与AI电力基建；美元/英镑IG 5–7年、欧元IG 7–10年；亚洲HY优于IG。</td>
+            <td>最乐观于AI变现拐点：预计2027年云厂商营收增速反超资本开支增速，且认为中美多模型共存非零和博弈。</td>
+          </tr>
+          <tr data-cat="eu-bank" data-local="yes">
+            <td>09. Banco Santander</td>
+            <td><strong>The Year Ahead 2027: From Resilience to Growth</strong><br>
+              <a class="pill pill-local" href="./pdfs/09_Santander_The_Year_Ahead_2027.pdf" target="_blank">打开本地PDF (12.44MB)</a>
+              <a class="pill pill-web" href="https://www.santander.com/content/dam/santander-com/es/contenido-paginas/sala-de-comunicacion/the-year-ahead-2027/the-year-ahead-2027-report.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>全球GDP 3.4%、美2.2%、欧1.4%、西2.2%、英0.9%；通胀27年缓降、28年回归目标；中性利率r*结构性上移。</td>
+            <td>宏观政策报告（无股市点位）；剖析高债息与股市新高并存的“市场悖论”；测算2026–2030全球50万亿欧元融资需求与30万亿缺口。</td>
+            <td>以“速度错配（技术按月、政治按年、电网按十年）”解构全球供给瓶颈，呼吁欧洲金融监管从防风险转向促增长。</td>
+          </tr>
+          <tr data-cat="eu-bank" data-local="yes">
+            <td>10. ING（荷兰国际）</td>
+            <td><strong>Global Outlook 2027: Power Play</strong><br>
+              <a class="pill pill-local" href="./pdfs/10_ING_Global_Outlook_2027.pdf" target="_blank">打开本地PDF (3.13MB)</a>
+              <a class="pill pill-web" href="https://think.ing.com/uploads/pdf-replacements/Global_Macro_Outlook_2027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>美GDP 2.3%、欧1.2%、中4.5%、日1.0%；Fed先升至4.25%再于4Q27降至4.0%；ECB/BoE均于4Q27转降；BoJ升至1.75%。</td>
+            <td>10Y美债先冲5.25%–5.5%后年底回至4.75%；看弱美元（EUR/USD 1.18、USD/JPY 152）；布油均值$77、TTF气价48欧元。</td>
+            <td>大胆预测“全球财政主导（YCC）”，并点出字面意义的“电力博弈”与OPEC更多成员退群风险。</td>
+          </tr>
+          <tr data-cat="eu-bank" data-local="yes">
+            <td>11. ABN AMRO（荷兰银行）</td>
+            <td><strong>Global Outlook 2027: How resilient is resilience?</strong><br>
+              <a class="pill pill-local" href="./pdfs/11_ABN_AMRO_Global_Economic_Outlook_2027.pdf" target="_blank">打开本地PDF (0.57MB)</a>
+              <a class="pill pill-web" href="https://assets.ctfassets.net/1u811bvgvthc/KsAQG92v2oQ85VqoY3B4m/ec19697c768241e49cecc71be5297a88/Global_Outlook_2027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>美GDP 2.3%、欧1.0%（潜在增速降至0.7%）、中4.5%；Fed 27年12月首降至3.75%–4.00%，ECB/BoE 4Q27转降。</td>
+            <td>10Y美债年底4.65%、德债3.15%（牛陡）；下调EUR/USD至1.12；布油年底$75；美中欧AI开支$1.3T。</td>
+            <td>独到指出美国开支从高进口依赖的AI硬件切换至本土国防将放缓亚洲硬件出口；深度测算中国“六张网”25万亿元基建。</td>
+          </tr>
+          <tr data-cat="am" data-local="yes">
+            <td>12. DWS（德意志资管）</td>
+            <td><strong>CIO Special: 10 Themes for the Year Ahead</strong><br>
+              <a class="pill pill-local" href="./pdfs/12_DWS_10_Investment_Themes_2027.pdf" target="_blank">打开本地PDF (0.49MB)</a>
+              <a class="pill pill-web" href="https://download.dws.com/download/asset/29c632d9-e4f8-43c6-b082-7c5e68cefd64" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>新兴市场占PPP GDP 61%；欧洲潜在增速1%–1.5%；沃什任下“美联储随时救市”终结，30Y美债5.5%重塑锚定。</td>
+            <td>警示美股前10占40%；力推<strong>“新欧洲”</strong>（工业/银行/半导体/公用事业占斯托克600达40%）；美地产选工业物流与服务零售、避传统写字楼。</td>
+            <td>反直觉看美欧资本深度绑定（双向FDI逾8万亿美元）将催生更强跨大西洋联盟；独推<strong>德国养老金改革、水资源与太空基建</strong>。</td>
+          </tr>
+          <tr data-cat="am" data-local="no">
+            <td>13. Invesco（景顺）</td>
+            <td><strong>2027 Investment Outlook: Beyond Concentration</strong><br>
+              <a class="pill pill-warn" href="https://www.invesco.com/content/dam/invesco/hk/en/pdf/quicklink/invesco-2027-outlook-hk-nov-26-david-chao.pdf" target="_blank" rel="noopener noreferrer">浏览器下载PDF (406拦截)</a>
+            </td>
+            <td>全球处周期中段；<strong>紧缩峰值已近</strong>（市场加息定价过度），Fed停加、BoE不加、ECB最多加1次、BoJ加2次。</td>
+            <td>重启“市场扩散交易”：看<strong>美股跑输非美</strong>，看好日/欧/EM及美中盘股、周期后段/价值股；看弱美元；看好EM本币债、工业与贵金属；布油$70–$90。</td>
+            <td>与PGIM针锋相对：押注油价回落与紧缩退出释放2027年最大正面意外，AI领涨重心从基建层转向软件与数据平台变现层。</td>
+          </tr>
+          <tr data-cat="am" data-local="no">
+            <td>14. Neuberger Berman（路博迈）</td>
+            <td><strong>Solving for 2027</strong><br>
+              <a class="pill pill-warn" href="https://www.nb.com/handlers/documents.ashx?id=8a688d92-93ae-4b52-95cf-e1666743f906&name=Solving_for_2027_Brochure_Final" target="_blank" rel="noopener noreferrer">浏览器下载PDF (429拦截)</a>
+              <a class="pill pill-web" href="https://www.nb.com/solving" target="_blank" rel="noopener noreferrer">官方专题页</a>
+            </td>
+            <td>全球可承受50–75bp加息，真正隐患是AI举债+高赤字；Fed面临通胀难题，ECB面临增长难题；AI长期具去通胀效应。</td>
+            <td>偏好较短久期、高质量信用债（金融/工业）；AI看好<strong>应用者而非硬件赋能者</strong>；力推私募二手份额（Secondaries）、中期跟投及中端市场PE。</td>
+            <td>对AI生产率与长期去通胀最乐观，同时直击PE超3万家企业待退出的堰塞湖痛点，给出完整私募流动性工具箱。</td>
+          </tr>
+          <tr data-cat="am" data-local="yes">
+            <td>15. Columbia Threadneedle（天利）</td>
+            <td><strong>Multi-Asset Investment Outlook 2027</strong><br>
+              <a class="pill pill-local" href="./pdfs/15_Columbia_Threadneedle_Multi_Asset_Outlook_2027.pdf" target="_blank">打开本地PDF (4.41MB)</a>
+              <a class="pill pill-web" href="https://docs.columbiathreadneedle.com/documents/Multi-Asset%20Investment%20Outlook%202027%20-%20Technological%20tailwind,%20geopolitical%20headwind.pdf?inline=true" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>美GDP 2.1%、欧1.2%、中4.4%、印度6.6%；市场定价Fed加48bp、ECB加50bp、BoJ加65bp；若中东缓和27年重燃降息预期。</td>
+            <td>CMA 5–15年预期新兴市场股票（6.0%–6.8%）优于发达市场（5.0%–5.4%）；利差首选EM本币债；另类首选<strong>巨灾债券</strong>与直接贷款。</td>
+            <td>唯一重点剖析<strong>中国低价开源AI</strong>可能直接侵蚀美国云巨头资本回报与估值；独树一帜主推巨灾债券对冲宏观波动。</td>
+          </tr>
+          <tr data-cat="eu-bank" data-local="yes">
+            <td>16. UBS（瑞银CIO）</td>
+            <td><strong>Year Ahead 2027: Sustaining Resilience</strong><br>
+              <a class="pill pill-local" href="./pdfs/16_UBS_Year_Ahead_2027.pdf" target="_blank">打开本地PDF (4.50MB)</a>
+              <a class="pill pill-web" href="https://www.ubs.com/us/en/wealth-management/insights/market-news/article/_jcr_content.503631324.file/PS9jb250ZW50L2RhbS9pbXBvcnRlZC9jaW9yZXNlYXJjaC9wZGYvNDAvMjUvMjcvNS80MDI1Mjc1L2VuLzQwMjUyNzUucGRm/4025275.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+            </td>
+            <td>全球GDP 3.5%、美2.3%、欧1.2%、中4.6%；Fed升至4.5%、ECB 3.0%、BoJ 1.75%；10Y美债年底4.75%。</td>
+            <td>美/亚/EM股票全降至中性，<strong>独选欧元区</strong>（7,000）；标普8,200；偏好2–10年中短久期、EM/美HY债；黄金<strong>$5,000</strong>、铜$15,500、布油$80。</td>
+            <td>唯一给出四大情景全量化矩阵（含AI泡沫破灭标普5,500），并罕见将SpaceX纳入五大AI支出主体（占80%）。</td>
+          </tr>
+          <tr data-cat="us-bank" data-local="no">
+            <td>17. Morgan Stanley</td>
+            <td><strong>2027 Global Investment Outlook: Embrace Risk</strong><br>
+              <a class="pill pill-web" href="https://www.morganstanley.com/insights/articles/stock-market-investment-outlook-2027" target="_blank" rel="noopener noreferrer">官方网页原文（无公开PDF）</a>
+            </td>
+            <td>发达央行27年初续加息，美欧英降息要等到2028年；美债收益率维持高位，美元温和走强。</td>
+            <td><strong>最高超配股票</strong>，看标普500至<strong>8,700</strong>（+15%）；固收/信用中性（偏好IG与美贷款、英/德债）；低配商品与现金，黄金为首选商品。</td>
+            <td>华尔街最明确“拥抱风险、重质量”旗手，看AI资本开支27年$1.7T、28年$1.8T，同时看好日本与新兴市场弹性。</td>
+          </tr>
+        </tbody>
+      </table>
+      <div id="emptyState" class="empty-state">未找到匹配的机构或关键词，请清空搜索词或切换筛选标签。</div>
+    </div>
+  </section>
+
+  <blockquote class="pull">
+    <p>“2027年不再是比拼谁更敢加杠杆追逐算力叙事的年份，而是检验在5%以上资本成本下，谁能把万亿美元AI投入真正转化为自由现金流与跨资产韧性的年份。”</p>
+    <footer>——综合17家全球投行与资管机构2027年度投资展望核心主线提炼</footer>
+  </blockquote>
+
+</div>
+</main>
+
+<script>
+(function() {
+  const themeKey = 'wealth-guide-theme.v1';
+  const themeBtn = document.getElementById('themeToggle');
+  const sysDark = window.matchMedia('(prefers-color-scheme: dark)');
+  function applyTheme(mode) {
+    const dark = mode === 'dark' || (mode !== 'light' && sysDark.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    if (themeBtn) {
+      themeBtn.textContent = dark ? '☀' : '☾';
+      themeBtn.title = dark ? '切换至浅色模式' : '切换至深色模式';
+    }
+  }
+  const getSaved = () => { try { return localStorage.getItem(themeKey); } catch { return null; } };
+  applyTheme(getSaved());
+  sysDark.addEventListener('change', () => applyTheme(getSaved()));
+  themeBtn?.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem(themeKey, next); } catch {}
+    applyTheme(next);
+  });
+
+  const buttons = document.querySelectorAll('.filter-btn');
+  const searchInput = document.getElementById('searchInput');
+  const rows = Array.from(document.querySelectorAll('#bankTable tbody tr'));
+  const emptyState = document.getElementById('emptyState');
+  let activeFilter = 'all';
+
+  function applyFilter() {
+    const q = (searchInput.value || '').trim().toLowerCase();
+    let visible = 0;
+    rows.forEach(row => {
+      const cat = row.getAttribute('data-cat');
+      const isLocal = row.getAttribute('data-local') === 'yes';
+      const text = row.textContent.toLowerCase();
+      const matchCat =
+        activeFilter === 'all' ||
+        (activeFilter === 'local' ? isLocal : cat === activeFilter);
+      const matchQuery = !q || text.includes(q);
+      const show = matchCat && matchQuery;
+      row.style.display = show ? '' : 'none';
+      if (show) visible++;
+    });
+    emptyState.style.display = visible === 0 ? 'block' : 'none';
+  }
+
+  buttons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      buttons.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      activeFilter = btn.getAttribute('data-filter');
+      applyFilter();
+    });
+  });
+
+  searchInput.addEventListener('input', applyFilter);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,912 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>财富研究 · 纳指与半导体决策工作台</title>
+<meta name="description" content="机械纪律驱动的跨市场投资决策手机应用：纳指 V3.2 融资周检、QQQM 建仓、SMH 半导体信号灯与端到端加密个人账户保险箱。">
+
+<!-- 苹果 iOS & 华为 HarmonyOS / Android PWA 全屏应用适配 -->
+<meta name="theme-color" content="#0f2e32">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="财富研究">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
+
+<!-- 核心量化模块样式（脱敏构建） -->
+<link rel="stylesheet" href="./css/vendor/wealth-guide.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/financing-workflow.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-dashboard.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-charts.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v3-backtest.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-research.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-ledger.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-margin.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-analogs.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-semi.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-qqqm.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-montecarlo.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-technicals.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-ic-memo.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-command-palette.css?v=20261218-m3">
+<link rel="stylesheet" href="./css/vendor/v2-ambient.css?v=20261218-m3">
+<!-- 手机端原生体验外壳覆盖层（最后加载） -->
+<link rel="stylesheet" href="./css/mobile-app.css?v=20261218-m3">
+
+<!-- 第一顺序：端到端 AES-256-GCM 隐私保险箱与双模式存储隔离内核（必须最先加载） -->
+<script src="./js/vault-core.js?v=20261218-m3" defer></script>
+
+<!-- 第二顺序：严格脱敏后的全量量化核心引擎 -->
+<script src="./js/vendor/v2-mock-data.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-charts.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-montecarlo.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-technicals.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v3-backtest.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-ledger.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-margin.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-research.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-glossary.js?v=20261218-m3" defer></script>
+<script src="./data/analogs-public.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-analogs.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-semi.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-qqqm.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/financing-workflow.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-dashboard.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-ic-memo.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-command-palette.js?v=20261218-m3" defer></script>
+<script src="./js/vendor/v2-ambient.js?v=20261218-m3" defer></script>
+
+<!-- 第三顺序：手机端原生交互外壳与底部五槽导航 -->
+<script src="./js/mobile-shell.js?v=20261218-m3" defer></script>
+</head>
+<body id="top" class="wm-mobile-app">
+
+<!-- ======================================================================
+     手机端原生顶部 App Bar（安全区适配 + 隐私锁胶囊）
+     ====================================================================== -->
+<header class="wm-appbar" role="banner">
+  <div class="wm-appbar-inner">
+    <div class="wm-appbar-brand">
+      <span class="wm-appbar-mark" aria-hidden="true">研</span>
+      <div class="wm-appbar-titles">
+        <span class="wm-appbar-title" id="wm-appbar-title">今日决策</span>
+        <span class="wm-appbar-sub">
+          <i class="wm-live-dot" id="wm-live-dot" aria-hidden="true"></i>
+          <span id="wm-appbar-sub-text">加载公开行情…</span>
+        </span>
+      </div>
+    </div>
+    <div class="wm-appbar-actions">
+      <button type="button" class="wm-vault-pill" id="wm-vault-pill" title="输入密码查看完整版" aria-label="输入密码切换个人完整版">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+        <span id="wm-vault-pill-text"></span>
+      </button>
+      <button type="button" class="wm-icon-btn" id="wm-search-btn" title="全局快捷搜索" aria-label="全局快捷搜索">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+        </svg>
+      </button>
+      <button type="button" class="wm-icon-btn" id="wm-settings-btn" title="设置与添加到桌面" aria-label="设置与添加到桌面">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="1.5"></circle>
+          <circle cx="19" cy="12" r="1.5"></circle>
+          <circle cx="5" cy="12" r="1.5"></circle>
+        </svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<!-- 微信内置浏览器引导条（仅微信内自动展示） -->
+<div class="wm-wechat-tip" id="wm-wechat-tip" hidden>
+  <div class="wm-wechat-tip-inner">
+    <span>当前在微信内打开。建议点击右上角 <strong>⋯</strong> 选择「<strong>在浏览器打开</strong>」，即可添加到手机桌面全屏使用。</span>
+  </div>
+</div>
+
+<!-- 完整版解锁状态栏（默认隐藏，未解锁时首屏清爽无打扰；仅解锁后展示） -->
+<div class="wm-mode-strip" id="wm-mode-strip" role="status" aria-live="polite" hidden>
+  <div class="wm-mode-strip-card" id="wm-mode-strip-card">
+    <div class="wm-mode-strip-left">
+      <span class="wm-mode-badge" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        </svg>
+      </span>
+      <div class="wm-mode-copy">
+        <strong id="wm-mode-title">公开透明版 · 演示模式</strong>
+        <span id="wm-mode-desc">个人持仓已加密锁死，仅展示公开信号与演示模板</span>
+      </div>
+    </div>
+    <button type="button" class="wm-mode-cta" id="wm-mode-cta">输入密码解锁</button>
+  </div>
+</div>
+
+<!-- 「市场」Tab 二级原生分段控制器（仅在市场页展示） -->
+<div class="wm-market-subnav" id="wm-market-subnav" hidden>
+  <div class="wm-seg-control" role="tablist" aria-label="市场研究子视图">
+    <button type="button" class="wm-seg-btn is-active" role="tab" aria-selected="true" data-wm-sub="strategy">V3.2 回测</button>
+    <button type="button" class="wm-seg-btn" role="tab" aria-selected="false" data-wm-sub="signals">走势与估值</button>
+    <button type="button" class="wm-seg-btn" role="tab" aria-selected="false" data-wm-sub="analogs">历史拟合</button>
+  </div>
+</div>
+
+<!-- 保留的隐藏桌面顶栏控件（维持原 JS 主题切换与沙盒状态机零报错绑定） -->
+<header class="topbar" aria-hidden="true">
+  <div class="shell topbar-main">
+    <nav class="primary-nav"><a href="#top" class="is-active">今日决策</a></nav>
+    <div class="topbar-tools">
+      <details class="sandbox-popover" id="round-sandbox-popover" data-mode="live">
+        <summary><i class="sandbox-dot"></i><span id="round-sandbox-summary-label">实盘</span><span class="sandbox-caret">▾</span></summary>
+        <div class="sandbox-menu">
+          <div class="sandbox-menu-head">
+            <span>状态预演</span>
+            <button type="button" class="sandbox-reset" id="round-scenario-reset" hidden>重置</button>
+          </div>
+          <div class="sandbox-menu-list" id="round-sandbox-menu-list"></div>
+        </div>
+      </details>
+      <div class="ambient-mode-seg" id="ambient-mode-group">
+        <button type="button" data-ambient-set="calm" id="ambient-btn-calm" aria-pressed="true">静谧</button>
+        <button type="button" data-ambient-set="vivid" id="ambient-btn-vivid">灵动</button>
+        <button type="button" data-ambient-set="casino" id="ambient-btn-casino">赌场</button>
+      </div>
+      <button type="button" class="theme-toggle" id="theme-toggle">☾</button>
+    </div>
+  </div>
+  <div class="sandbox-active-banner" id="round-sandbox-banner" hidden>
+    <div class="shell">
+      <span id="round-sandbox-banner-text"></span>
+      <button type="button" class="sandbox-banner-exit" id="round-sandbox-banner-exit">退出预演</button>
+    </div>
+  </div>
+</header>
+
+<main class="shell v2-dashboard" id="wealth-workbench">
+  <!-- ====================================================================
+       Tab 1：今日决策（三账户决策指挥舱 + 动态概率全景雷达）
+       ==================================================================== -->
+  <article id="v2-signal" aria-labelledby="v2-title">
+    <header class="workbench-heading">
+      <div class="workbench-title-row">
+        <h1 id="v2-title">财富决策指挥舱</h1>
+        <p class="workbench-date">
+          <span>双账户物理隔离 · 结论先行 · 周频纪律</span>
+        </p>
+      </div>
+      <div class="workbench-heading-actions">
+        <details class="schedule-popover" id="round-schedule-popover">
+          <summary aria-label="查看云端自动更新节奏">
+            <span class="schedule-dot" aria-hidden="true"></span>
+            <span id="round-schedule-summary">云端定时同步</span>
+            <span class="schedule-caret" aria-hidden="true">▾</span>
+          </summary>
+          <div class="schedule-menu" role="dialog" aria-label="云端更新节奏">
+            <div class="schedule-menu-head">
+              <strong>公开行情更新计划</strong>
+              <span class="chip ok" id="round-trigger-status">云端自动同步</span>
+            </div>
+            <dl class="schedule-list">
+              <div><dt>下次预计采集</dt><dd id="round-next-refresh">计算中…</dd></div>
+              <div><dt>云端自动采集</dt><dd>美股交易时段及工作日 10:30 自动采集并发布脱敏公开快照</dd></div>
+              <div><dt>V3.2 正式周检</dt><dd>美股周五收盘确认后锁定（冬令时周六 05:30 后），周中仅供观察</dd></div>
+              <div><dt>信用与金融双灯</dt><dd>BAA10Y 日频滞后 1 日 · NFCI 周频滞后 7 日</dd></div>
+              <div><dt>隐私隔离承诺</dt><dd>公开快照仅含客观市场行情，个人持仓独立端到端 AES-256 加密</dd></div>
+            </dl>
+            <div class="schedule-install-hint" id="round-install-hint" hidden></div>
+          </div>
+        </details>
+        <button type="button" class="manual-refresh-btn" id="round-manual-refresh" title="立即从云端拉取最新公开行情快照">
+          <span class="refresh-icon" aria-hidden="true">↻</span>
+          <span id="round-manual-refresh-label">同步最新</span>
+        </button>
+        <span class="chip plain workbench-status" id="round-market" role="status">周检信号读取中</span>
+      </div>
+    </header>
+
+    <div class="workbench-data is-telemetry-strip">
+      <dl class="workbench-freshness" id="round-freshness" aria-label="当前使用的数据时间">
+        <div>
+          <dt>周检基准</dt>
+          <dd><time id="ribbon-us-close">—</time><small id="round-week-source">QQQ 美东周收盘</small></dd>
+        </div>
+        <div>
+          <dt>最近行情</dt>
+          <dd><time id="round-reference-at">—</time><small id="round-reference-source">等待行情</small></dd>
+        </div>
+        <div>
+          <dt>快照同步</dt>
+          <dd><time id="round-snapshot-at">—</time><small id="round-snapshot-source">北京时间 · 自动</small></dd>
+        </div>
+      </dl>
+      <div class="cross-market-strip">
+        <span>执行窗口 <strong id="round-window-summary">等待美股周收盘</strong></span>
+        <span id="round-intraday-summary">周中行情供观察</span>
+        <a href="#v3-financing-timeline" data-target-tab="strategy">开关时间轴 →</a>
+        <a href="#v3-backtest" data-target-tab="strategy" data-v3-deep="montecarlo">蒙特卡洛 →</a>
+      </div>
+    </div>
+
+    <section id="financing-round" aria-label="账户 A · 纳指 V3.2 融资周检">
+      <div class="account-eyebrow">
+        <span class="account-eyebrow-tag">账户 A · 两融信用纪律</span>
+        <span>纳指 V3.2 动态分档 · 趋势 65% / 修复 75% / 双灯与溢价护栏</span>
+      </div>
+      <div class="bento-command-grid" id="round-action">
+        <div class="bento-primary-card">
+          <div class="round-instrument">
+            <label for="round-instrument">周检标的</label>
+            <select id="round-instrument">
+              <option value="QQQ">QQQ · 美股</option>
+              <option value="513100">513100 · 国泰</option>
+              <option value="159941">159941 · 广发</option>
+              <option value="159696">159696 · 易方达</option>
+              <option value="513390">513390 · 博时</option>
+            </select>
+          </div>
+          <div class="round-decision" role="status">
+            <span class="round-label" id="round-action-label">本周目标</span>
+            <strong id="round-action-value">待确认</strong>
+            <p id="round-action-reason">正在读取 V3.2 公开周检快照…</p>
+            <p class="round-forward-eta" id="round-forward-eta" hidden></p>
+            <div class="round-overheat-hint" id="round-overheat-hint" role="note" hidden></div>
+          </div>
+          <div class="round-premium" id="round-premium" hidden>
+            <span class="round-label">相对溢价护栏<button type="button" class="help-tip" data-tip-title="相对溢价护栏" data-tip="场内 QDII ETF 买卖价常常比基金实际净值贵（溢价）。如果当前溢价明显高于近 60 日中位数，护栏会自动拦住新开融资。" aria-label="相对溢价护栏说明">?</button></span>
+            <p id="round-premium-readings"></p>
+          </div>
+        </div>
+        <section class="bento-side-card" aria-labelledby="round-position-title">
+          <div class="position-head">
+            <h2 class="round-label" id="round-position-title">实际融资状态</h2>
+            <span class="chip plain">保险箱隔离</span>
+          </div>
+          <strong id="round-position-value">待确认</strong>
+          <p id="round-position-note">当前为透明演示模式，解锁后同步你的真实账户状态。</p>
+          <p class="round-profit-help" id="round-legacy-record" hidden></p>
+          <div class="round-controls" aria-label="确认实际融资状态">
+            <button type="button" class="round-button secondary" id="round-empty" aria-pressed="false">未融资</button>
+            <button type="button" class="round-button secondary" id="round-funded" aria-pressed="false">已融资</button>
+          </div>
+          <div class="round-controls" id="round-record-controls" hidden>
+            <button type="button" class="round-button" id="round-record"></button>
+          </div>
+          <p class="round-feedback" id="round-feedback" role="status"></p>
+          <p class="round-profit-help" id="round-storage-note" role="status" hidden>浏览器暂时无法保存。</p>
+          <details class="round-journal" id="round-journal">
+            <summary><span>状态与成交记录</span><span id="round-journal-count">暂无记录</span></summary>
+            <div class="round-journal-list" id="round-journal-list"></div>
+            <div class="round-journal-actions">
+              <button type="button" class="round-journal-action-btn" id="round-journal-export">导出 JSON</button>
+              <button type="button" class="round-journal-action-btn" id="round-journal-import-btn">导入 V3.2 备份</button>
+              <input type="file" id="round-journal-import-input" accept="application/json,.json" hidden>
+            </div>
+          </details>
+        </section>
+      </div>
+
+      <div class="round-diagnostics-row">
+        <section class="round-evidence" aria-labelledby="round-evidence-title">
+          <div class="round-evidence-head">
+            <h2 id="round-evidence-title">QQQ 三项技术门槛</h2>
+            <a href="#v2-state-rules" data-target-tab="signals">规则说明 →</a>
+          </div>
+          <dl class="round-evidence-grid">
+            <div>
+              <dt>20 日年化波动率<button type="button" class="help-tip" data-tip-title="20 日年化波动率" data-tip="衡量最近 20 个交易日每天涨跌幅剧烈程度并折算成年化。低于 30% 属于正常可加杠杆区间；≥ 30% 强制关闭融资。" aria-label="波动率说明">?</button></dt>
+              <dd class="round-metric" id="round-vol">—</dd>
+              <dd class="metric-mini-bar" id="round-vol-bar" aria-hidden="true"><span></span></dd>
+              <dd class="round-threshold">须低于 30%</dd>
+            </div>
+            <div>
+              <dt>距 200 日均线<button type="button" class="help-tip" data-tip-title="距 200 日均线" data-tip="高出 +2% 以上允许趋势开仓 65%；跌破 −2% 且未触发修复则关闭融资。" aria-label="200日均线说明">?</button></dt>
+              <dd class="round-metric" id="round-trend">—</dd>
+              <dd class="round-threshold">新开 +2% · 持有 −2%</dd>
+              <dd class="round-detail" id="round-trend-detail" hidden></dd>
+            </div>
+            <div>
+              <dt>20 日线修复<button type="button" class="help-tip" data-tip-title="20 日线修复条款" data-tip="从历史高点回撤 ≥ 10% 后，重新站上且 20 日均线拐头向上（同时波动率 < 30%），允许以 75% 修复档开仓。" aria-label="修复条款说明">?</button></dt>
+              <dd class="round-metric round-metric-text" id="round-repair">待更新</dd>
+              <dd class="round-threshold">回撤 ≥10% · 站上上行线</dd>
+              <dd class="round-detail" id="round-repair-detail" hidden></dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="round-macro" aria-labelledby="round-macro-title">
+          <header>
+            <h2 id="round-macro-title">信用与金融双灯<button type="button" class="help-tip" data-tip-title="双灯开仓调节机制" data-tip="BAA10Y 滞后 1 日、NFCI 滞后 7 日。任一亮红灯，新开融资档位下调 20 个百分点（65%→45%，75%→55%）。" aria-label="双灯说明">?</button></h2>
+            <span class="chip warn" id="round-macro-state" role="status">双灯待确认</span>
+          </header>
+          <dl class="round-macro-grid">
+            <div>
+              <dt><span><a href="https://fred.stlouisfed.org/series/BAA10Y" target="_blank" rel="noopener noreferrer">信用利差 BAA10Y</a></span><span class="chip warn" id="round-baa10y-state">待确认</span></dt>
+              <dd><strong id="round-baa10y-value">—</strong><time id="round-baa10y-date">—</time></dd>
+              <dd><span>20 日变化 <b id="round-baa10y-change">—</b></span><small>阈值 <span id="round-baa10y-threshold">+0.25pp</span></small></dd>
+            </div>
+            <div>
+              <dt><span><a href="https://fred.stlouisfed.org/series/NFCI" target="_blank" rel="noopener noreferrer">金融条件 NFCI</a></span><span class="chip warn" id="round-nfci-state">待确认</span></dt>
+              <dd><strong id="round-nfci-value">—</strong><time id="round-nfci-date">—</time></dd>
+              <dd><span>8 周变化 <b id="round-nfci-change">—</b></span><small>阈值 <span id="round-nfci-threshold">+0.12</span></small></dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </section>
+
+    <!-- 账户 B · 半导体信号灯今日速览 -->
+    <section class="home-semi-pulse" id="home-semi-pulse" aria-label="账户 B · 半导体信号灯今日结论">
+      <div class="home-semi-pulse-left">
+        <span class="account-eyebrow-tag is-alt">账户 B · 港美股现货</span>
+        <span class="chip plain" id="home-semi-badge">读取中…</span>
+        <strong class="home-semi-headline" id="home-semi-headline">等待 SMH 信号灯快照…</strong>
+      </div>
+      <div class="home-semi-pulse-metrics" id="home-semi-metrics"></div>
+      <a class="home-semi-pulse-cta" href="#semiconductor-lighthouse" data-target-tab="semi">进入半导体信号灯 →</a>
+    </section>
+
+    <!-- 账户 B · QQQM 现金建仓今日速览 -->
+    <section class="home-semi-pulse" id="home-qqqm-pulse" aria-label="账户 B · QQQM 现金建仓今日结论" style="margin-top:8px;">
+      <div class="home-semi-pulse-left">
+        <span class="account-eyebrow-tag is-alt">账户 B · QQQM 建仓</span>
+        <span class="chip plain" id="home-qqqm-badge">读取中…</span>
+        <strong class="home-semi-headline" id="home-qqqm-headline">等待 QQQM 建仓快照…</strong>
+      </div>
+      <div class="home-semi-pulse-metrics" id="home-qqqm-metrics"></div>
+      <a class="home-semi-pulse-cta" href="#qqqm-builder" data-target-tab="qqqm">进入建仓与打卡 →</a>
+    </section>
+
+    <!-- 三账户动态概率期望 × 胜率赔率全景雷达 -->
+    <section class="home-ev-radar" id="home-ev-radar" aria-label="三账户动态概率期望与赔率比全景雷达"></section>
+  </article>
+
+  <!-- 隐藏的桌面分段导航保留位（供原脚本静默绑定，避免空引用） -->
+  <div class="workspace-tabs-bar" aria-hidden="true">
+    <div class="workspace-tabs" role="tablist">
+      <button type="button" class="workspace-tab is-active" data-tab="strategy">V3.2 回测</button>
+      <button type="button" class="workspace-tab" data-tab="qqqm">QQQM 建仓</button>
+      <button type="button" class="workspace-tab" data-tab="semi">半导体信号灯</button>
+      <button type="button" class="workspace-tab" data-tab="signals">走势与估值</button>
+      <button type="button" class="workspace-tab" data-tab="analogs">历史拟合</button>
+      <button type="button" class="workspace-tab" data-tab="review">研报与工具</button>
+    </div>
+    <button type="button" class="workspace-view-toggle" id="workspace-expand-all" aria-pressed="false">展开全部</button>
+  </div>
+
+  <!-- ====================================================================
+       Tab 2：QQQM & 人民币纳指多账本纯时间建仓系统 V3.3
+       ==================================================================== -->
+  <section class="group" id="qqqm-builder" aria-labelledby="qqqm-heading" hidden>
+    <div class="group-header">
+      <div>
+        <h2 id="qqqm-heading">QQQM &amp; 人民币纳指多账本建仓 V3.3</h2>
+        <p>双通道纯时间纪律（顺风 6 周 / 防守 24 周）、同刻人民币比价与加密隔离多账本</p>
+      </div>
+      <div>
+        <a href="./pages/reports/qqqm-model.html">查阅 32 年建模研报 →</a>
+      </div>
+    </div>
+    <div id="v2-qqqm-root"></div>
+  </section>
+
+  <!-- ====================================================================
+       Tab 3：半导体信号灯 SMH
+       ==================================================================== -->
+  <section class="group" id="semiconductor-lighthouse" aria-labelledby="semi-heading" hidden>
+    <div class="group-header">
+      <div>
+        <h2 id="semi-heading">半导体信号灯 · SMH 价格通道与买卖点</h2>
+        <p>0 杠杆现货账户决策：SMH 均线通道、5 项右侧买点、3 档卖点目标与税务保护</p>
+      </div>
+      <a href="./pages/reports/smh-lighthouse.html">打开完整图文研报 →</a>
+    </div>
+    <div id="v2-semi-root"></div>
+  </section>
+
+  <!-- ====================================================================
+       Tab 4（子项 2）：市场走势与同日估值
+       ==================================================================== -->
+  <section class="group" id="market-signals" aria-labelledby="market-heading" hidden>
+    <div class="group-header">
+      <div>
+        <h2 id="market-heading">市场走势与同日估值</h2>
+        <p id="v2-history-note">收盘行情、估值分位与纳指 V3.2 账户净值联动</p>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="chip plain" id="v2-weekly-state">待更新</span>
+        <time id="v2-weekly-date" style="font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;"></time>
+        <span class="chip ok" id="v2-status" role="status">正在读取…</span>
+      </div>
+    </div>
+
+    <div class="console-disclosure" id="v2-history-archive" style="padding-block:16px;">
+      <div id="v2-history-body">
+        <section class="v2-history" aria-labelledby="v2-history-title">
+          <h4 id="v2-history-title" hidden>收盘走势与估值联动</h4>
+          <div class="v2-switch-bar" style="margin-bottom:10px;">
+            <div class="v2-switch" id="v2-market" role="group" aria-label="选择市场">
+              <button type="button" data-market="QQQ" aria-pressed="true"><b>纳指 100 (QQQ)</b><span class="chip plain" data-state>—</span></button>
+              <button type="button" data-market="^GSPC" aria-pressed="false"><b>标普 500 (^GSPC)</b><span class="chip plain" data-state>—</span></button>
+            </div>
+            <div class="v2-history-controls">
+              <div class="v2-ranges" id="v2-range" role="group" aria-label="选择历史区间">
+                <button type="button" data-range="30" aria-pressed="false">30日</button>
+                <button type="button" data-range="60" aria-pressed="false">60日</button>
+                <button type="button" data-range="120" aria-pressed="false">120日</button>
+                <button type="button" data-range="1y" aria-pressed="true">1年</button>
+                <button type="button" data-range="3y" aria-pressed="false">3年</button>
+                <button type="button" data-range="5y" aria-pressed="false">5年</button>
+                <button type="button" data-range="10y" aria-pressed="false">10年</button>
+              </div>
+              <div class="v2-ranges v2-cadence" id="v2-cadence" role="group" aria-label="选择取样周期">
+                <button type="button" data-cadence="daily" aria-pressed="false">日线</button>
+                <button type="button" data-cadence="weekly" aria-pressed="true">周线</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="v2-history-layers" class="v2-history-layers" role="group" aria-label="图表图层" style="margin-top:0;margin-bottom:12px;">
+            <label><input type="checkbox" data-layer="switches" checked> 周检信号与融资档位</label>
+            <label><input type="checkbox" data-layer="valuation" checked> 同日估值与 5 年分位</label>
+            <label><input type="checkbox" data-layer="events" checked> 关键事件</label>
+          </div>
+
+          <div id="v2-charts"></div>
+          <div id="v2-timeline" hidden>
+            <details class="v2-changes">
+              <summary>近期基础信号切换记录</summary>
+              <div id="v2-changes"></div>
+            </details>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <details class="console-disclosure" id="v2-valuation-title" open>
+      <summary>
+        <span>纳指 100 与标普 500 估值分位全景（TTM + 前瞻 12M）</span>
+        <span style="font-size:12px;color:var(--muted);font-weight:500;">滚动 5 年 / 近 10 年 / 全历史</span>
+      </summary>
+      <div id="v2-valuation" class="v2-research" style="margin-top:0;border-top:0;padding-top:4px;"></div>
+    </details>
+
+    <details class="console-disclosure" id="v2-vol-stress-panel">
+      <summary>
+        <span>美股期权流动性挤兑观察（VIX / VIX3M / VVIX）</span>
+        <span class="chip plain" id="v2-vol-stress-state" role="status">纯观察</span>
+      </summary>
+      <div style="padding-top:10px;">
+        <dl class="round-macro-grid">
+          <div>
+            <dt><span>30天恐慌指数 ^VIX</span><span class="chip plain" id="v2-vs-vix-chip">—</span></dt>
+            <dd><strong id="v2-vs-vix">—</strong><time id="v2-vs-vix-date">—</time></dd>
+            <dd><span>Vanna 踩踏警戒线</span><small>≥ 28.0 偏高</small></dd>
+          </div>
+          <div>
+            <dt><span>期限倒挂比 VIX / VIX3M</span><span class="chip plain" id="v2-vs-ratio-chip">—</span></dt>
+            <dd><strong id="v2-vs-ratio">—</strong><time id="v2-vs-vix3m-sub">VIX3M —</time></dd>
+            <dd><span>近月贵于远月即倒挂</span><small>&gt; 1.00 倒挂 · &lt; 1.00 正常</small></dd>
+          </div>
+          <div>
+            <dt><span>波动率的波动率 ^VVIX</span><span class="chip plain" id="v2-vs-vvix-chip">—</span></dt>
+            <dd><strong id="v2-vs-vvix">—</strong><time id="v2-vs-vvix-date">—</time></dd>
+            <dd><span>对冲盘抢筹挤兑温度计</span><small>≥ 115 挤兑 · &lt; 110 降温</small></dd>
+          </div>
+        </dl>
+      </div>
+    </details>
+
+    <details class="console-disclosure" id="v2-market-details">
+      <summary>
+        <span>盘中与日收盘参考读数</span>
+        <span style="font-size:12px;color:var(--muted);font-weight:500;">按需展开</span>
+      </summary>
+      <div id="v2-body">
+        <div class="v2-summary">
+          <section class="v2-decision" aria-labelledby="v2-decision-label">
+            <h4 id="v2-decision-label">当前基础信号</h4>
+            <strong id="v2-decision"></strong>
+            <p id="v2-cases"></p>
+            <a class="v2-state-help" href="#v2-state-rules">状态怎么读 ↓</a>
+            <small id="v2-time"></small>
+          </section>
+          <section aria-labelledby="v2-vol-label">
+            <h4 id="v2-vol-label">20 日年化波动率 <span class="chip plain" id="v2-vol-pass"></span></h4>
+            <strong id="v2-vol"></strong>
+            <p id="v2-vol-detail"></p>
+          </section>
+          <section aria-labelledby="v2-trend-label">
+            <h4 id="v2-trend-label">趋势 · 距 200 日均线</h4>
+            <strong id="v2-deviation"></strong>
+            <p id="v2-trend-detail"></p>
+            <small id="v2-levels"></small>
+          </section>
+        </div>
+        <p id="v2-reason" class="v2-reason"></p>
+        <section class="v2-interpretation" aria-labelledby="v2-watch-label">
+          <div>
+            <h4 id="v2-watch-label">接下来重点观察</h4>
+            <p id="v2-watch"></p>
+          </div>
+          <div>
+            <h4>最近收盘连续状态</h4>
+            <p id="v2-streak"></p>
+          </div>
+        </section>
+      </div>
+      <div class="v2-footer" id="v2-updated">Yahoo Finance · 自动定时采集</div>
+    </details>
+
+    <details class="console-disclosure" id="leading-technicals">
+      <summary>
+        <span>深度透视 · 开关解锁数学日历与三联技术背离图</span>
+        <span class="disclosure-context">布林通道 · RSI(14) · MACD</span>
+      </summary>
+      <div id="v2-technicals-root" style="padding-top:12px;"></div>
+    </details>
+
+    <details class="v2-explain console-disclosure" id="v2-state-rules">
+      <summary>V3.2 状态定义、65%／75% 定档与盈利留存规则</summary>
+      <dl>
+        <dt>可新开</dt><dd>20 日年化波动率 &lt; 30%（标普 &lt; 25%），且价格达 200 日均线上方 +2% 新开线（趋势 65%）或修复条款成立（修复 75%）；任一双灯亮红新开减 20 个百分点（45%／55%）。</dd>
+        <dt>仅持有</dt><dd>波动率达标且价格在 200 日均线下方 −2% 持有线之上（或修复成立），已有融资继续维持原档位持有。</dd>
+        <dt>关闭与留股</dt><dd>波动率 ≥ 30% 或跌破 −2% 持有线且修复未成立，执行卖券还款清偿本息，盈利份额并入底仓复利。</dd>
+      </dl>
+    </details>
+  </section>
+
+  <!-- ====================================================================
+       Tab 4（子项 3）：历史韵律拟合与情景推演
+       ==================================================================== -->
+  <section class="group" id="market-analogs" aria-labelledby="analogs-heading" hidden>
+    <div class="group-header">
+      <div>
+        <h2 id="analogs-heading">历史韵律拟合 · 当前最像哪个阶段</h2>
+        <p>纳指 100（41 年）与半导体 SMH（32.5 年）多维定量匹配与未来 3–6 个月情景推演</p>
+      </div>
+      <span class="chip plain">纯观察 · 不改 V3.2 规则</span>
+    </div>
+    <div id="v2-analogs-root"></div>
+  </section>
+
+  <!-- ====================================================================
+       Tab 4（子项 1）：纳指 V3.2 策略回测与压力测试
+       ==================================================================== -->
+  <section class="group" id="strategy" aria-labelledby="strategy-heading" hidden>
+    <div class="group-header">
+      <div>
+        <h2 id="strategy-heading">纳指 V3.2 策略回测与压力测试</h2>
+        <p>趋势开仓 65%、修复开仓 75%，叠加信用双灯与场内相对溢价护栏，含 40 年历史净值与利率压测</p>
+      </div>
+      <a href="#reports-hub" data-target-tab="review">查阅 6 份深度研报 →</a>
+    </div>
+
+    <p class="v3-note"><strong>现行档位与旧档风险差异</strong>　美元样本截至 2026-11-20，年息 2.8%，单边 5 bp。现档 65% / 75%（红灯 45% / 55%）最低担保 210.38%，低于 240% 共 653 日；旧档 55% / 65% 为 233.56% 和 4 日。</p>
+
+    <section id="v3-backtest" class="v3-account-backtest" aria-label="V3.2 回测总览">
+      <p class="v3-note">正在读取 V3.2 公开回测快照…</p>
+    </section>
+
+    <details class="console-disclosure" id="v2-margin-title">
+      <summary>
+        <span>附加明细 · V3.2 单账户快照与近期记录</span>
+        <span class="disclosure-context">QQQ 美元账户</span>
+      </summary>
+      <div id="v2-margin"></div>
+    </details>
+
+    <details class="console-disclosure" id="v2-performance-title">
+      <summary>
+        <span>附加明细 · V3.2 对比一直持有逐周账本</span>
+        <span class="disclosure-context">收益、回撤与逐周融资状态</span>
+      </summary>
+      <div id="v2-performance" class="v2-research v2-sleeve" style="margin-top:0;border-top:0;padding-top:4px;"></div>
+    </details>
+
+    <details class="console-disclosure" id="legacy-combination-review">
+      <summary>
+        <span>历史对照 · 跨标的组合回放（513100 / 159941 / QQQ）</span>
+        <span class="disclosure-context">截至 2026-11-13</span>
+      </summary>
+      <div class="strategy-hero">
+        <div class="strategy-matrix-wrap">
+          <table class="strategy-matrix" aria-label="历史跨标的组合账本">
+            <thead>
+              <tr>
+                <th>策略版本与调仓口径</th>
+                <th>标的层级</th>
+                <th>费后年化 (CAGR)</th>
+                <th>最大回撤 (MDD)</th>
+                <th>最低盘中担保</th>
+                <th>&lt;240% 天数</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="highlight-tier">
+                <td rowspan="5">早期分档组合回放（含 F1）</td>
+                <td>513100 国泰</td><td>28.00%</td><td>−34.41%</td><td>236.27%</td><td>11 天</td>
+              </tr>
+              <tr class="highlight-tier"><td>159941 广发</td><td>26.89%</td><td>−38.37%</td><td>221.75%</td><td>27 天</td></tr>
+              <tr class="highlight-tier"><td>159696 易方达</td><td>36.30%</td><td>−31.46%</td><td>237.39%</td><td>4 天</td></tr>
+              <tr class="highlight-tier"><td>513390 博时</td><td>41.05%</td><td>−33.36%</td><td>246.99%</td><td>0 天</td></tr>
+              <tr class="highlight-tier"><td>QQQ 美元账户</td><td>25.30%</td><td>−38.66%</td><td>231.54%</td><td>13 天</td></tr>
+              <tr><td>旧基线 · V2 固定 50%</td><td>513100 / 159941 / QQQ</td><td>26.53% / 25.27% / 24.08%</td><td>−34.41% / −38.37% / −38.92%</td><td>246.75% / 250.71% / 265.77%</td><td>0 天</td></tr>
+              <tr><td>基准 · 100% 纯底仓</td><td>513100 / 159941 / QQQ</td><td>19.50% / 18.43% / 19.06%</td><td>−28.57% / −31.10% / −35.12%</td><td>无负债</td><td>0 天</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <!-- ====================================================================
+       Tab 5：更多（保险箱管理 + 决策日志 + 研报 + 复盘 + 展望 + 工具）
+       ==================================================================== -->
+  <section class="group" id="wm-more-vault-host" aria-label="个人加密保险箱与双端安装" hidden>
+    <div class="wm-more-vault-card">
+      <div class="wm-more-vault-top">
+        <div>
+          <h3>个人加密保险箱（AES-256-GCM）</h3>
+          <p id="wm-more-vault-desc">未输入主密码时，本页面绝不暴露你的真实持仓、家庭资产、成本线与成交账本。</p>
+        </div>
+        <span class="wm-more-vault-tag" id="wm-more-vault-tag">透明版 · 已锁定</span>
+      </div>
+      <div class="wm-more-vault-btns">
+        <button type="button" class="is-primary" id="wm-more-vault-primary">输入主密码解锁个人版</button>
+        <button type="button" id="wm-more-install-btn">添加到华为 / 苹果桌面</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 周度决策日志 & Brier Score 复盘本 -->
+  <section class="group" id="decision-journal-hub" aria-labelledby="decision-journal-heading" hidden>
+    <div id="v2-decision-journal-root"></div>
+  </section>
+
+  <!-- 6 份核心量化专题研报 -->
+  <section class="group" id="reports-hub" aria-labelledby="reports-hub-heading" hidden>
+    <div class="group-header">
+      <div>
+        <h2 id="reports-hub-heading">核心量化专题研报</h2>
+        <p>已做脱敏与手机阅读适配，点开即读，顶部可一键返回工作台</p>
+      </div>
+      <span class="chip plain">共 6 份研报</span>
+    </div>
+    <div id="v3-reports-section" style="margin:0 0 16px;">
+      <div class="console-list" id="v3-research-reports" aria-label="核心专题研报">
+        <a class="console-entry" href="./pages/reports/qqqm-model.html">
+          <div class="entry-title">
+            <h3>QQQM 正股买点建模 · 32 年双塔与 ML 审计</h3>
+            <span class="chip ok">零偷看 OOS</span>
+          </div>
+          <p>Walk-Forward ML 证伪与跨 30 年因子筛选、拆解 Vanguard 调研与 2026 零偷看回放。</p>
+        </a>
+        <a class="console-entry" href="./pages/reports/ib-2027-accuracy.html">
+          <div class="entry-title">
+            <h3>投行预测准不准 · 26 年回测与 2027 展望</h3>
+            <span class="chip warn">误差 14pp</span>
+          </div>
+          <p>2000–2026 华尔街标普点位回测、2027 全景目标及 QQQ/SOX 三大替代锚拆解。</p>
+        </a>
+        <a class="console-entry" href="./pages/reports/smh-lighthouse.html">
+          <div class="entry-title">
+            <h3>半导体信号灯 · SMH 与 20% 税后策略</h3>
+            <span class="chip warn">32 年实证</span>
+          </div>
+          <p>SMH vs SOXX/XLK/QQQ 选型对比、45% 波动与 +40% 过热边界、20% 年度互抵测算。</p>
+        </a>
+        <a class="console-entry" href="./pages/reports/v32-frontier.html">
+          <div class="entry-title">
+            <h3>V3.2 五大前沿量化课题实证</h3>
+            <span class="chip warn">剪刀差 · CCC</span>
+          </div>
+          <p>SMH/NDX 回撤剪刀差、CCC 信用利差提前量、VIX 倒挂证伪与 QDII 溢价双杀审计。</p>
+        </a>
+        <a class="console-entry" href="./pages/reports/v32-excess-outlook.html">
+          <div class="entry-title">
+            <h3>V3.2 超额收益规律与 2027 后市展望</h3>
+            <span class="chip ok">40 年样本</span>
+          </div>
+          <p>1986–2026 四十年超额分布、频谱检验、14 次深跌防守恢复路径及后市推演。</p>
+        </a>
+        <a class="console-entry" href="./pages/reports/v32-causal-architecture.html">
+          <div class="entry-title">
+            <h3>V3.2 深层因果架构与反过拟合审计</h3>
+            <span class="chip plain">凯利定律</span>
+          </div>
+          <p>30% 波动方差拖累证明、三时代样本外表现、8.35% 利率压测及 45+ 变体红队审计。</p>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 市场专题大跌复盘 -->
+  <section class="group" id="review" aria-labelledby="review-heading" hidden>
+    <div class="group-header">
+      <div>
+        <h2 id="review-heading">市场专题大跌复盘</h2>
+        <p>纳指 100 / 标普 500 / 半导体 SMH 历次大跌回撤深度与反弹路径对照</p>
+      </div>
+      <a href="./pages/review/index.html">大跌总览 →</a>
+    </div>
+    <div class="console-list">
+      <a class="console-entry" href="./pages/review/ndx.html">
+        <h3>纳指 100 (NDX / QQQ)</h3>
+        <p>历次急跌与熊市回撤幅度、波动率收敛节奏与 20 日线修复触发时点。</p>
+      </a>
+      <a class="console-entry" href="./pages/review/spx.html">
+        <h3>标普 500 (SPX)</h3>
+        <p>宽基历次回撤深度、阶段特征及与纳指 V2 信号的同步性对照。</p>
+      </a>
+      <a class="console-entry" href="./pages/review/smh.html">
+        <h3>半导体 SMH</h3>
+        <p>半导体产业周期、极端单日跌幅分布与弹性恢复速度。</p>
+      </a>
+    </div>
+    <div class="support-links">
+      <a href="./pages/review/extreme.html">极端大跌之后怎么走（历史统计） →</a>
+      <a href="./pages/review/cross.html">跨资产同期表现对照 →</a>
+    </div>
+  </section>
+
+  <!-- 2027 全球投行展望 -->
+  <section class="group" id="outlook-2027" aria-labelledby="outlook-2027-heading" hidden>
+    <div class="group-header">
+      <div>
+        <h2 id="outlook-2027-heading">2027 全球投行展望 · 17 家机构共识</h2>
+        <p>摩根大通、高盛、摩根士丹利、瑞银、巴克莱等 17 份年度展望核心图表（纯宏观观察）</p>
+      </div>
+      <a href="./pages/outlook2027/index.html">打开完整图表页 →</a>
+    </div>
+    <div class="console-list">
+      <a class="console-entry" href="./pages/outlook2027/index.html#consensus">
+        <div class="entry-title"><h3>三大共识 · 无衰退与变现大考</h3><span class="chip plain">17 家机构</span></div>
+        <p>美国 GDP 预测紧聚 2.0%–2.4%；AI 资本开支升至 $1.3T–$1.8T；债市重获定价权。</p>
+      </a>
+      <a class="console-entry" href="./pages/outlook2027/index.html#rates">
+        <div class="entry-title"><h3>四大分歧 · 利率与区域撕裂</h3><span class="chip warn">跨度 &gt;100bp</span></div>
+        <p>美联储年底利率从 5.0% 到 3.75%；美股 vs 欧元区与美元多空分化。</p>
+      </a>
+    </div>
+  </section>
+
+  <!-- 风险测算工具与场内 ETF 行情 -->
+  <section class="group" id="tools" aria-labelledby="tools-heading" hidden>
+    <div class="group-header">
+      <div>
+        <h2 id="tools-heading">风险测算工具与场内 ETF 对照</h2>
+        <p>脱敏版两融担保压力测算器与四只场内纳指 QDII 行情净值监控</p>
+      </div>
+    </div>
+    <div class="console-list">
+      <a class="console-entry" href="./pages/calc.html#calc">
+        <h3>两融担保与压力测算器</h3>
+        <p>自由调整底仓、融资金额、极端跌幅冲击、两融年息与维持担保比例（130% / 150% / 220%）。</p>
+      </a>
+      <a class="console-entry" href="https://hertz-han.github.io/qdii-panel/" target="_blank" rel="noopener noreferrer">
+        <h3>QDII 场内外渠道对照 ↗</h3>
+        <p>查看国泰、广发、易方达与博时等场内 ETF 溢价率、场外限额与综合费率。</p>
+      </a>
+    </div>
+
+    <details class="console-disclosure etf-watch" id="nasdaq-etf-watch" aria-labelledby="etf-watch-title" open>
+      <summary id="etf-watch-title">场内纳指 ETF 行情与净值</summary>
+      <header>
+        <p><span id="v2-etf-checked">等待云端采集</span><span> · 工作日 10:30 自动补查</span></p>
+      </header>
+      <table aria-label="场内最新价与披露净值">
+        <thead><tr><th scope="col">标的</th><th scope="col">场内价</th><th scope="col">单位净值</th></tr></thead>
+        <tbody id="v2-etf-funds">
+          <tr data-fund="513100"><th scope="row">国泰 <span>513100</span></th><td><strong data-etf-price>—</strong><time data-etf-quote-at></time></td><td><strong data-etf-nav>—</strong><time data-etf-nav-date></time></td></tr>
+          <tr data-fund="159941"><th scope="row">广发 <span>159941</span></th><td><strong data-etf-price>—</strong><time data-etf-quote-at></time></td><td><strong data-etf-nav>—</strong><time data-etf-nav-date></time></td></tr>
+          <tr data-fund="159696"><th scope="row">易方达 <span>159696</span></th><td><strong data-etf-price>—</strong><time data-etf-quote-at></time></td><td><strong data-etf-nav>—</strong><time data-etf-nav-date></time></td></tr>
+          <tr data-fund="513390"><th scope="row">博时 <span>513390</span></th><td><strong data-etf-price>—</strong><time data-etf-quote-at></time></td><td><strong data-etf-nav>—</strong><time data-etf-nav-date></time></td></tr>
+        </tbody>
+      </table>
+      <p class="etf-watch-source">行情来自公开接口（北京时间），单位净值对应基金披露估值日。</p>
+    </details>
+  </section>
+
+  <footer class="site-footer">
+    <span>财富研究手机正式版 · 公开透明行情 + AES-256-GCM 个人加密保险箱</span>
+    <a href="#top">回到顶部 ↑</a>
+  </footer>
+</main>
+
+<!-- ======================================================================
+     底部 5 槽固定原生 Tab 导航栏
+     ====================================================================== -->
+<nav class="wm-tabbar" aria-label="底部主导航">
+  <div class="wm-tabbar-inner">
+    <button type="button" class="wm-tab-btn is-active" data-wm-tab="today" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+        <path d="M2 17l10 5 10-5"></path>
+        <path d="M2 12l10 5 10-5"></path>
+      </svg>
+      <span>今日</span>
+    </button>
+    <button type="button" class="wm-tab-btn" data-wm-tab="qqqm">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+        <line x1="7" y1="9" x2="17" y2="9"></line>
+        <line x1="7" y1="14" x2="13" y2="14"></line>
+      </svg>
+      <span>建仓</span>
+    </button>
+    <button type="button" class="wm-tab-btn" data-wm-tab="semi">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="7" y="7" width="10" height="10" rx="2"></rect>
+        <path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"></path>
+      </svg>
+      <span>半导体</span>
+    </button>
+    <button type="button" class="wm-tab-btn" data-wm-tab="market">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline>
+        <polyline points="16 7 22 7 22 13"></polyline>
+      </svg>
+      <span>市场</span>
+    </button>
+    <button type="button" class="wm-tab-btn" data-wm-tab="more">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+        <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+        <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+        <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+      </svg>
+      <span>更多</span>
+    </button>
+  </div>
+</nav>
+
+<!-- ======================================================================
+     底部抽屉 1：个人加密保险箱（解锁 / 新建 / 导入 / 导出 / 锁屏管理）
+     ====================================================================== -->
+<div class="wm-sheet-backdrop" id="wm-vault-backdrop" aria-hidden="true">
+  <div class="wm-sheet" role="dialog" aria-modal="true" aria-labelledby="wm-vault-sheet-title">
+    <div class="wm-sheet-handle" aria-hidden="true"></div>
+    <div class="wm-sheet-head">
+      <div>
+        <h2 id="wm-vault-sheet-title">个人加密保险箱</h2>
+        <p>端到端 AES-256-GCM 加密 · 仅在手机本地内存解密，密码绝不上传网络</p>
+      </div>
+      <button type="button" class="wm-sheet-close" aria-label="关闭">×</button>
+    </div>
+    <div id="wm-vault-sheet-body"></div>
+  </div>
+</div>
+
+<!-- ======================================================================
+     底部抽屉 2：外观设置与华为/苹果「添加到桌面」引导
+     ====================================================================== -->
+<div class="wm-sheet-backdrop" id="wm-settings-backdrop" aria-hidden="true">
+  <div class="wm-sheet" role="dialog" aria-modal="true" aria-labelledby="wm-settings-sheet-title">
+    <div class="wm-sheet-handle" aria-hidden="true"></div>
+    <div class="wm-sheet-head">
+      <div>
+        <h2 id="wm-settings-sheet-title">应用设置与安装指引</h2>
+        <p>支持苹果 iPhone 与全系华为手机（含纯血鸿蒙 HarmonyOS NEXT）添加到桌面独立运行</p>
+      </div>
+      <button type="button" class="wm-sheet-close" aria-label="关闭">×</button>
+    </div>
+    <div id="wm-settings-sheet-body"></div>
+  </div>
+</div>
+
+<div class="wm-toast" id="wm-toast" role="status" aria-live="polite"></div>
+
+<div class="undo-toast" id="round-undo-toast" role="status" aria-live="polite" hidden>
+  <span id="round-undo-toast-text">已更新融资状态</span>
+  <button type="button" id="round-undo-toast-btn">撤销上一步</button>
+</div>
+</body>
+</html>

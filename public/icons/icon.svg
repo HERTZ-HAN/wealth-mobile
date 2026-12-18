@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1f24"/>
+      <stop offset="52%" stop-color="#0f3439"/>
+      <stop offset="100%" stop-color="#071217"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="30%" cy="22%" r="70%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#0d9488" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#071217" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8e1a8"/>
+      <stop offset="50%" stop-color="#dfba69"/>
+      <stop offset="100%" stop-color="#b48a3e"/>
+    </linearGradient>
+    <linearGradient id="jade" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#14b8a6"/>
+      <stop offset="100%" stop-color="#99f6e4"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#glow)"/>
+
+  <!-- 极简精密表盘外环 -->
+  <circle cx="256" cy="256" r="184" fill="none" stroke="url(#gold)" stroke-opacity="0.26" stroke-width="2.5"/>
+  <circle cx="256" cy="256" r="154" fill="none" stroke="#99f6e4" stroke-opacity="0.14" stroke-width="1.5" stroke-dasharray="6 10"/>
+
+  <!-- 背景坐标网格（微弱） -->
+  <g stroke="#ffffff" stroke-opacity="0.06" stroke-width="1.5">
+    <line x1="116" y1="316" x2="396" y2="316"/>
+    <line x1="116" y1="256" x2="396" y2="256"/>
+    <line x1="116" y1="196" x2="396" y2="196"/>
+  </g>
+
+  <!-- 机械纪律趋势上升折线 + 节点 -->
+  <path d="M126 322 L194 276 L244 294 L318 202 L386 164" fill="none" stroke="url(#jade)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M126 322 L194 276 L244 294 L318 202 L386 164 L386 356 L126 356 Z" fill="url(#jade)" fill-opacity="0.14"/>
+
+  <!-- 200日均线金色纪律参考轨 -->
+  <path d="M124 342 Q240 310 388 226" fill="none" stroke="url(#gold)" stroke-width="7" stroke-linecap="round" stroke-dasharray="14 14"/>
+
+  <!-- 关键信号灯节点 -->
+  <circle cx="386" cy="164" r="22" fill="#0b1f24" stroke="url(#gold)" stroke-width="7"/>
+  <circle cx="386" cy="164" r="8" fill="#5eead4"/>
+
+  <!-- 左上角极简印章「研」 -->
+  <rect x="118" y="114" width="66" height="66" rx="16" fill="#0d292d" stroke="url(#gold)" stroke-opacity="0.65" stroke-width="2.5"/>
+  <text x="151" y="159" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB','Noto Sans CJK SC',sans-serif" font-size="36" font-weight="700" fill="url(#gold)">研</text>
+</svg>

@@ -1,0 +1,18 @@
+# 严禁提交任何个人明文持仓、账户配置、密码与本地备份！
+*.local.json
+*.plain.json
+*personal-vault*.json
+!tools/personal-vault.template.json
+.env
+.env.*
+*.secret
+*.key
+*.pem
+.DS_Store
+__pycache__/
+*.pyc
+collector/.cache/
+collector/fred_cache/
+collector/refresh.lock
+*.bak
+node_modules/

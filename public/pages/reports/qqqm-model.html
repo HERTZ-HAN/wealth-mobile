@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>QQQ / QQQM 现货正股买点量化与机器学习建模研报 · 双塔解耦与 Vanguard 实证拆解</title>
+<style>
+:root {
+  color-scheme: light;
+  --paper: #F5F5F7;
+  --surface: #FFFFFF;
+  --band: #EEF2F1;
+  --topbar-bg: rgba(245, 245, 247, 0.86);
+  --ink: #11181C;
+  --ink2: #3A474E;
+  --mute: #64748B;
+  --hair: rgba(17, 24, 28, 0.12);
+  --accent: #0C635B;
+  --accent-text: #084C46;
+  --accent-bg: rgba(12, 99, 91, 0.10);
+  --blue: #1D4ED8;
+  --blue-bg: rgba(29, 78, 216, 0.10);
+  --red: #DC2626;
+  --red-text: #B91C1C;
+  --red-bg: rgba(220, 38, 38, 0.10);
+  --green: #15803D;
+  --green-bg: rgba(21, 128, 61, 0.10);
+  --warn-text: #B45309;
+  --warn-bg: rgba(180, 83, 9, 0.12);
+  --shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0C1012;
+  --surface: #151C20;
+  --band: #12191D;
+  --topbar-bg: rgba(12, 16, 18, 0.86);
+  --ink: #F1F5F7;
+  --ink2: #C5D1D6;
+  --mute: #8A99A0;
+  --hair: rgba(255, 255, 255, 0.12);
+  --accent: #2DD4BF;
+  --accent-text: #5EEAD4;
+  --accent-bg: rgba(45, 212, 191, 0.14);
+  --blue: #60A5FA;
+  --blue-bg: rgba(96, 165, 250, 0.14);
+  --red: #F87171;
+  --red-text: #FCA5A5;
+  --red-bg: rgba(248, 113, 113, 0.15);
+  --green: #4ADE80;
+  --green-bg: rgba(74, 222, 128, 0.14);
+  --warn-text: #FBBF24;
+  --warn-bg: rgba(251, 191, 36, 0.15);
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { font-size: 16px; scroll-behavior: smooth; -webkit-font-smoothing: antialiased; background: var(--paper); color: var(--ink); }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+  line-height: 1.72; color: var(--ink); background: var(--paper);
+}
+a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
+a:hover { color: var(--ink); }
+code {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  font-size: 0.88em; background: var(--accent-bg); color: var(--accent-text);
+  padding: 1px 6px; border-radius: 5px;
+}
+
+nav.topnav {
+  position: sticky; top: 0; z-index: 100; background: var(--topbar-bg);
+  backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--hair); padding: 11px clamp(18px, 5vw, 84px);
+}
+.nav-inner { max-width: 1220px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
+.nav-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nav-back {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 11px; border-radius: 999px;
+  border: 1px solid var(--hair); background: var(--surface); color: var(--ink2);
+  font-size: 12.5px; font-weight: 600; text-decoration: none;
+}
+.nav-back:hover { border-color: var(--accent); color: var(--accent-text); }
+.nav-links { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 13px; }
+.nav-links a { text-decoration: none; color: var(--mute); font-weight: 500; }
+.nav-links a:hover { color: var(--accent-text); }
+.theme-toggle {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 999px;
+  border: 1px solid var(--hair); background: var(--surface); color: var(--ink2); font-size: 14px; cursor: pointer;
+}
+
+main { padding: 44px clamp(18px, 5vw, 84px) 96px; }
+.wrap { max-width: 1220px; margin: 0 auto; }
+.measure { max-width: 80ch; }
+
+header.hero { padding-bottom: 34px; border-bottom: 2px solid var(--ink); }
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700;
+  letter-spacing: 0.04em; padding: 4px 11px; border-radius: 999px;
+  background: var(--accent-bg); color: var(--accent-text); margin-bottom: 14px;
+}
+h1 { font-size: clamp(28px, 3.6vw, 43px); font-weight: 750; line-height: 1.2; letter-spacing: -0.02em; max-width: 28ch; color: var(--ink); }
+.deck { margin-top: 16px; font-size: 16px; line-height: 1.74; color: var(--ink2); max-width: 84ch; }
+.meta-note { margin-top: 12px; font-size: 13px; color: var(--mute); max-width: 90ch; }
+
+.kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--hair); }
+.kpi-item { background: var(--surface); border: 1px solid var(--hair); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 5px; box-shadow: var(--shadow); }
+.kpi-num { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: clamp(21px, 2.4vw, 29px); font-weight: 750; line-height: 1.15; color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.kpi-num.danger { color: var(--red-text); }
+.kpi-num.warn { color: var(--warn-text); }
+.kpi-num.blue { color: var(--blue); }
+.kpi-label { font-size: 13.5px; font-weight: 650; color: var(--ink); }
+.kpi-sub { font-size: 12.5px; line-height: 1.5; color: var(--mute); }
+
+.sec { margin-top: 58px; scroll-margin-top: 76px; }
+.sec-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; font-weight: 700; color: var(--accent-text); letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 6px; }
+h2 { font-size: clamp(21px, 2.3vw, 27px); font-weight: 750; line-height: 1.3; letter-spacing: -0.015em; color: var(--ink); margin-bottom: 14px; }
+h3 { font-size: 17px; font-weight: 700; line-height: 1.38; color: var(--ink); margin-bottom: 8px; }
+p { font-size: 15px; color: var(--ink2); margin-bottom: 13px; }
+p:last-child { margin-bottom: 0; }
+strong { color: var(--ink); font-weight: 650; }
+
+.band {
+  margin-top: 46px; margin-left: calc(-1 * clamp(18px, 5vw, 84px)); margin-right: calc(-1 * clamp(18px, 5vw, 84px));
+  padding: 44px clamp(18px, 5vw, 84px); background: var(--band); border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair);
+}
+
+.two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 18px; }
+.three-col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 18px; }
+.card { background: var(--surface); border: 1px solid var(--hair); border-radius: 16px; padding: 22px 24px; box-shadow: var(--shadow); }
+.card.accent-top { border-top: 3px solid var(--accent); }
+.card.red-top { border-top: 3px solid var(--red); }
+.card.warn-top { border-top: 3px solid var(--warn-text); }
+.card.blue-top { border-top: 3px solid var(--blue); }
+
+.callout {
+  border-radius: 12px; padding: 16px 20px; margin: 20px 0; font-size: 14.5px; line-height: 1.68;
+  border-left: 4px solid var(--accent); background: var(--surface);
+  border-top: 1px solid var(--hair); border-right: 1px solid var(--hair); border-bottom: 1px solid var(--hair);
+}
+.callout.danger { border-left-color: var(--red); background: var(--red-bg); }
+.callout.warn { border-left-color: var(--warn-text); background: var(--warn-bg); }
+.callout.info { border-left-color: var(--blue); background: var(--blue-bg); }
+.callout.ok { border-left-color: var(--green); background: var(--green-bg); }
+
+figure { margin: 26px 0; background: var(--surface); border: 1px solid var(--hair); border-radius: 16px; padding: 22px 24px; box-shadow: var(--shadow); }
+.fig-title { font-size: 16px; font-weight: 700; line-height: 1.38; color: var(--ink); margin-bottom: 12px; }
+.fig-svg-box { background: #FFFFFF; border-radius: 10px; padding: 10px 8px; border: 1px solid rgba(15, 23, 42, 0.06); overflow-x: auto; }
+figure svg { display: block; width: 100%; min-width: 660px; height: auto; overflow: visible; }
+figcaption { margin-top: 12px; font-size: 12.8px; line-height: 1.6; color: var(--mute); }
+
+.table-wrap { width: 100%; overflow-x: auto; margin-top: 16px; background: var(--surface); border: 1px solid var(--hair); border-radius: 14px; box-shadow: var(--shadow); }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.55; text-align: left; font-variant-numeric: tabular-nums; }
+thead th { font-size: 12px; font-weight: 700; color: var(--mute); padding: 12px 14px; border-bottom: 1.5px solid var(--hair); background: var(--band); white-space: nowrap; }
+tbody td { padding: 11px 14px; border-bottom: 1px solid var(--hair); vertical-align: top; color: var(--ink2); }
+tbody tr:last-child td { border-bottom: none; }
+tbody td:first-child { font-weight: 650; color: var(--ink); }
+.num { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+.pos { color: var(--green); font-weight: 650; }
+.neg { color: var(--red-text); font-weight: 650; }
+.warn-c { color: var(--warn-text); font-weight: 650; }
+
+.pill { display: inline-block; font-size: 11.5px; font-weight: 650; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.pill-green { background: var(--green-bg); color: var(--green); }
+.pill-red { background: var(--red-bg); color: var(--red-text); }
+.pill-warn { background: var(--warn-bg); color: var(--warn-text); }
+.pill-blue { background: var(--blue-bg); color: var(--blue); }
+
+pre.cmd {
+  background: #0F172A; color: #E2E8F0; border-radius: 12px; padding: 16px 18px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.8px; line-height: 1.65;
+  overflow-x: auto; margin: 16px 0;
+}
+
+.foot { margin-top: 52px; padding-top: 20px; border-top: 1px solid var(--hair); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; font-size: 12.5px; color: var(--mute); }
+
+@media (max-width: 960px) {
+  .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .two-col, .three-col { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .kpi-strip { grid-template-columns: 1fr; }
+}
+</style>
+
+<style id="wm-subpage-bar-style">
+.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
+.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
+.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html,body{max-width:100vw;overflow-x:hidden}
+table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+</style>
+</head>
+<body>
+<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more">‹ 返回财富工作台</a><span class="wm-back-title">QQQM 买点量化建模研报</span></div>
+
+<nav class="topnav">
+  <div class="nav-inner">
+    <div class="nav-left">
+      <a class="nav-back" href="财富工具导览.html#reports-hub">← 返回财富工作台</a>
+    </div>
+    <div class="nav-links">
+      <a href="#ml-falsify">ML 翻车证伪</a>
+      <a href="#factor-audit">30年因子审计</a>
+      <a href="#dual-tower">双塔模型架构</a>
+      <a href="#vanguard-test">拆解 Vanguard</a>
+      <a href="#replay-2026">2026零偷看回放</a>
+      <a href="#playbook">QQQM 实盘清单</a>
+      <button type="button" class="theme-toggle" id="themeToggle" title="切换深浅色模式" aria-label="切换深浅色模式">☾</button>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+<div class="wrap">
+
+  <header class="hero">
+    <span class="eyebrow">ZERO-LOOKAHEAD WALK-FORWARD ML · 32 年多资产实证 · QQQ / QQQM 0 杠杆正股建仓模型 V1.0</span>
+    <h1>QQQ / QQQM 现货正股什么时候是好买点？严格样本外机器学习与双塔量化建模研报</h1>
+    <p class="deck">
+      拒绝“看今天答案反推策略”，也拒绝无脑套用 Vanguard“随时梭哈 68% 胜率”。本研报基于 <strong>1994–2026 年（32 年，8,196 个交易日）</strong>纳指 100（QQQM 跟踪指数）、VIX、VIX3M、费城半导体（SOX）、标普 500、Baa 企业债利差、联邦基金利率与 25 年前瞻 P/E 数据，严格执行<strong>带 1 年 Purge Gap 的 Walk-Forward 滚动样本外机器学习实验</strong>：先诚实展示自由拟合 ML（GBDT/Ridge）为何会翻车，再筛出跨 30 年唯一幸存的真 Alpha 与风控锚，最终定版可随时一键运行的<strong>「赔率塔 × 风险塔」双塔正股买点引擎</strong>。
+    </p>
+    <p class="meta-note">
+      实时可运行脚本：<code>导览V2信号/qqqm_spot_entry_model.py</code>（纯 Python 零外部依赖、只读本地行情快照）。截至 <strong>2026-11-24 收盘</strong>：QQQM <strong>$262.78</strong>（QQQ $638.10，2026-11-25 盘前约 <strong>$255 / QQQ $620</strong>），双塔实时定位为<strong>「象限 2 · 恐慌左侧（赔率塔 89.4–97.4 分 × 风险塔 92.6–94.3 分）」</strong>。
+    </p>
+
+    <div class="kpi-strip">
+      <div class="kpi-item">
+        <span class="kpi-num danger">-0.405 IC</span>
+        <span class="kpi-label">自由拟合 GBDT 样本外证伪</span>
+        <span class="kpi-sub">直接用 ML 预测 1Y 收益在 2004–2025 严格 OOS 彻底反向（被非平稳利率与跨时代漂移污染）</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-num">+0.316 IC</span>
+        <span class="kpi-label">幸存因子「赔率塔」现代 OOS</span>
+        <span class="kpi-sub">仅用跨 30 年方向一致的 4 因子（零拟合参数），2010–2025 样本外对 2Y 收益 IC 达 +0.316</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-num blue">0.594–0.612</span>
+        <span class="kpi-label">「风险塔」6M 深跌预警 AUC</span>
+        <span class="kpi-sub">波动率聚集与信用恶化具有物理延续性：R5 极高风险区 6M 跌 ≥12% 概率 33.1%（R1 的 2 倍）</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-num warn">89.4 / 94.3</span>
+        <span class="kpi-label">当下 QQQM 双塔实时读数</span>
+        <span class="kpi-sub">2026-06 高点赔率仅 4.8 分（慢定投）；当下飙至 89–97 分但风险 94 分 → 6 周 4 笔分批</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- SECTION 1: HONEST ML FALSIFICATION -->
+  <section id="ml-falsify" class="sec">
+    <div class="sec-tag">01 / SCIENTIFIC FALSIFICATION (NO HIND-SIGHT)</div>
+    <h2>第一课（最诚实的证伪）：为什么把 13 个指标塞进 GBDT/Ridge 预测买点，样本外反而大亏？</h2>
+    <div class="measure">
+      <p>绝大多数网上流传的“AI/机器学习抄底模型”之所以看起来百发百中，是因为犯了两个致命错误：① <strong>全样本标准化/未来函数偷看</strong>；② <strong>用 2010–2024 单边牛市过拟合参数</strong>。为了绝不欺骗自己，我们首先做了最严苛的 <strong>Walk-Forward Expanding Window（2004–2025，22 年严格样本外，每年年初重训且强制留出 252 个交易日 Purge Gap）</strong>，测试 3 类经典机器学习模型——结果极具震撼力：</p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>严格样本外实验轮次（OOS 2004–2025，N=1,102 周）</th>
+            <th>OOS IC (1Y 超额)</th>
+            <th>OOS IC (1Y 浮亏)</th>
+            <th>OOS AUC (好买点)</th>
+            <th>诊断结论与数学根因</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>实验 1A · 自由拟合 GBDT（Depth-2，13 特征含利率）</td>
+            <td class="num neg">-0.405</td>
+            <td class="num neg">-0.252</td>
+            <td class="num neg">0.267</td>
+            <td><strong>彻底翻车！</strong>GBDT 把 <strong>68.7% 的分裂增益压在非平稳绝对利率（DFF）</strong>上，学出了“0 利率必涨、高利率必崩”的伪规律，在 2022–2025 高息牛市里完全指反。</td>
+          </tr>
+          <tr>
+            <td>实验 1B · 自由拟合 Ridge 岭回归（13 特征含利率）</td>
+            <td class="num neg">-0.377</td>
+            <td class="num neg">-0.197</td>
+            <td class="num neg">0.346</td>
+            <td>同样失效：训练集前期被 2000–2002 单一极端互联网泡沫崩盘绑架，模型把“跌破年线”永久打成死刑。</td>
+          </tr>
+          <tr>
+            <td>实验 1C · 自由拟合 L2 逻辑回归（预测好买点概率）</td>
+            <td class="num neg">-0.324</td>
+            <td class="num neg">-0.150</td>
+            <td class="num neg">0.331</td>
+            <td>把“追求高收益”和“厌恶短期浮亏”揉进同一个标签后，恐慌因子（正收益 vs 负浮亏）在模型内部互相打架。</td>
+          </tr>
+          <tr>
+            <td>实验 2 · 剔除利率后，纯平稳 10 因子 Ridge 预测 1Y 收益</td>
+            <td class="num neg">-0.253</td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td><strong>核心真相暴露：</strong>即便剔除利率，单指数 1 年收益仍存在剧烈跨时代结构漂移（1995–2009 趋势延续 vs 2010–2025 逢跌必买），自由拟合 ML 永远在学“上一个十年的过时剧本”！</td>
+          </tr>
+          <tr>
+            <td><strong>实验 3 · 解耦！ML L2 逻辑回归专攻「未来 6M 深跌概率」</strong></td>
+            <td class="num">—</td>
+            <td class="num pos">-0.098 ~ -0.150</td>
+            <td class="num pos"><strong>0.563 ~ 0.612</strong></td>
+            <td><strong>真正有效！</strong>收益极难预测，但<strong>波动率聚集（Volatility Clustering）与信用利差恶化</strong>具有极强物理惯性——机器学习在这里才真正派上用场！</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout info">
+      <strong>顶级量化机构（AQR / Man AHL）的共识落地：</strong>在单只宽基指数择时上，<strong>不要用黑箱机器学习去自由拟合“未来 1 年能涨多少”</strong>（样本独立年份太少、Regime Shift 太狠）；正确用法是<strong>「双塔解耦」</strong>——用<strong>跨 30 年经济学先验方向稳定且无自由参数的平稳因子</strong>衡量“中长期赔率（塔 A）”，用<strong>正则化 ML 与波动/信用风控模型</strong>衡量“未来 6 个月踩踏风险（塔 B）”。
+    </div>
+  </section>
+
+  <!-- SECTION 2: 30-YEAR CROSS-ERA FACTOR AUDIT -->
+  <section id="factor-audit" class="sec">
+    <div class="sec-tag">02 / 30-YEAR SPLIT-ERA FACTOR SURVIVAL AUDIT</div>
+    <h2>第二课：跨 30 年双时代因子大逃杀（1995–2009 vs 2010–2025），谁真存活、谁已变性？</h2>
+    <p class="measure">为了杜绝“拿近 10 年牛市当永恒真理”，我们把过去 31 年硬切成两个完全独立的 15 年时代：<strong>旧时代（1995–2009，含互联网泡沫 + 2008 金融危机）</strong>与<strong>新时代（2010–2025，含低息长牛 + 2020/2022/2025 冲击）</strong>。只有一个因子在两个时代里对未来收益或回撤的符号（Rank IC）<strong>保持同向</strong>，才有资格进入正式模型！</p>
+
+    <!-- FIGURE 1: Split-Era Factor Survival Chart -->
+    <figure>
+      <div class="fig-title">图 1 · 12 大常见技术/量化/宏观因子在「1995–2009」与「2010–2025」对未来 1 年超额收益的 Rank IC 对照</div>
+      <div class="fig-svg-box">
+        <svg viewBox="0 0 880 410" role="img" aria-label="1995-2009与2010-2025双时代因子IC稳定性对照图">
+          <!-- Legend -->
+          <rect x="200" y="10" width="14" height="12" rx="2" fill="#1D4ED8"/>
+          <text x="220" y="21" font-size="12" font-weight="650" fill="#1E3A8A">1995–2009 旧时代 IC（含2000/2008）</text>
+          <rect x="465" y="10" width="14" height="12" rx="2" fill="#0F766E"/>
+          <text x="485" y="21" font-size="12" font-weight="650" fill="#0F766E">2010–2025 现代 IC（含2020/2022/2025）</text>
+
+          <!-- Center 0 line at x=470, scale: 0.10 IC = 110px (range -0.30 [140] to +0.30 [800]) -->
+          <line x1="140" y1="36" x2="140" y2="365" stroke="#E2E8F0"/>
+          <line x1="250" y1="36" x2="250" y2="365" stroke="#E2E8F0"/>
+          <line x1="360" y1="36" x2="360" y2="365" stroke="#E2E8F0"/>
+          <line x1="470" y1="36" x2="470" y2="368" stroke="#0F172A" stroke-width="1.5"/>
+          <line x1="580" y1="36" x2="580" y2="365" stroke="#E2E8F0"/>
+          <line x1="690" y1="36" x2="690" y2="365" stroke="#E2E8F0"/>
+          <line x1="800" y1="36" x2="800" y2="365" stroke="#E2E8F0"/>
+
+          <!-- Highlight surviving rows -->
+          <rect x="16" y="42" width="848" height="118" rx="8" fill="rgba(15,118,110,0.06)"/>
+          <text x="854" y="57" font-size="11" font-weight="700" fill="#0F766E" text-anchor="end">✓ 跨两时代方向一致 · 入选赔率塔</text>
+
+          <!-- Row 1: vix_z2y (+0.259 / +0.072) -->
+          <text x="190" y="64" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="end">VIX 2年Z分 (vix_z2y)</text>
+          <rect x="470" y="50" width="284.9" height="9" rx="2" fill="#1D4ED8"/>
+          <rect x="470" y="61" width="79.2" height="9" rx="2" fill="#0F766E"/>
+          <text x="760" y="59" font-size="10.5" font-weight="700" fill="#1D4ED8">+0.259</text>
+          <text x="555" y="70" font-size="10.5" font-weight="700" fill="#0F766E">+0.072</text>
+
+          <!-- Row 2: baa_z2y (+0.115 / +0.166) -->
+          <text x="190" y="94" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="end">信用利差Z分 (baa_z2y)</text>
+          <rect x="470" y="80" width="126.5" height="9" rx="2" fill="#1D4ED8"/>
+          <rect x="470" y="91" width="182.6" height="9" rx="2" fill="#0F766E"/>
+          <text x="602" y="89" font-size="10.5" font-weight="700" fill="#1D4ED8">+0.115</text>
+          <text x="658" y="100" font-size="10.5" font-weight="700" fill="#0F766E">+0.166</text>
+
+          <!-- Row 3: vix/vix3m (N/A / +0.203) -->
+          <text x="190" y="122" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="end">VIX/VIX3M 倒挂比</text>
+          <rect x="470" y="114" width="223.3" height="11" rx="2" fill="#0F766E"/>
+          <text x="699" y="124" font-size="10.5" font-weight="700" fill="#0F766E">+0.203（2007+ 全现代最强）</text>
+
+          <!-- Row 4: fwd_pe_rank5y (-0.036 / -0.065) -->
+          <text x="190" y="150" font-size="12.5" font-weight="700" fill="#0F172A" text-anchor="end">前瞻PE 5年分位 (低=好)</text>
+          <rect x="430.4" y="137" width="39.6" height="9" rx="2" fill="#1D4ED8"/>
+          <rect x="398.5" y="148" width="71.5" height="9" rx="2" fill="#0F766E"/>
+          <text x="425" y="145" font-size="10.5" font-weight="700" fill="#1D4ED8" text-anchor="end">-0.036</text>
+          <text x="393" y="156" font-size="10.5" font-weight="700" fill="#0F766E" text-anchor="end">-0.065</text>
+
+          <!-- Regime-flipping rows -->
+          <rect x="16" y="170" width="848" height="186" rx="8" fill="rgba(220,38,38,0.05)"/>
+          <text x="854" y="185" font-size="11" font-weight="700" fill="#B91C1C" text-anchor="end">✕ 两时代符号彻底反转 · 单纯用来猜收益会过拟合</text>
+
+          <!-- Row 5: dd_2y (+0.155 / -0.272) -->
+          <text x="190" y="205" font-size="12.5" font-weight="600" fill="#334155" text-anchor="end">2年回撤深度 (dd_2y)</text>
+          <rect x="470" y="191" width="170.5" height="9" rx="2" fill="#1D4ED8"/>
+          <rect x="170.8" y="202" width="299.2" height="9" rx="2" fill="#DC2626"/>
+          <text x="646" y="200" font-size="10.5" fill="#1D4ED8">+0.155 (00年连跌)</text>
+          <text x="166" y="211" font-size="10.5" font-weight="700" fill="#B91C1C" text-anchor="end">-0.272 (现代逢跌必买)</text>
+
+          <!-- Row 6: dev_ma200 (+0.233 / -0.155) -->
+          <text x="190" y="242" font-size="12.5" font-weight="600" fill="#334155" text-anchor="end">距MA200乖离 (dev_ma200)</text>
+          <rect x="470" y="228" width="256.3" height="9" rx="2" fill="#1D4ED8"/>
+          <rect x="299.5" y="239" width="170.5" height="9" rx="2" fill="#DC2626"/>
+          <text x="732" y="237" font-size="10.5" fill="#1D4ED8">+0.233</text>
+          <text x="294" y="248" font-size="10.5" font-weight="700" fill="#B91C1C" text-anchor="end">-0.155</text>
+
+          <!-- Row 7: sox_ndx_60d (-0.200 / +0.125) -->
+          <text x="190" y="279" font-size="12.5" font-weight="600" fill="#334155" text-anchor="end">芯片/纳指剪刀差 (sox_ndx)</text>
+          <rect x="250" y="265" width="220" height="9" rx="2" fill="#1D4ED8"/>
+          <rect x="470" y="276" width="137.5" height="9" rx="2" fill="#DC2626"/>
+          <text x="245" y="274" font-size="10.5" fill="#1D4ED8" text-anchor="end">-0.200</text>
+          <text x="613" y="285" font-size="10.5" font-weight="700" fill="#B91C1C">+0.125</text>
+
+          <!-- Row 8: rsi14 (+0.116 / -0.090) -->
+          <text x="190" y="316" font-size="12.5" font-weight="600" fill="#334155" text-anchor="end">14日RSI (rsi14)</text>
+          <rect x="470" y="302" width="127.6" height="9" rx="2" fill="#1D4ED8"/>
+          <rect x="371" y="313" width="99" height="9" rx="2" fill="#DC2626"/>
+          <text x="603" y="311" font-size="10.5" fill="#1D4ED8">+0.116</text>
+          <text x="366" y="322" font-size="10.5" font-weight="700" fill="#B91C1C" text-anchor="end">-0.090</text>
+
+          <!-- Row 9: baa_chg20 (-0.029 / -0.064) - Risk factor note -->
+          <text x="190" y="348" font-size="12" font-weight="600" fill="#64748B" text-anchor="end">注：vol20 &amp; baa_chg20</text>
+          <text x="204" y="348" font-size="11.5" fill="#475569">对未来 6M 最大回撤在两个时代均为稳定负相关（vol20: -0.365 / -0.032；baa_z2y: -0.263 / -0.093）→ 归入风控风险塔</text>
+
+          <!-- X axis -->
+          <text x="140" y="384" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748B" text-anchor="middle">-0.30</text>
+          <text x="250" y="384" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748B" text-anchor="middle">-0.20</text>
+          <text x="360" y="384" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748B" text-anchor="middle">-0.10</text>
+          <text x="470" y="384" font-family="ui-monospace, Menlo, monospace" font-size="11.5" font-weight="700" fill="#0F172A" text-anchor="middle">0.00</text>
+          <text x="580" y="384" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748B" text-anchor="middle">+0.10</text>
+          <text x="690" y="384" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748B" text-anchor="middle">+0.20</text>
+          <text x="800" y="384" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#64748B" text-anchor="middle">+0.30</text>
+          <text x="470" y="403" font-size="12" fill="#475569" text-anchor="middle">Spearman Rank IC（相对未来 1 年超额收益）</text>
+        </svg>
+      </div>
+      <figcaption>
+        数据范围：1995-05-15 至 2025-11-06 周频样本（N=1,537）。清晰揭示：为什么单靠 RSI、回撤深度或年线乖离去训练 ML 会翻车（因为 2000 年是“越跌越熊”，2010–2025 是“越跌越反弹”）；而<strong>恐慌定价（VIX Z分、VIX/VIX3M 倒挂）、信用溢价（BAA10Y Z分）与前瞻估值（Fwd P/E 5Y分位）</strong>跨越了整整 30 年制度变迁依然方向一致！
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- SECTION 3: DUAL-TOWER ARCHITECTURE & STRICT OOS -->
+  <section id="dual-tower" class="sec">
+    <div class="sec-tag">03 / DUAL-TOWER QUANT + ML MODEL V1.0</div>
+    <h2>第三课：定版「双塔解耦模型（赔率塔 × 风险塔）」及 20 年严格样本外验证</h2>
+    <div class="two-col">
+      <div class="card accent-top">
+        <h3>塔 A · 赔率塔（Odds Tower，0–100 分）</h3>
+        <p><strong>回答：“现在买进去拿 1–2 年，赔率香不香？”</strong></p>
+        <p>严格零自由拟合参数，仅等权/先验融合跨 30 年存活的 4 大平稳逆向与估值因子（全部使用 <code>t</code> 日及以前滚动分布映射到 0–100 历史分位）：</p>
+        <p><code>40% VIX 2Y Z-score</code> + <code>25% BAA10Y 2Y Z-score (滞后2日)</code> + <code>20% VIX/VIX3M 期限倒挂</code> + <code>15% 前瞻 P/E 5Y 反向分位</code></p>
+        <p><strong>严格样本外战绩：</strong>2006–2025 20 年 OOS 对 2Y 收益 IC = <strong>+0.150</strong>；2010–2025 现代 16 年 OOS 对 1Y 超额 IC = <strong>+0.150</strong>，对 2Y 收益 IC 高达 <strong>+0.316</strong>！</p>
+      </div>
+      <div class="card red-top">
+        <h3>塔 B · 风险塔（Risk Tower，0–100 分 + ML 深跌概率）</h3>
+        <p><strong>回答：“买进去后 6 个月内，被继续砸 ≥12% 的概率有多大？”</strong></p>
+        <p>利用波动率聚集与信用传染的强延续性，融合先验风控评分与 <strong>Walk-Forward L2 正则逻辑回归（预测 6M 最大浮亏 ≤ -12% 概率）</strong>：</p>
+        <p><code>40% Vol20</code> + <code>25% (-距 MA200 乖离)</code> + <code>20% BAA10Y 20日恶化</code> + <code>15% Vol20/Vol60 脉冲比</code></p>
+        <p><strong>严格样本外战绩：</strong>2006–2025 20 年 OOS 6M 深跌预警 <strong>AUC = 0.594–0.612</strong>，5 档分位风险呈完美单调递增（R1 跌 ≥12% 概率 16.9% → R5 飙升至 <strong>33.1%</strong>）！</p>
+      </div>
+    </div>
+
+    <!-- FIGURE 2: OOS Quintile Monotonicity -->
+    <figure>
+      <div class="fig-title">图 2 · 2006–2025 严格样本外（N=1,001 周）：赔率塔 5 档 2Y 收益单调性 vs 风险塔 5 档 6M 深跌概率单调性</div>
+      <div class="fig-svg-box">
+        <svg viewBox="0 0 880 300" role="img" aria-label="双塔模型2006至2025严格样本外五档分位实证结果图">
+          <!-- Left: Odds Tower 2Y Median Return -->
+          <text x="20" y="24" font-size="14" font-weight="750" fill="#0F172A">A. 赔率塔五档 → 样本外 2 年中位收益（%）</text>
+          <rect x="20" y="38" width="405" height="236" rx="10" fill="#F8FAFC" stroke="#E2E8F0"/>
+          <!-- y base 238, max 60% -> height 168 (2.8px per %) -->
+          <line x1="50" y1="238" x2="405" y2="238" stroke="#64748B" stroke-width="1.2"/>
+          <!-- Bars: Q1 31.8, Q2 35.6, Q3 38.1, Q4 51.4, Q5 40.4 -->
+          <rect x="65" y="149" width="44" height="89" rx="4" fill="#94A3B8"/>
+          <text x="87" y="142" font-size="11.5" font-weight="700" fill="#475569" text-anchor="middle">+31.8%</text>
+          <text x="87" y="256" font-size="11" font-weight="650" fill="#334155" text-anchor="middle">Q1 (0–20)</text>
+
+          <rect x="135" y="138.3" width="44" height="99.7" rx="4" fill="#64748B"/>
+          <text x="157" y="131" font-size="11.5" font-weight="700" fill="#475569" text-anchor="middle">+35.6%</text>
+          <text x="157" y="256" font-size="11" font-weight="650" fill="#334155" text-anchor="middle">Q2 (20–40)</text>
+
+          <rect x="205" y="131.3" width="44" height="106.7" rx="4" fill="#0284C7"/>
+          <text x="227" y="124" font-size="11.5" font-weight="700" fill="#0369A1" text-anchor="middle">+38.1%</text>
+          <text x="227" y="256" font-size="11" font-weight="650" fill="#334155" text-anchor="middle">Q3 (40–60)</text>
+
+          <rect x="275" y="94.1" width="44" height="143.9" rx="4" fill="#0F766E"/>
+          <text x="297" y="86" font-size="12" font-weight="750" fill="#0F766E" text-anchor="middle">+51.4%</text>
+          <text x="297" y="71" font-size="9.5" font-weight="700" fill="#0F766E" text-anchor="middle">甜点区</text>
+          <text x="297" y="256" font-size="11" font-weight="700" fill="#0F766E" text-anchor="middle">Q4 (60–80)</text>
+
+          <rect x="345" y="124.9" width="44" height="113.1" rx="4" fill="#D97706"/>
+          <text x="367" y="118" font-size="11.5" font-weight="750" fill="#B45309" text-anchor="middle">+40.4%</text>
+          <text x="367" y="103" font-size="9.5" font-weight="700" fill="#B45309" text-anchor="middle">含大熊左侧</text>
+          <text x="367" y="256" font-size="11" font-weight="700" fill="#B45309" text-anchor="middle">Q5 (80–100)</text>
+
+          <!-- Right: Risk Tower 6M >=12% Crash Probability -->
+          <text x="455" y="24" font-size="14" font-weight="750" fill="#0F172A">B. 风险塔五档 → 样本外 6 个月内跌 ≥12% 概率</text>
+          <rect x="455" y="38" width="405" height="236" rx="10" fill="#F8FAFC" stroke="#E2E8F0"/>
+          <line x1="485" y1="238" x2="840" y2="238" stroke="#64748B" stroke-width="1.2"/>
+          <!-- y base 238, max 40% -> 4.2px per % -->
+          <!-- R1 16.9, R2 20.1, R3 21.1, R4 26.3, R5 33.1 -->
+          <rect x="500" y="167" width="44" height="71" rx="4" fill="#16A34A"/>
+          <text x="522" y="160" font-size="11.5" font-weight="700" fill="#15803D" text-anchor="middle">16.9%</text>
+          <text x="522" y="256" font-size="11" font-weight="650" fill="#334155" text-anchor="middle">R1 (0–20)</text>
+
+          <rect x="570" y="153.6" width="44" height="84.4" rx="4" fill="#22C55E"/>
+          <text x="592" y="146" font-size="11.5" font-weight="700" fill="#15803D" text-anchor="middle">20.1%</text>
+          <text x="592" y="256" font-size="11" font-weight="650" fill="#334155" text-anchor="middle">R2 (20–40)</text>
+
+          <rect x="640" y="149.4" width="44" height="88.6" rx="4" fill="#F59E0B"/>
+          <text x="662" y="142" font-size="11.5" font-weight="700" fill="#B45309" text-anchor="middle">21.1%</text>
+          <text x="662" y="256" font-size="11" font-weight="650" fill="#334155" text-anchor="middle">R3 (40–60)</text>
+
+          <rect x="710" y="127.5" width="44" height="110.5" rx="4" fill="#EA580C"/>
+          <text x="732" y="120" font-size="11.5" font-weight="700" fill="#C2410C" text-anchor="middle">26.3%</text>
+          <text x="732" y="256" font-size="11" font-weight="650" fill="#334155" text-anchor="middle">R4 (60–80)</text>
+
+          <rect x="780" y="99" width="44" height="139" rx="4" fill="#DC2626"/>
+          <text x="802" y="91" font-size="12" font-weight="750" fill="#B91C1C" text-anchor="middle">33.1%</text>
+          <text x="802" y="76" font-size="9.5" font-weight="700" fill="#B91C1C" text-anchor="middle">风险翻倍</text>
+          <text x="802" y="256" font-size="11" font-weight="700" fill="#B91C1C" text-anchor="middle">R5 (80–100)</text>
+
+          <text x="440" y="294" font-size="11.8" fill="#475569" text-anchor="middle">关键洞察：Q5（极度恐慌区）2Y 赔率极高（+40%~+50%），但同时伴随 R5 高波动风险，必须用“分批建仓”而非“一把梭哈”来吃下这笔红利！</text>
+        </svg>
+      </div>
+    </figure>
+  </section>
+
+  <!-- SECTION 4: VANGUARD 68% DECONSTRUCTION -->
+  <section id="vanguard-test" class="band">
+    <div class="wrap">
+      <div class="sec-tag">04 / DECONSTRUCTING THE VANGUARD 68% STUDY</div>
+      <h2>第四课：正面拆解你之前看到的 Vanguard“无脑梭哈 68% 胜率”——它对在哪、盲区在哪？</h2>
+      <div class="measure">
+        <p>之前 AI 在 QQQ $700 多时甩给你 Vanguard 的经典结论：“历史上随时一次性买入（Lump Sum）在 68% 的时候跑赢分批定投（DCA）”。我们在 <strong>2006–2024 整整 951 个严格样本外周入场点</strong>上把 Vanguard 调研重新复现了一遍，结果非常坦诚：</p>
+      </div>
+
+      <div class="two-col">
+        <div class="card blue-top">
+          <h3>Vanguard 说对了什么？（绝不否定客观数学）</h3>
+          <p>在纳指 100 这种长期年化 15%+ 的超级复利资产上，<strong>全样本随机时刻里，立刻梭哈跑赢 6 个月定投的概率高达 71.9%</strong>（甚至高于 Vanguard 标普报告的 68%）。哪怕在低赔率高位区（<code>Odds &lt; 35</code>），立刻梭哈的 2 年中位收益（<strong>+33.4%</strong>）在统计均值上依然略高于 26 周慢定投（<strong>+29.2%</strong>）。<strong>它真正教给我们的底层真相是：面对纳指正股，永远不要因为恐高而长期空仓死等暴跌！</strong></p>
+        </div>
+        <div class="card warn-top">
+          <h3>Vanguard 没告诉你的两大盲区（为何 $740 梭哈很难受）</h3>
+          <p><strong>盲区 1 · 条件赔率差距巨大：</strong>高位低赔率区（<code>Odds &lt; 35</code>）2 年中位收益仅 <strong>+31.8%~+33.4%</strong>，而恐慌左侧区（<code>Odds ≥ 70 &amp; Risk ≥ 60</code>）2 年中位收益跳升至 <strong>+48.6%~+50.2%</strong>，整整多出 <strong>+15–18 个百分点</strong>！<br>
+          <strong>盲区 2 · 尾部心理痛感与建仓节奏：</strong>在恐慌左侧区（如当下），6 个月内再遭 ≥12% 砸盘的概率高达 <strong>35%–43%</strong>，10% 极端尾部浮亏达 <strong>-51.5%</strong>。用<strong>双塔模型动态控制建仓周期（高位拉长至 26 周留弹药、恐慌左侧切 6 周 4 笔）</strong>，只牺牲约 1.5% 的中位收益，却换来大幅下降的建仓期浮亏与“跌了还有现金接货”的心理护城河。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5: 2026 ZERO-LOOKAHEAD REPLAY -->
+  <section id="replay-2026" class="sec">
+    <div class="sec-tag">05 / ZERO-LOOKAHEAD 2026 REPLAY</div>
+    <h2>第五课：零偷看穿越回放 2026 全年 —— 如果在 $700 多时用这套模型，它到底会怎么判？</h2>
+    <p class="measure">下面这张表与轨迹图使用<strong>严格冻结在 2025-01-01 之前（零接触 2025–2026 任何一天数据）</strong>的模型参数，逐点回放 2026 年从年初、6 月 $742、10 月 $760 高点一直到 11 月暴跌后的真实打分——彻底检验这套系统是不是“永远喊买”：</p>
+
+    <!-- FIGURE 3: 2026 Dual-Tower Trajectory -->
+    <figure>
+      <div class="fig-title">图 3 · 2026 全年零偷看回放：赔率塔（绿）与风险塔（红）如何在 6 月 $742 冰点预警、11 月 $620 飙升至 97 分</div>
+      <div class="fig-svg-box">
+        <svg viewBox="0 0 880 310" role="img" aria-label="2026年全年零偷看双塔赔率分与风险分变化轨迹图">
+          <!-- Legend -->
+          <line x1="60" y1="18" x2="88" y2="18" stroke="#0F766E" stroke-width="3"/>
+          <circle cx="74" cy="18" r="4" fill="#0F766E"/>
+          <text x="96" y="22" font-size="12" font-weight="700" fill="#0F766E">塔 A · 赔率塔得分 (0–100，高=好买点)</text>
+          <line x1="355" y1="18" x2="383" y2="18" stroke="#DC2626" stroke-width="2.5" stroke-dasharray="5 3"/>
+          <circle cx="369" cy="18" r="4" fill="#DC2626"/>
+          <text x="391" y="22" font-size="12" font-weight="700" fill="#B91C1C">塔 B · 风险塔得分 (0–100，高=短期高波风险)</text>
+
+          <!-- Y grid: 0 at y=250, 100 at y=50 (2px per pt) -->
+          <line x1="56" y1="50" x2="850" y2="50" stroke="#E2E8F0"/>
+          <text x="46" y="54" font-size="11" fill="#64748B" text-anchor="end">100</text>
+          <line x1="56" y1="110" x2="850" y2="110" stroke="#99F6E4" stroke-dasharray="4 3"/>
+          <text x="46" y="114" font-size="11" font-weight="700" fill="#0F766E" text-anchor="end">70</text>
+          <text x="848" y="106" font-size="10" fill="#0F766E" text-anchor="end">高赔率触发线 (70分)</text>
+          <line x1="56" y1="150" x2="850" y2="150" stroke="#E2E8F0"/>
+          <text x="46" y="154" font-size="11" fill="#64748B" text-anchor="end">50</text>
+          <line x1="56" y1="180" x2="850" y2="180" stroke="#FECACA" stroke-dasharray="4 3"/>
+          <text x="46" y="184" font-size="11" font-weight="700" fill="#B91C1C" text-anchor="end">35</text>
+          <text x="848" y="194" font-size="10" fill="#B91C1C" text-anchor="end">高位低赔率警戒线 (35分)</text>
+          <line x1="56" y1="250" x2="850" y2="250" stroke="#0F172A" stroke-width="1.2"/>
+          <text x="46" y="254" font-size="11" fill="#64748B" text-anchor="end">0</text>
+
+          <!-- 9 milestones: x = 75, 165, 255, 345, 435, 525, 615, 715, 815 -->
+          <!-- Dates: 01/05, 04/01, 06/01($743), 08/24($706), 10/06($760), 11/05($647), 11/11($690), 11/20($608), 11/25*($620) -->
+          <!-- Odds:  41.6,  80.4,   4.8,         71.0,         46.5,         97.4,         84.0,         97.6,         97.4 -->
+          <!-- Risk:  26.5,  77.2,   7.9,         59.3,         13.1,         84.4,         86.0,         91.0,         92.6 -->
+
+          <!-- Odds polyline: y = 250 - 2*val -->
+          <polyline fill="none" stroke="#0F766E" stroke-width="3"
+            points="75,166.8 165,89.2 255,240.4 345,108 435,157 525,55.2 615,82 715,54.8 815,55.2"/>
+          <!-- Risk polyline -->
+          <polyline fill="none" stroke="#DC2626" stroke-width="2.2" stroke-dasharray="5 3"
+            points="75,197 165,95.6 255,234.2 345,131.4 435,223.8 525,81.2 615,78 715,68 815,64.8"/>
+
+          <!-- Highlight 06/01 Overheated warning -->
+          <circle cx="255" cy="240.4" r="6" fill="#FFFFFF" stroke="#B91C1C" stroke-width="2.5"/>
+          <rect x="195" y="210" width="120" height="22" rx="4" fill="#FEE2E2"/>
+          <text x="255" y="225" font-size="10.5" font-weight="700" fill="#B91C1C" text-anchor="middle">06/01 $743 赔率4.8分!</text>
+
+          <!-- Highlight 10/06 Peak -->
+          <circle cx="435" cy="157" r="5" fill="#0F766E"/>
+          <text x="435" y="146" font-size="10.5" font-weight="700" fill="#334155" text-anchor="middle">10/06 $760 (46.5分)</text>
+
+          <!-- Highlight 11/05 & 11/25 -->
+          <circle cx="525" cy="55.2" r="5" fill="#0F766E"/>
+          <circle cx="715" cy="54.8" r="5" fill="#0F766E"/>
+          <circle cx="815" cy="55.2" r="6" fill="#0F766E" stroke="#FFFFFF" stroke-width="2"/>
+          <circle cx="815" cy="64.8" r="5" fill="#DC2626"/>
+          <text x="815" y="42" font-size="11" font-weight="750" fill="#0F766E" text-anchor="middle">11/25* 赔率97 / 风险93</text>
+
+          <!-- Other dots -->
+          <circle cx="75" cy="166.8" r="4" fill="#0F766E"/>
+          <circle cx="165" cy="89.2" r="4" fill="#0F766E"/>
+          <circle cx="345" cy="108" r="4" fill="#0F766E"/>
+          <circle cx="615" cy="82" r="4" fill="#0F766E"/>
+
+          <!-- X labels -->
+          <text x="75" y="272" font-size="10.5" fill="#475569" text-anchor="middle">01/05</text>
+          <text x="75" y="286" font-size="9.5" fill="#64748B" text-anchor="middle">$618</text>
+          <text x="165" y="272" font-size="10.5" fill="#475569" text-anchor="middle">04/01</text>
+          <text x="165" y="286" font-size="9.5" fill="#64748B" text-anchor="middle">$584</text>
+          <text x="255" y="272" font-size="10.5" font-weight="700" fill="#B91C1C" text-anchor="middle">06/01</text>
+          <text x="255" y="286" font-size="9.5" fill="#B91C1C" text-anchor="middle">$743</text>
+          <text x="345" y="272" font-size="10.5" fill="#475569" text-anchor="middle">08/24</text>
+          <text x="345" y="286" font-size="9.5" fill="#64748B" text-anchor="middle">$706</text>
+          <text x="435" y="272" font-size="10.5" font-weight="700" fill="#334155" text-anchor="middle">10/06</text>
+          <text x="435" y="286" font-size="9.5" fill="#64748B" text-anchor="middle">$760顶</text>
+          <text x="525" y="272" font-size="10.5" fill="#475569" text-anchor="middle">11/05</text>
+          <text x="525" y="286" font-size="9.5" fill="#64748B" text-anchor="middle">$647</text>
+          <text x="615" y="272" font-size="10.5" fill="#475569" text-anchor="middle">11/11</text>
+          <text x="615" y="286" font-size="9.5" fill="#64748B" text-anchor="middle">$690</text>
+          <text x="715" y="272" font-size="10.5" fill="#475569" text-anchor="middle">11/20</text>
+          <text x="715" y="286" font-size="9.5" fill="#64748B" text-anchor="middle">$608</text>
+          <text x="815" y="272" font-size="10.5" font-weight="700" fill="#0F766E" text-anchor="middle">11/25*</text>
+          <text x="815" y="286" font-size="9.5" fill="#0F766E" text-anchor="middle">~$620</text>
+        </svg>
+      </div>
+      <figcaption>
+        模型参数完全冻结于 2025-01-01 之前，零偷看 2025–2026 行情。可见：2026-06-01 QQQ 冲上 $743（偏离 MA200 +20%）时，赔率塔暴跌至 <strong>4.8 分</strong>，触发“26 周慢定投留现金”；10/06 创 $760 新高时赔率仅 <strong>46.5 分</strong>（中性慢买）；直到 11 月大跌，赔率塔才飙升至 <strong>97 分</strong>，同时风险塔亮起 <strong>92.6 分（ML 预测 6M 深跌概率 43.8%）</strong>，精准锁定「象限 2 · 恐慌左侧 6 周 4 笔分批接」。
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- SECTION 6: QQQM PLAYBOOK & LIVE SCRIPT -->
+  <section id="playbook" class="sec">
+    <div class="sec-tag">06 / QQQM SPOT EXECUTION PLAYBOOK</div>
+    <h2>第六课：QQQM 现货正股（$20,000 短债）双塔作战手册与一键运行脚本</h2>
+    <p class="measure">以 <strong>2026-11-24 收盘 QQQM = $262.78</strong>（对应 QQQ $638.10，换算比 <code>0.41182</code>；推算 QQQM 前高 <strong>$312.84</strong>，11/25 盘前约 <strong>$255–$257</strong>）为基准，给出四象限标准化决策表与当前 $20,000 执行计划：</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>双塔象限</th>
+            <th>触发条件（脚本实时输出）</th>
+            <th>历史特征（2006–2025 OOS）</th>
+            <th>0 杠杆 QQQM 建仓标准动作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="pill pill-green">象限 1 · 黄金右侧</span></td>
+            <td class="num">赔率 ≥ 65 且 风险 &lt; 60</td>
+            <td>恐慌退潮但估值仍便宜（Q4 甜点区 2Y 中位 <strong>+51.4%</strong>、6M 浮亏仅 -3.9%）</td>
+            <td><strong>2–4 周快速打满</strong>（50% 起手 + 50% 补齐），无需再等</td>
+          </tr>
+          <tr style="background:var(--warn-bg);">
+            <td><span class="pill pill-warn">★ 象限 2 · 恐慌左侧（当下）</span></td>
+            <td class="num">赔率 ≥ 65 且 风险 ≥ 60</td>
+            <td>2Y 中位收益 <strong>+48.6%~+50.2%</strong>，但 6M 再跌 ≥12% 概率 <strong>35%–43%</strong></td>
+            <td><strong>6 周 4 笔（时间兜底 × 深跌加速）</strong>：本周买 25%，剩余按 2/4/6 周或深跌档位接</td>
+          </tr>
+          <tr>
+            <td><span class="pill pill-blue">象限 3 · 顺风正常</span></td>
+            <td class="num">35 ≤ 赔率 &lt; 65</td>
+            <td>常规慢牛趋势（1Y 胜短债 87%，2Y 中位 +34%~+38%）</td>
+            <td><strong>10–12 周常规分批</strong>（每 2–3 周一笔），遇赔率塔 ≥ 75 时切换加速</td>
+          </tr>
+          <tr>
+            <td><span class="pill pill-red">象限 4 · 高位低赔率</span></td>
+            <td class="num">赔率 &lt; 35（如 26/06 $743）</td>
+            <td>2Y 赔率压缩至 +31.8%，未来 1 年吃 ≥15% 急跌概率偏高</td>
+            <td><strong>26 周超慢定投 + 留 60%+ 短债弹药</strong>，不追高、专等回撤切入象限 1/2</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3 style="margin-top:26px;">当前（2026-11-25 象限 2）$20,000 短债转 QQQM 四笔实盘锚点</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>批次</th>
+            <th>金额</th>
+            <th>QQQM 精确参考价（括号为 QQQ）</th>
+            <th>触发条件（“价格到位”或“时间兜底”先到先买）</th>
+            <th>港股 20% 税与信用双灯护栏</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>第 1 笔（底仓锚）</td>
+            <td class="num"><strong>$5,000</strong> (25%)</td>
+            <td class="num"><strong>$250–$258</strong> ($608–$625)</td>
+            <td>本周执行（避开盘前与开盘首小时薄流动性，收盘前半小时限价）</td>
+            <td rowspan="4">① 若工作台 <strong>BAA10Y / NFCI 信用双灯由绿翻红</strong>，立即取消 2/4/6 周时间兜底，剩余资金拉长至 12–16 周慢接；<br><br>② 港股 20% 税制下买入后作 <strong>1–3 年长拿底仓</strong>，切忌反弹 +8% 做短线波段白交税损；<br><br>③ 本金全部打 QQQM，不接当前波动 93.9% 的 SMH 飞刀。</td>
+          </tr>
+          <tr>
+            <td>第 2 笔（二探/节奏）</td>
+            <td class="num"><strong>$5,000</strong> (25%)</td>
+            <td class="num"><strong>≤ $244.0</strong> ($592) 或 12/09</td>
+            <td>收盘回撤达 -22%，或距第 1 笔满 2 周</td>
+          </tr>
+          <tr>
+            <td>第 3 笔（深坑/议息）</td>
+            <td class="num"><strong>$5,000</strong> (25%)</td>
+            <td class="num"><strong>≤ $231.5</strong> ($562) 或 12/23</td>
+            <td>收盘回撤达 -26%，或 VIX/VIX3M &lt; 1.0 站回 MA20，或满 4 周（12月议息后）</td>
+          </tr>
+          <tr>
+            <td>第 4 笔（尾仓/终极盾）</td>
+            <td class="num"><strong>$5,000</strong> (25%)</td>
+            <td class="num"><strong>≤ $215.9</strong> ($524) 或 27/01初</td>
+            <td>收盘回撤达 -31%，或波动 &lt;30% 站稳上行 MA20，或满 6 周打完</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3 style="margin-top:26px;">随时一键复跑：获取当日 QQQM 双塔实时买点评分</h3>
+    <p class="measure">以后任何一天（无论是涨回 $310 还是跌到 $220），只要你想客观检验“现在到底是不是好买点”，在终端运行以下一行命令即可自动读取最新 <code>snapshot.js</code> 并输出实时双塔报告：</p>
+    <pre class="cmd">python3 "./导览V2信号/qqqm_spot_entry_model.py"</pre>
+  </section>
+
+  <footer class="foot">
+    <span>QQQ / QQQM 现货正股双塔买点量化与 ML 建模研报 · 零侵入归档 · 2026-11-25</span>
+    <span>
+      <a href="财富工具导览.html#reports-hub">返回研报中心</a> ·
+      <a href="投行股市预测准确率回测与QQQ半导体2027展望.html">投行预测准确率回测</a> ·
+      <a href="#top">回到顶部 ↑</a>
+    </span>
+  </footer>
+
+</div>
+</main>
+
+<script>
+(function() {
+  const themeKey = 'wealth-guide-theme.v1';
+  const themeBtn = document.getElementById('themeToggle');
+  const sysDark = window.matchMedia('(prefers-color-scheme: dark)');
+  function applyTheme(mode) {
+    const dark = mode === 'dark' || (mode !== 'light' && sysDark.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    if (themeBtn) {
+      themeBtn.textContent = dark ? '☀' : '☾';
+      themeBtn.title = dark ? '切换至浅色模式' : '切换至深色模式';
+    }
+  }
+  const getSaved = () => { try { return localStorage.getItem(themeKey); } catch { return null; } };
+  applyTheme(getSaved());
+  sysDark.addEventListener('change', () => applyTheme(getSaved()));
+  themeBtn?.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem(themeKey, next); } catch {}
+    applyTheme(next);
+  });
+})();
+</script>
+</body>
+</html>

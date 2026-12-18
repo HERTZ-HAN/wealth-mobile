@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1f24"/>
+      <stop offset="52%" stop-color="#0f3439"/>
+      <stop offset="100%" stop-color="#071217"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="30%" cy="22%" r="70%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#0d9488" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#071217" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8e1a8"/>
+      <stop offset="50%" stop-color="#dfba69"/>
+      <stop offset="100%" stop-color="#b48a3e"/>
+    </linearGradient>
+    <linearGradient id="jade" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#14b8a6"/>
+      <stop offset="100%" stop-color="#99f6e4"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 全铺满底色供 Android/HarmonyOS Maskable 任意圆角裁切 -->
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <rect width="512" height="512" fill="url(#glow)"/>
+
+  <!-- 全部核心视觉严格落在 80% 安全圆内（radius <= 204） -->
+  <g transform="translate(256 256) scale(0.82) translate(-256 -256)">
+    <circle cx="256" cy="256" r="184" fill="none" stroke="url(#gold)" stroke-opacity="0.28" stroke-width="3"/>
+    <circle cx="256" cy="256" r="154" fill="none" stroke="#99f6e4" stroke-opacity="0.16" stroke-width="1.8" stroke-dasharray="6 10"/>
+    <path d="M126 322 L194 276 L244 294 L318 202 L386 164" fill="none" stroke="url(#jade)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M126 322 L194 276 L244 294 L318 202 L386 164 L386 356 L126 356 Z" fill="url(#jade)" fill-opacity="0.16"/>
+    <path d="M124 342 Q240 310 388 226" fill="none" stroke="url(#gold)" stroke-width="8" stroke-linecap="round" stroke-dasharray="14 14"/>
+    <circle cx="386" cy="164" r="24" fill="#0b1f24" stroke="url(#gold)" stroke-width="8"/>
+    <circle cx="386" cy="164" r="9" fill="#5eead4"/>
+    <rect x="118" y="114" width="68" height="68" rx="16" fill="#0d292d" stroke="url(#gold)" stroke-opacity="0.7" stroke-width="3"/>
+    <text x="152" y="160" text-anchor="middle" font-family="'PingFang SC','Hiragino Sans GB',sans-serif" font-size="38" font-weight="700" fill="url(#gold)">研</text>
+  </g>
+</svg>

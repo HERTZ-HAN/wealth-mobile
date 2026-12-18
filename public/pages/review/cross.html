@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>跨资产对比</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --surface-2: #f3f2ee;
+  --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10);
+  --line-base: #a9a79f; --down: #e34948; --up: #2a78d6;
+  --neg-text: #c62f2f; --shade: rgba(227,73,72,0.09); --shade-now: rgba(227,73,72,0.18);
+  --z1: #b7d3f6; --z2: #5598e7; --z3: #e34948; --ref: #52514e;
+  --callout: #fff4ec; --callout-ink: #7a2e12;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321;
+    --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+    --line-base: #6f6e68; --down: #e66767; --up: #3987e5;
+    --neg-text: #ee7a7a; --shade: rgba(230,103,103,0.10); --shade-now: rgba(230,103,103,0.20);
+    --z1: #184f95; --z2: #3987e5; --z3: #e66767; --ref: #c3c2b7;
+    --callout: #2a201b; --callout-ink: #f3c3a8;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321;
+  --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+  --line-base: #6f6e68; --down: #e66767; --up: #3987e5;
+  --neg-text: #ee7a7a; --shade: rgba(230,103,103,0.10); --shade-now: rgba(230,103,103,0.20);
+  --z1: #184f95; --z2: #3987e5; --z3: #e66767; --ref: #c3c2b7;
+  --callout: #2a201b; --callout-ink: #f3c3a8;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--ink); font: 15px/1.7 system-ui, -apple-system, "PingFang SC", "Segoe UI", sans-serif; }
+.wrap { max-width: 1080px; margin: 0 auto; padding-block: 28px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1 { font-size: 28px; line-height: 1.3; margin: 0 0 6px; }
+h2 { font-size: 20px; margin: 0 0 4px; line-height: 1.4; }
+h3 { font-size: 15px; margin: 18px 0 4px; }
+.meta { color: var(--muted); font-size: 13px; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px; margin-top: 16px; }
+.lead { color: var(--ink-2); font-size: 14px; margin: 2px 0 14px; }
+.verdict { background: var(--callout); border: 0; }
+.verdict h2 { color: var(--callout-ink); font-size: 15px; letter-spacing: 0.04em; margin-bottom: 10px; }
+.verdict ol { margin: 0; padding-left: 0; list-style: none; counter-reset: v; }
+.verdict li { counter-increment: v; position: relative; padding-left: 34px; margin: 0 0 14px; font-size: 16px; line-height: 1.75; }
+.verdict li:last-child { margin-bottom: 0; }
+.verdict li::before { content: counter(v); position: absolute; left: 0; top: 2px; width: 22px; height: 22px; border-radius: 50%; background: var(--callout-ink); color: var(--callout); font-size: 13px; font-weight: 700; display: grid; place-items: center; }
+.verdict b { font-weight: 700; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 16px; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
+.kpi .k { color: var(--ink-2); font-size: 13px; }
+.kpi .v { font-size: 30px; font-weight: 700; line-height: 1.2; margin: 4px 0 6px; }
+.kpi .v.neg { color: var(--neg-text); }
+.kpi .s { color: var(--ink-2); font-size: 12.5px; line-height: 1.6; }
+.buckets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px; }
+.bucket { background: var(--surface-2); border-radius: 12px; padding: 14px 16px; }
+.bk-h { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+.bk-h em { font-style: normal; font-size: 12px; color: var(--ink-2); border: 1px solid var(--border); border-radius: 999px; padding: 0 8px; }
+.bk-n { font-size: 26px; font-weight: 700; margin-top: 2px; }
+.bk-y { color: var(--muted); font-size: 12.5px; }
+.bucket p { margin: 8px 0 0; font-size: 14px; color: var(--ink-2); }
+.bucket p b { color: var(--ink); }
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--ink-2); font-size: 12.5px; margin: 4px 0 8px; }
+.legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
+.legend i.box { width: 12px; height: 12px; border: 0; border-radius: 3px; }
+.tip { position: absolute; pointer-events: none; z-index: 5; display: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); padding: 8px 10px; font-size: 12.5px; line-height: 1.5; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tip .m { color: var(--ink-2); }
+.tip .tip-why { white-space: normal; max-width: min(280px, 70vw); margin-top: 2px; }
+.tip .tip-h { font-weight: 700; margin-bottom: 2px; }
+.tip .neg { color: var(--neg-text); }
+.tip .tip-sep { border-top: 1px solid var(--grid); margin: 6px 0; }
+svg text { font-family: inherit; fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+svg .lbl { fill: var(--ink); font-weight: 600; }
+svg .lbl2 { fill: var(--ink-2); }
+svg .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.grid line { stroke: var(--grid); stroke-width: 1; }
+.ln { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.ln-base { stroke: var(--line-base); }
+.ln-down { stroke: var(--down); stroke-width: 2; }
+.ln-up { stroke: var(--up); stroke-width: 2; }
+.ln-main { stroke: var(--up); }
+.ref { stroke: var(--ref); stroke-width: 1; stroke-dasharray: 4 3; }
+.ref-strong { stroke: var(--down); stroke-width: 1.5; }
+.band { fill: var(--shade); } .band-now { fill: var(--shade-now); }
+.dot-rec { fill: var(--surface); stroke: var(--up); stroke-width: 2; }
+.dot-now { fill: var(--down); stroke: var(--surface); stroke-width: 2; }
+.cross { stroke: var(--ink-2); stroke-width: 1; }
+.hb.z1 { fill: var(--z1); } .hb.z2 { fill: var(--z2); } .hb.z3 { fill: var(--z3); } .hb.on { opacity: 0.7; }
+.explain { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 6px 0 14px; }
+.explain .box { background: var(--surface-2); border-radius: 12px; padding: 14px 16px; font-size: 14px; }
+.explain .box p { margin: 0 0 8px; }
+.zones { list-style: none; margin: 0; padding: 0; }
+.zones li { display: grid; grid-template-columns: 14px 1fr; gap: 10px; align-items: start; margin: 0 0 8px; }
+.zones li:last-child { margin-bottom: 0; }
+.zones i { width: 12px; height: 12px; border-radius: 3px; margin-top: 6px; }
+.zones b { font-weight: 600; }
+.zones span { color: var(--ink-2); }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; background: var(--surface-2); padding: 3px; border-radius: 8px; margin: 2px 0 10px; }
+.seg button { border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+.histnote { color: var(--ink-2); font-size: 13px; margin-top: 6px; }
+.tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 12.5px; padding: 8px; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+td { padding: 9px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.neg { color: var(--neg-text); font-weight: 600; }
+td.strong { font-weight: 600; white-space: nowrap; }
+td.muted { color: var(--ink-2); }
+tr.ongoing td { background: var(--shade); }
+.bar { display: inline-block; height: 8px; background: var(--down); border-radius: 0 4px 4px 0; margin-right: 6px; vertical-align: middle; opacity: 0.85; }
+.ladder td:nth-child(2) { color: var(--ink-2); white-space: nowrap; }
+.callout-sm { background: var(--surface-2); border-radius: 10px; padding: 10px 14px; font-size: 14px; color: var(--ink-2); margin-top: 12px; }
+.callout-sm b { color: var(--ink); }
+.remember ol { margin: 6px 0 0; padding-left: 20px; }
+.remember li { margin: 6px 0; }
+details { margin-top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 22px; }
+summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
+details .note { color: var(--muted); font-size: 12.5px; line-height: 1.75; }
+details .note a { color: var(--ink-2); }
+details table { font-size: 12.5px; margin: 8px 0; }
+@media (max-width: 880px) {
+  .kpis { grid-template-columns: repeat(2, 1fr); }
+  .buckets, .explain { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+  h1 { font-size: 23px; }
+  .kpis { grid-template-columns: 1fr; }
+  section { padding: 18px 14px; }
+  .verdict li { font-size: 15px; }
+}
+</style>
+<style>
+:root { --pos-cell: 42,120,214; --neg-cell: 227,73,72; --bar-pos: #2a78d6; --bar-neg: #e34948; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --pos-cell: 57,135,229; --neg-cell: 230,103,103; --bar-pos: #3987e5; --bar-neg: #e66767; } }
+:root[data-theme="dark"] { --pos-cell: 57,135,229; --neg-cell: 230,103,103; --bar-pos: #3987e5; --bar-neg: #e66767; }
+.hbar-pos { fill: var(--bar-pos); } .hbar-neg { fill: var(--bar-neg); } .hbar-on { opacity: 0.75; }
+.matrix { font-size: 13px; }
+.matrix th, .matrix td { text-align: right; white-space: nowrap; padding: 7px 8px; }
+.matrix th:first-child, .matrix td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1; box-shadow: 1px 0 0 var(--grid); }
+.matrix thead th { vertical-align: bottom; }
+.matrix thead .grp th { font-size: 11.5px; color: var(--muted); border-bottom: 0; text-align: center; }
+.matrix td.c { font-variant-numeric: tabular-nums; }
+.matrix tr.now td { font-weight: 700; }
+.matrix tr.sum td { font-weight: 700; border-top: 1px solid var(--axis); }
+.matrix tr.cnt td { color: var(--ink-2); font-size: 12px; }
+.asia { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 10px; }
+.asia div { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; color: var(--ink-2); }
+.asia b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.asia b.neg { color: var(--neg-text); } .asia b.pos { color: var(--up); }
+@media (max-width: 880px) { .asia { grid-template-columns: repeat(3, 1fr); } }
+</style>
+
+<style id="wm-subpage-bar-style">
+.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
+.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
+.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html,body{max-width:100vw;overflow-x:hidden}
+table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+</style>
+</head>
+<body>
+<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more">‹ 返回财富工作台</a><span class="wm-back-title">跨资产同期表现对照</span></div>
+<style>
+.sitenav { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--page); border-bottom: 1px solid var(--border); }
+.sitenav .in { max-width: 1080px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; padding-block: 8px; }
+.sitenav .brand { font-weight: 700; font-size: 14px; margin-right: 6px; color: var(--ink); white-space: nowrap; }
+.sitenav .links { display: flex; gap: 2px; overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.sitenav a { color: var(--ink-2); text-decoration: none; font-size: 13.5px; padding: 5px 10px; border-radius: 7px; white-space: nowrap; }
+.sitenav a:hover { background: var(--surface-2); color: var(--ink); }
+.sitenav a[aria-current="page"] { background: var(--ink); color: var(--page); font-weight: 600; }
+.sitenav a:focus-visible { outline: 2px solid var(--up); outline-offset: 1px; }
+.ctrl { top: calc(env(safe-area-inset-top, 0px) + 46px) !important; }
+</style><nav class="sitenav" aria-label="站内导航"><div class="in"><span class="brand">美股大跌复盘</span><div class="links"><a href="index.html">总览</a><a href="ndx.html">纳指 100</a><a href="spx.html">标普 500</a><a href="smh.html">半导体 SMH</a><a href="extreme.html">极端大跌</a><a href="cross.html" aria-current="page">跨资产</a></div></div></nav>
+<div class="wrap">
+  <h1>跨资产对比：美股大跌时，别的资产怎么样？</h1>
+  <div class="meta">以纳指 100 历次跌超 15% 的 20 个区间为准（高点到最低点），看同一时间段里其他资产涨跌了多少 · 数据截至 2026-11-17 收盘</div>
+
+  <section class="verdict">
+    <h2>先说结论</h2>
+    <ol>
+      <li><b>这一波是“AI 和芯片”专属的下跌，不是全面股灾。</b>从 10/6 纳指高点到 11/17，芯片权重高的市场跟着大跌：韩国 KOSPI −28%、台湾 −20%、日经 −17%，SMH −27%；欧洲、印度、港股基本没跌（德国 +2%、印度 +13%、恒生 −3%）；美国长期国债 +3%、REITs +5%，资金在从 AI 股流向防御资产。</li>
+      <li><b>历史上美股大跌，全球股市大多跟着跌。</b>纳指 20 次大跌里，恒生 19 次有数据、17 次同跌，德国 18 次里 15 次、日经 20 次里 15 次同跌，幅度通常是纳指的六到九成。A 股和印度关联最弱：上证的中位数只有 −9%，2006 年那次还涨了 +38%。</li>
+      <li><b>真正的避风港是美国国债和黄金，但在“加息型下跌”里会失灵。</b>两者在大跌期间的中位数都是小幅上涨（国债 +3%、黄金 +3%），20 次里各有 13 次、13 次上涨。但 2022 年和 1994 年是美联储加息引发的下跌，长期国债分别 −30% 和 −5%，和股票一起跌。现在美联储也在加息周期里，这一点要留意。</li>
+      <li><b>房产要分开看。</b>REITs（上市的房地产信托）其实就是股票，10 次里 9 次跟着跌，2007–08 年 −67%；真实房价对股市大跌几乎不敏感，16 次里只有 3 次下跌，唯一明显下跌的是 2007–08 年（−12%），那一次本身就是房地产危机。</li>
+      <li><b>加密货币不是避险资产。</b>比特币有数据的 5 次纳指大跌，5 次都在跌，中位数 −36%，比纳指跌得更狠（2021–22 年 −72%）。这一波比特币是 −24%。</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>这一波，各资产涨跌了多少</h2>
+    <div class="seg" id="waveSeg" role="group" aria-label="选择区间"></div>
+    <p class="lead" id="waveLead"></p>
+    <div class="chart" id="waveChart"></div>
+    <h3>11/06：美股大跌后亚洲第一个交易日</h3>
+    <div class="asia">
+      <div>日经 225<b class="neg">−6.0%</b></div>
+      <div>韩国 KOSPI<b class="neg">−6.0%</b></div>
+      <div>台湾加权<b class="neg">−4.5%</b></div>
+      <div>上证综指<b class="neg">−1.1%</b></div>
+      <div>恒生指数<b class="neg">−1.3%</b></div>
+      <div>印度 Sensex<b class="pos">+2.2%</b></div>
+    </div>
+    <p class="lead" style="margin:8px 0 0">芯片权重高的日韩台又跌了 4%–6%，A 股和港股只跌 1% 左右，印度反而上涨，和这一波的分化一致。</p>
+  </section>
+
+  <section>
+    <h2>历次纳指大跌期间，各资产的典型表现</h2>
+    <p class="lead">每根柱子是这项资产在纳指历次大跌区间里涨跌的中位数，右边是“跟着跌的次数 / 有数据的次数”。</p>
+    <div class="chart" id="medChart"></div>
+  </section>
+
+  <section>
+    <h2>每一次的明细</h2>
+    <p class="lead">行是纳指的每一次大跌（高点日到最低点日），列是同一时间段里各资产的涨跌。蓝色是涨，红色是跌，颜色越深幅度越大；“—”表示当时还没有这项资产或数据不够。左右滑动查看全部。</p>
+    <div class="tablewrap"><table class="matrix" id="matrix"></table></div>
+  </section>
+
+  <details>
+    <summary>数据与口径（给想深究的人）</summary>
+    <div class="note">
+      <p><b>区间：</b>纳指 100 从局部高点跌超 15% 记为一次大跌，区间取高点日到最低点日；“2026 这一波”取 2026-10-06 高点到 2026-11-17（还不能确认见底）。“半导体这一波”取 SMH 的 6/22 高点到 2026-11-17。每项资产取区间两端当天或之前最近一个交易日的收盘价。</p>
+      <p><b>口径：</b>股票指数、REITs、加密货币都是价格涨跌，不含分红；海外指数用当地货币计价，不含汇率变化。美国长期国债用 Vanguard 长期国债基金（VUSTX）的含息总回报，因为国债收益主要来自利息。黄金 2000-09 以前用月度价格，之后用期货日线；美国房价是 Case-Shiller 全国房价指数，月度、发布有约 2 个月滞后，45 天以内的短区间不计算，这一波还没有数据。</p>
+      <p><b>来源：</b>Yahoo Finance（指数、ETF、基金、加密货币、黄金期货）、FRED（Case-Shiller 房价）、datahub 黄金月度价格。中国用上证综指，沪深 300 的长期日线在该数据源取不到。SMH 2000-06 以前用费城半导体指数 SOX 补充。</p>
+      <p>历史统计不代表未来，也不构成投资建议。</p>
+    </div>
+  </details>
+</div>
+
+<script type="application/json" id="data">{"assets":[{"key":"ndx","label":"纳指 100","group":"美股","monthly":false},{"key":"spx","label":"标普 500","group":"美股","monthly":false},{"key":"smh","label":"半导体 SMH","group":"美股","monthly":false},{"key":"ust","label":"美国长期国债","group":"债券","monthly":false},{"key":"gold","label":"黄金","group":"黄金","monthly":true},{"key":"reit","label":"美国 REITs","group":"房产","monthly":false},{"key":"hpi","label":"美国房价","group":"房产","monthly":true},{"key":"btc","label":"比特币","group":"加密","monthly":false},{"key":"eth","label":"以太坊","group":"加密","monthly":false},{"key":"dax","label":"德国 DAX","group":"欧洲","monthly":false},{"key":"ftse","label":"英国富时 100","group":"欧洲","monthly":false},{"key":"sx5e","label":"欧洲斯托克 50","group":"欧洲","monthly":false},{"key":"n225","label":"日经 225","group":"亚太","monthly":false},{"key":"kospi","label":"韩国 KOSPI","group":"亚太","monthly":false},{"key":"twii","label":"台湾加权","group":"亚太","monthly":false},{"key":"sse","label":"上证综指","group":"中国","monthly":false},{"key":"hsi","label":"恒生指数","group":"中国","monthly":false},{"key":"sensex","label":"印度 Sensex","group":"印度","monthly":false}],"episodes":[{"lab":"1986","start":"1986-07-03","end":"1986-09-15","r":{"ndx":-0.1798,"spx":-0.0788,"smh":null,"ust":-0.0184,"gold":0.2011,"reit":null,"hpi":null,"btc":null,"eth":null,"dax":null,"ftse":-0.0168,"sx5e":null,"n225":0.0487,"kospi":null,"twii":null,"sse":null,"hsi":null,"sensex":null}},{"lab":"1987","start":"1987-10-05","end":"1987-10-26","r":{"ndx":-0.3993,"spx":-0.3061,"smh":null,"ust":0.0519,"gold":0.0,"reit":null,"hpi":null,"btc":null,"eth":null,"dax":null,"ftse":-0.2941,"sx5e":null,"n225":-0.1467,"kospi":null,"twii":null,"sse":null,"hsi":-0.432,"sensex":null}},{"lab":"1989–1990","start":"1989-10-09","end":"1990-01-30","r":{"ndx":-0.1653,"spx":-0.1023,"smh":null,"ust":-0.0306,"gold":0.1172,"reit":null,"hpi":0.0005,"btc":null,"eth":null,"dax":0.1094,"ftse":0.0334,"sx5e":null,"n225":0.052,"kospi":null,"twii":null,"sse":null,"hsi":-0.0231,"sensex":null}},{"lab":"1990","start":"1990-07-16","end":"1990-10-11","r":{"ndx":-0.329,"spx":-0.1992,"smh":null,"ust":-0.0313,"gold":0.0496,"reit":null,"hpi":-0.0084,"btc":null,"eth":null,"dax":-0.2623,"ftse":-0.1264,"sx5e":null,"n225":-0.316,"kospi":null,"twii":null,"sse":null,"hsi":-0.1732,"sensex":null}},{"lab":"1992","start":"1992-02-12","end":"1992-06-26","r":{"ndx":-0.1853,"spx":-0.0328,"smh":null,"ust":0.0301,"gold":-0.0367,"reit":null,"hpi":0.0125,"btc":null,"eth":null,"dax":0.0402,"ftse":0.0041,"sx5e":null,"n225":-0.2659,"kospi":null,"twii":null,"sse":null,"hsi":0.2918,"sensex":null}},{"lab":"1994","start":"1994-03-17","end":"1994-06-24","r":{"ndx":-0.1594,"spx":-0.0597,"smh":null,"ust":-0.0451,"gold":0.0052,"reit":null,"hpi":0.0172,"btc":null,"eth":null,"dax":-0.0719,"ftse":-0.1164,"sx5e":null,"n225":0.0085,"kospi":null,"twii":null,"sse":null,"hsi":-0.0664,"sensex":null}},{"lab":"1997（1 月起）","start":"1997-01-22","end":"1997-04-02","r":{"ndx":-0.153,"spx":-0.0459,"smh":-0.0368,"ust":-0.0113,"gold":-0.031,"reit":null,"hpi":0.0095,"btc":null,"eth":null,"dax":0.0609,"ftse":0.0041,"sx5e":null,"n225":0.0013,"kospi":-0.0001,"twii":null,"sse":null,"hsi":-0.1137,"sensex":null}},{"lab":"1997（10 月起）","start":"1997-10-09","end":"1997-12-24","r":{"ndx":-0.1822,"spx":-0.0391,"smh":-0.3348,"ust":0.0529,"gold":-0.1108,"reit":null,"hpi":0.0051,"btc":null,"eth":null,"dax":-0.0113,"ftse":-0.0391,"sx5e":null,"n225":-0.1411,"kospi":-0.4232,"twii":-0.0457,"sse":0.042,"hsi":-0.2754,"sensex":-0.0935}},{"lab":"1998","start":"1998-07-20","end":"1998-10-08","r":{"ndx":-0.2299,"spx":-0.1897,"smh":-0.2652,"ust":0.0725,"gold":0.0102,"reit":null,"hpi":0.0125,"btc":null,"eth":null,"dax":-0.3757,"ftse":-0.2395,"sx5e":null,"n225":-0.2139,"kospi":-0.1642,"twii":-0.1339,"sse":-0.0453,"hsi":-0.0652,"sensex":-0.1444}},{"lab":"2000–2002","start":"2000-03-27","end":"2002-10-07","r":{"ndx":-0.829,"spx":-0.4847,"smh":-0.8367,"ust":0.3772,"gold":0.1126,"reit":null,"hpi":0.2432,"btc":null,"eth":null,"dax":-0.662,"ftse":-0.4346,"sx5e":null,"n225":-0.5716,"kospi":-0.2924,"twii":-0.5999,"sse":-0.1094,"hsi":-0.5118,"sensex":-0.4262}},{"lab":"2004","start":"2004-01-26","end":"2004-08-12","r":{"ndx":-0.1604,"spx":-0.0797,"smh":-0.3422,"ust":0.0202,"gold":-0.0189,"reit":-0.001,"hpi":0.0932,"btc":null,"eth":null,"dax":-0.114,"ftse":-0.0264,"sx5e":null,"n225":0.0051,"kospi":-0.1178,"twii":-0.1438,"sse":-0.1451,"hsi":-0.0957,"sensex":-0.1164}},{"lab":"2006","start":"2006-01-11","end":"2006-07-21","r":{"ndx":-0.1742,"spx":-0.0416,"smh":-0.2741,"ust":-0.0292,"gold":0.129,"reit":0.0462,"hpi":0.0209,"btc":null,"eth":null,"dax":-0.0148,"ftse":-0.0021,"sx5e":null,"n225":-0.0943,"kospi":-0.0881,"twii":-0.0469,"sse":0.3751,"hsi":0.052,"sensex":0.0678}},{"lab":"2007–2008","start":"2007-10-31","end":"2008-11-20","r":{"ndx":-0.5371,"spx":-0.5144,"smh":-0.5754,"ust":0.1567,"gold":-0.0532,"reit":-0.6716,"hpi":-0.1209,"btc":null,"eth":null,"dax":-0.4737,"ftse":-0.4235,"sx5e":-0.5042,"n225":-0.5398,"kospi":-0.5406,"twii":-0.5789,"sse":-0.6669,"hsi":-0.6077,"sensex":-0.574}},{"lab":"2010","start":"2010-04-23","end":"2010-07-02","r":{"ndx":-0.1591,"spx":-0.1599,"smh":-0.1533,"ust":0.1086,"gold":0.0471,"reit":-0.139,"hpi":0.0149,"btc":null,"eth":null,"dax":-0.068,"ftse":-0.1547,"sx5e":-0.1356,"n225":-0.1567,"kospi":-0.0375,"twii":-0.0842,"sse":-0.2013,"hsi":-0.063,"sensex":-0.0132}},{"lab":"2011","start":"2011-07-22","end":"2011-08-19","r":{"ndx":-0.1611,"spx":-0.1647,"smh":-0.1906,"ust":0.1429,"gold":0.1546,"reit":-0.1571,"hpi":null,"btc":null,"eth":null,"dax":-0.252,"ftse":-0.1507,"sx5e":-0.2213,"n225":-0.1394,"kospi":-0.1964,"twii":-0.1623,"sse":-0.0853,"hsi":-0.1357,"sensex":-0.1378}},{"lab":"2015–2016","start":"2015-11-03","end":"2016-02-09","r":{"ndx":-0.1634,"spx":-0.1221,"smh":-0.1551,"ust":0.0883,"gold":0.0758,"reit":-0.1227,"hpi":0.0008,"btc":-0.0679,"eth":null,"dax":-0.1892,"ftse":-0.1177,"sx5e":-0.2051,"n225":-0.139,"kospi":-0.0638,"twii":-0.0746,"sse":-0.1668,"hsi":-0.1453,"sensex":-0.0966}},{"lab":"2018","start":"2018-08-29","end":"2018-12-24","r":{"ndx":-0.2299,"spx":-0.1932,"smh":-0.2616,"ust":0.0132,"gold":0.0583,"reit":-0.1342,"hpi":-0.0031,"btc":-0.4212,"eth":-0.5153,"dax":-0.1535,"ftse":-0.116,"sx5e":-0.1318,"n225":-0.1174,"kospi":-0.11,"twii":-0.1315,"sse":-0.0875,"hsi":-0.0973,"sensex":-0.084}},{"lab":"2020","start":"2020-02-19","end":"2020-03-20","r":{"ndx":-0.2803,"spx":-0.3193,"smh":-0.3362,"ust":0.0739,"gold":-0.0768,"reit":-0.3843,"hpi":null,"btc":-0.3565,"eth":-0.489,"dax":-0.3525,"ftse":-0.3039,"sx5e":-0.3407,"n225":-0.2926,"kospi":-0.2914,"twii":-0.2147,"sse":-0.0772,"hsi":-0.1754,"sensex":-0.276}},{"lab":"2021–2022","start":"2021-11-19","end":"2022-12-28","r":{"ndx":-0.3556,"spx":-0.1947,"smh":-0.368,"ust":-0.2965,"gold":-0.0193,"reit":-0.2443,"hpi":0.0661,"btc":-0.7152,"eth":-0.7232,"dax":-0.1383,"ftse":0.0379,"sx5e":-0.1257,"n225":-0.1145,"kospi":-0.2324,"twii":-0.2046,"sse":-0.1328,"hsi":-0.2056,"sensex":0.0214}},{"lab":"2025","start":"2025-02-19","end":"2025-04-08","r":{"ndx":-0.2293,"spx":-0.189,"smh":-0.3007,"ust":0.0105,"gold":0.0488,"reit":-0.1234,"hpi":0.0146,"btc":-0.2107,"eth":-0.4578,"dax":-0.096,"ftse":-0.0921,"sx5e":-0.1259,"n225":-0.1571,"kospi":-0.1263,"twii":-0.2179,"sse":-0.0615,"hsi":-0.1228,"sensex":-0.0225}},{"lab":"2026 这一波","start":"2026-10-06","end":"2026-11-17","now":true,"r":{"ndx":-0.1352,"spx":-0.0612,"smh":-0.2726,"ust":0.0297,"gold":-0.0668,"reit":0.0543,"hpi":null,"btc":-0.2415,"eth":-0.3242,"dax":0.0234,"ftse":0.0141,"sx5e":-0.0096,"n225":-0.1673,"kospi":-0.2842,"twii":-0.1953,"sse":-0.067,"hsi":-0.0318,"sensex":0.1295}}],"smhWave":{"lab":"半导体这一波","start":"2026-06-22","end":"2026-11-17","r":{"ndx":-0.1102,"spx":-0.0177,"smh":-0.3122,"ust":-0.0511,"gold":-0.0687,"reit":-0.0116,"hpi":null,"btc":0.0147,"eth":0.0559,"dax":0.036,"ftse":0.0241,"sx5e":-0.0157,"n225":-0.1865,"kospi":-0.4549,"twii":-0.1602,"sse":-0.139,"hsi":-0.011,"sensex":0.0705}},"summary":{"ndx":{"n":20,"median":-0.1837,"down":20,"rel":0.0},"spx":{"n":20,"median":-0.1623,"down":20,"rel":0.0869},"smh":{"n":14,"median":-0.2874,"down":14,"rel":-0.0335},"ust":{"n":20,"median":0.0251,"down":7,"rel":0.2414},"gold":{"n":20,"median":0.0287,"down":7,"rel":0.2803},"reit":{"n":10,"median":-0.1366,"down":9,"rel":0.0682},"hpi":{"n":16,"median":0.0125,"down":3,"rel":0.2123},"btc":{"n":5,"median":-0.3565,"down":5,"rel":-0.0762},"eth":{"n":4,"median":-0.5021,"down":4,"rel":-0.257},"dax":{"n":18,"median":-0.1262,"down":15,"rel":0.0893},"ftse":{"n":20,"median":-0.1162,"down":16,"rel":0.1356},"sx5e":{"n":8,"median":-0.1704,"down":8,"rel":0.0282},"n225":{"n":20,"median":-0.1402,"down":15,"rel":0.0761},"kospi":{"n":14,"median":-0.1452,"down":14,"rel":0.0928},"twii":{"n":13,"median":-0.1438,"down":13,"rel":0.0888},"sse":{"n":13,"median":-0.0875,"down":11,"rel":0.1678},"hsi":{"n":19,"median":-0.1228,"down":17,"rel":0.1049},"sensex":{"n":13,"median":-0.0966,"down":11,"rel":0.0887}},"asiaNext":{"n225":-0.0596,"kospi":-0.0602,"twii":-0.0451,"sse":-0.011,"hsi":-0.0127,"sensex":0.0217}}</script>
+<script>
+(() => {
+  const D = JSON.parse(document.getElementById('data').textContent);
+  const NS = 'http://www.w3.org/2000/svg';
+  const pct = (v, dg = 0) => v == null ? '—' : ((v > 0 ? '+' : '') + (v * 100).toFixed(dg) + '%').replace('-', '−');
+  const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (parent) parent.appendChild(e); return e; };
+  const txt = (parent, x, y, s, attrs = {}) => { const t = el('text', { x, y, ...attrs }, parent); t.textContent = s; t.style.pointerEvents = 'none'; return t; };
+  const label = k => D.assets.find(a => a.key === k).label;
+  const group = k => D.assets.find(a => a.key === k).group;
+
+  function hbars(hostId, rows, opts = {}) {
+    const host = document.getElementById(hostId);
+    host.innerHTML = '';
+    const W = Math.max(host.clientWidth, 280), small = W < 560;
+    const rowH = 26, labW = small ? 96 : 128, rightW = opts.rightW || (small ? 60 : 84);
+    const H = rows.length * rowH + 30;
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img' }, host);
+    const tip = document.createElement('div'); tip.className = 'tip'; host.appendChild(tip);
+    const vals = rows.map(r => r.v).filter(v => v != null);
+    const span = Math.max(...vals.map(Math.abs), 0.01);
+    const lo = Math.min(0, ...vals) - (Math.min(...vals) < 0 ? span * (small ? 0.62 : 0.16) : 0), hi = Math.max(0, ...vals) + (Math.max(...vals) > 0 ? span * (small ? 0.62 : 0.16) : 0);
+    const x0 = labW + 8, x1 = W - rightW;
+    const X = v => x0 + (v - lo) / (hi - lo || 1) * (x1 - x0);
+    const g = el('g', {}, svg), grid = el('g', { class: 'grid' }, g);
+    const step = ((hi - lo) > 0.8 ? 0.2 : (hi - lo) > 0.4 ? 0.1 : 0.05) * (small ? 2 : 1);
+    const first = Math.ceil(lo / step), last = Math.floor(hi / step);
+    for (let k = first; k <= last; k++) {
+      const v = k * step;
+      el('line', { x1: X(v), x2: X(v), y1: 4, y2: H - 22 }, grid);
+      txt(g, X(v), H - 8, k === 0 ? '0' : pct(v), { 'text-anchor': 'middle' });
+    }
+    el('line', { x1: X(0), x2: X(0), y1: 4, y2: H - 22 }, g).style.stroke = 'var(--axis)';
+    rows.forEach((r, k) => {
+      const y = 6 + k * rowH, bh = rowH - 10;
+      txt(g, labW, y + bh / 2 + 4, r.label, { 'text-anchor': 'end', class: r.hl ? 'lbl' : 'lbl2' });
+      if (r.v == null) { txt(g, X(0) + 4, y + bh / 2 + 4, '无数据', {}); return; }
+      const xa = Math.min(X(0), X(r.v)), w = Math.max(Math.abs(X(r.v) - X(0)), 1.5);
+      const rect = el('rect', { class: r.v >= 0 ? 'hbar-pos' : 'hbar-neg', x: xa, y, width: w, height: bh, rx: 3 }, g);
+      txt(g, r.v >= 0 ? X(r.v) + 6 : X(r.v) - 6, y + bh / 2 + 4, pct(r.v), { 'text-anchor': r.v >= 0 ? 'start' : 'end', class: 'lbl' });
+      if (r.note) txt(g, W - 4, y + bh / 2 + 4, r.note, { 'text-anchor': 'end' });
+      const hit = el('rect', { x: 0, y: y - 4, width: W, height: rowH, fill: 'transparent' }, g);
+      hit.addEventListener('pointerenter', () => {
+        rect.classList.add('hbar-on');
+        tip.innerHTML = `<b>${r.label}</b><div class="m">${group(r.key)}</div><div>${opts.tipLabel || '涨跌'}：${pct(r.v, 1)}</div>${r.tip || ''}`;
+        tip.style.display = 'block';
+        const rr = svg.getBoundingClientRect(), sx = X(r.v) * rr.width / W, tw = tip.offsetWidth;
+        tip.style.left = Math.min(Math.max(0, sx + 10), rr.width - tw) + 'px';
+        tip.style.top = Math.max(0, (y - 30) * rr.height / H) + 'px';
+      });
+      hit.addEventListener('pointerleave', () => { rect.classList.remove('hbar-on'); tip.style.display = 'none'; });
+    });
+  }
+
+  const WAVES = [
+    { label: '纳指这一波（10/06 起）', ep: D.episodes[D.episodes.length - 1] },
+    { label: '半导体这一波（6/22 起）', ep: D.smhWave },
+  ];
+  let wave = 0;
+  function drawWave() {
+    const ep = WAVES[wave].ep;
+    document.getElementById('waveLead').textContent = `${ep.start} 到 ${ep.end}，按涨跌从低到高排列。美国房价是月度数据、有滞后，这一波还没有数据，所以不列出。`;
+    const rows = D.assets.filter(a => a.key !== 'hpi').map(a => ({ key: a.key, label: a.label, v: ep.r[a.key], hl: ['ndx', 'spx', 'smh'].includes(a.key) }))
+      .sort((a, b) => (a.v ?? 9) - (b.v ?? 9));
+    hbars('waveChart', rows, { rightW: 20 });
+  }
+  function drawMed() {
+    const rows = D.assets.map(a => {
+      const s = D.summary[a.key];
+      return { key: a.key, label: a.label, v: s.median, hl: ['ndx', 'spx', 'smh'].includes(a.key), note: s.n ? `${s.down}/${s.n} 次跌` : '',
+               tip: s.n ? `<div class="m">${s.n} 次有数据，其中 ${s.down} 次下跌${a.key !== 'ndx' && s.rel != null ? `；相对纳指中位数 ${pct(s.rel)}` : ''}</div>` : '' };
+    }).sort((a, b) => (a.v ?? 9) - (b.v ?? 9));
+    hbars('medChart', rows, { tipLabel: '区间涨跌中位数' });
+  }
+  function cell(v) {
+    if (v == null) return '<td class="c" style="color:var(--muted)">—</td>';
+    const a = Math.min(Math.abs(v) / 0.6, 1) * 0.55 + 0.06;
+    return `<td class="c" style="background:rgba(${v >= 0 ? 'var(--pos-cell)' : 'var(--neg-cell)'},${a.toFixed(2)})">${pct(v)}</td>`;
+  }
+  function drawMatrix() {
+    const A = D.assets;
+    const groups = []; A.forEach(a => { const last = groups[groups.length - 1]; if (last && last.g === a.group) last.n++; else groups.push({ g: a.group, n: 1 }); });
+    const head = `<thead><tr class="grp"><th></th>${groups.map(g => `<th colspan="${g.n}">${g.g}</th>`).join('')}</tr>
+      <tr><th>纳指大跌区间</th>${A.map(a => `<th>${a.label}${a.monthly ? '*' : ''}</th>`).join('')}</tr></thead>`;
+    const rows = D.episodes.map(e => `<tr class="${e.now ? 'now' : ''}"><td title="${e.start} → ${e.end}">${e.lab}<div class="sub" style="font-weight:400">${e.start.slice(0, 7)} → ${e.end.slice(0, 7)}</div></td>${A.map(a => cell(e.r[a.key])).join('')}</tr>`).join('');
+    const med = `<tr class="sum"><td>历次中位数</td>${A.map(a => cell(D.summary[a.key].median)).join('')}</tr>`;
+    const cnt = `<tr class="cnt"><td>跟着跌 / 有数据</td>${A.map(a => `<td>${D.summary[a.key].n ? D.summary[a.key].down + '/' + D.summary[a.key].n : '—'}</td>`).join('')}</tr>`;
+    document.getElementById('matrix').innerHTML = head + '<tbody>' + rows + med + cnt + '</tbody>' +
+      `<caption style="caption-side:bottom;text-align:left;color:var(--muted);font-size:12px;padding-top:6px">* 黄金 2000 年以前、美国房价全程为月度数据。中位数不含“2026 这一波”。</caption>`;
+  }
+
+  const seg = document.getElementById('waveSeg');
+  WAVES.forEach((w, k) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = w.label; b.setAttribute('aria-pressed', k === wave);
+    b.addEventListener('click', () => { wave = k; [...seg.children].forEach((c, j) => c.setAttribute('aria-pressed', j === k)); drawWave(); });
+    seg.appendChild(b);
+  });
+  const drawAll = () => { drawWave(); drawMed(); };
+  drawAll(); drawMatrix();
+  let lastW = document.body.clientWidth, t;
+  new ResizeObserver(() => { if (Math.abs(document.body.clientWidth - lastW) < 4) return; lastW = document.body.clientWidth; clearTimeout(t); t = setTimeout(drawAll, 120); }).observe(document.body);
+})();
+</script>
+</body>
+</html>

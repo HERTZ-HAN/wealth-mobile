@@ -1,0 +1,53 @@
+{
+  "schema": "wealth-mobile-vault.v1",
+  "ownerLabel": "个人完整账户",
+  "updatedAt": "2026-12-18T13:30:00.000Z",
+  "_说明": "请复制本文件为 personal-vault.local.json 后填写你的真实数据（.gitignore 已严格禁止该文件进入 Git）。填好后运行 node tools/vault-cli.mjs encrypt 生成加密密文 public/data/vault.enc.json。",
+  "financingV32": {
+    "symbol": "QQQ",
+    "positions": {
+      "QQQ": { "status": "flat", "cap": 0 },
+      "513100": { "status": "flat", "cap": 0 },
+      "159941": { "status": "flat", "cap": 0 },
+      "159696": { "status": "flat", "cap": 0 },
+      "513390": { "status": "flat", "cap": 0 }
+    },
+    "history": []
+  },
+  "semiProfile": {
+    "schemaVersion": 2,
+    "familyTotalWealth": 100000,
+    "totalEquity": 100000,
+    "smhValue": 15000,
+    "smhAvgCost": 500,
+    "targetWeight": 15,
+    "corridorHigh": 25,
+    "taxRegime": "hk_cn_20",
+    "ytdRealizedGain": 0,
+    "lastLossSellDate": "",
+    "useCustom": true
+  },
+  "qqqmStore": {
+    "version": 4,
+    "activeBookId": "b_main",
+    "bookOrder": ["b_main"],
+    "books": {
+      "b_main": {
+        "id": "b_main",
+        "name": "主账本 · 美元 QQQM",
+        "market": "qqqm_usd",
+        "etfCode": "QQQM",
+        "amount": 20000,
+        "rfRate": null,
+        "quoteSource": "auto",
+        "customPrice": null,
+        "planStartDate": null,
+        "fills": [],
+        "updatedAt": 1
+      }
+    },
+    "deletedBookIds": [],
+    "ui": {}
+  },
+  "decisionJournal": []
+}

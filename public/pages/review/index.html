@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>美股大跌复盘</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --surface-2: #f3f2ee;
+  --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10);
+  --line-base: #a9a79f; --down: #e34948; --up: #2a78d6;
+  --neg-text: #c62f2f; --shade: rgba(227,73,72,0.09); --shade-now: rgba(227,73,72,0.18);
+  --z1: #b7d3f6; --z2: #5598e7; --z3: #e34948; --ref: #52514e;
+  --callout: #fff4ec; --callout-ink: #7a2e12;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321;
+    --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+    --line-base: #6f6e68; --down: #e66767; --up: #3987e5;
+    --neg-text: #ee7a7a; --shade: rgba(230,103,103,0.10); --shade-now: rgba(230,103,103,0.20);
+    --z1: #184f95; --z2: #3987e5; --z3: #e66767; --ref: #c3c2b7;
+    --callout: #2a201b; --callout-ink: #f3c3a8;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321;
+  --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+  --line-base: #6f6e68; --down: #e66767; --up: #3987e5;
+  --neg-text: #ee7a7a; --shade: rgba(230,103,103,0.10); --shade-now: rgba(230,103,103,0.20);
+  --z1: #184f95; --z2: #3987e5; --z3: #e66767; --ref: #c3c2b7;
+  --callout: #2a201b; --callout-ink: #f3c3a8;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--ink); font: 15px/1.7 system-ui, -apple-system, "PingFang SC", "Segoe UI", sans-serif; }
+.wrap { max-width: 1080px; margin: 0 auto; padding-block: 28px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1 { font-size: 28px; line-height: 1.3; margin: 0 0 6px; }
+h2 { font-size: 20px; margin: 0 0 4px; line-height: 1.4; }
+h3 { font-size: 15px; margin: 18px 0 4px; }
+.meta { color: var(--muted); font-size: 13px; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px; margin-top: 16px; }
+.lead { color: var(--ink-2); font-size: 14px; margin: 2px 0 14px; }
+.verdict { background: var(--callout); border: 0; }
+.verdict h2 { color: var(--callout-ink); font-size: 15px; letter-spacing: 0.04em; margin-bottom: 10px; }
+.verdict ol { margin: 0; padding-left: 0; list-style: none; counter-reset: v; }
+.verdict li { counter-increment: v; position: relative; padding-left: 34px; margin: 0 0 14px; font-size: 16px; line-height: 1.75; }
+.verdict li:last-child { margin-bottom: 0; }
+.verdict li::before { content: counter(v); position: absolute; left: 0; top: 2px; width: 22px; height: 22px; border-radius: 50%; background: var(--callout-ink); color: var(--callout); font-size: 13px; font-weight: 700; display: grid; place-items: center; }
+.verdict b { font-weight: 700; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 16px; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
+.kpi .k { color: var(--ink-2); font-size: 13px; }
+.kpi .v { font-size: 30px; font-weight: 700; line-height: 1.2; margin: 4px 0 6px; }
+.kpi .v.neg { color: var(--neg-text); }
+.kpi .s { color: var(--ink-2); font-size: 12.5px; line-height: 1.6; }
+.buckets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px; }
+.bucket { background: var(--surface-2); border-radius: 12px; padding: 14px 16px; }
+.bk-h { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+.bk-h em { font-style: normal; font-size: 12px; color: var(--ink-2); border: 1px solid var(--border); border-radius: 999px; padding: 0 8px; }
+.bk-n { font-size: 26px; font-weight: 700; margin-top: 2px; }
+.bk-y { color: var(--muted); font-size: 12.5px; }
+.bucket p { margin: 8px 0 0; font-size: 14px; color: var(--ink-2); }
+.bucket p b { color: var(--ink); }
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--ink-2); font-size: 12.5px; margin: 4px 0 8px; }
+.legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
+.legend i.box { width: 12px; height: 12px; border: 0; border-radius: 3px; }
+.tip { position: absolute; pointer-events: none; z-index: 5; display: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); padding: 8px 10px; font-size: 12.5px; line-height: 1.5; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tip .m { color: var(--ink-2); }
+.tip .tip-why { white-space: normal; max-width: min(280px, 70vw); margin-top: 2px; }
+.tip .tip-h { font-weight: 700; margin-bottom: 2px; }
+.tip .neg { color: var(--neg-text); }
+.tip .tip-sep { border-top: 1px solid var(--grid); margin: 6px 0; }
+svg text { font-family: inherit; fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+svg .lbl { fill: var(--ink); font-weight: 600; }
+svg .lbl2 { fill: var(--ink-2); }
+svg .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.grid line { stroke: var(--grid); stroke-width: 1; }
+.ln { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.ln-base { stroke: var(--line-base); }
+.ln-down { stroke: var(--down); stroke-width: 2; }
+.ln-up { stroke: var(--up); stroke-width: 2; }
+.ln-main { stroke: var(--up); }
+.ref { stroke: var(--ref); stroke-width: 1; stroke-dasharray: 4 3; }
+.ref-strong { stroke: var(--down); stroke-width: 1.5; }
+.band { fill: var(--shade); } .band-now { fill: var(--shade-now); }
+.dot-rec { fill: var(--surface); stroke: var(--up); stroke-width: 2; }
+.dot-now { fill: var(--down); stroke: var(--surface); stroke-width: 2; }
+.cross { stroke: var(--ink-2); stroke-width: 1; }
+.hb.z1 { fill: var(--z1); } .hb.z2 { fill: var(--z2); } .hb.z3 { fill: var(--z3); } .hb.on { opacity: 0.7; }
+.explain { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 6px 0 14px; }
+.explain .box { background: var(--surface-2); border-radius: 12px; padding: 14px 16px; font-size: 14px; }
+.explain .box p { margin: 0 0 8px; }
+.zones { list-style: none; margin: 0; padding: 0; }
+.zones li { display: grid; grid-template-columns: 14px 1fr; gap: 10px; align-items: start; margin: 0 0 8px; }
+.zones li:last-child { margin-bottom: 0; }
+.zones i { width: 12px; height: 12px; border-radius: 3px; margin-top: 6px; }
+.zones b { font-weight: 600; }
+.zones span { color: var(--ink-2); }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; background: var(--surface-2); padding: 3px; border-radius: 8px; margin: 2px 0 10px; }
+.seg button { border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+.histnote { color: var(--ink-2); font-size: 13px; margin-top: 6px; }
+.tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 12.5px; padding: 8px; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+td { padding: 9px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.neg { color: var(--neg-text); font-weight: 600; }
+td.strong { font-weight: 600; white-space: nowrap; }
+td.muted { color: var(--ink-2); }
+tr.ongoing td { background: var(--shade); }
+.bar { display: inline-block; height: 8px; background: var(--down); border-radius: 0 4px 4px 0; margin-right: 6px; vertical-align: middle; opacity: 0.85; }
+.ladder td:nth-child(2) { color: var(--ink-2); white-space: nowrap; }
+.callout-sm { background: var(--surface-2); border-radius: 10px; padding: 10px 14px; font-size: 14px; color: var(--ink-2); margin-top: 12px; }
+.callout-sm b { color: var(--ink); }
+.remember ol { margin: 6px 0 0; padding-left: 20px; }
+.remember li { margin: 6px 0; }
+details { margin-top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 22px; }
+summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
+details .note { color: var(--muted); font-size: 12.5px; line-height: 1.75; }
+details .note a { color: var(--ink-2); }
+details table { font-size: 12.5px; margin: 8px 0; }
+@media (max-width: 880px) {
+  .kpis { grid-template-columns: repeat(2, 1fr); }
+  .buckets, .explain { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+  h1 { font-size: 23px; }
+  .kpis { grid-template-columns: 1fr; }
+  section { padding: 18px 14px; }
+  .verdict li { font-size: 15px; }
+}
+</style>
+<style>
+.trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 16px; }
+.trio .kpi .v { font-size: 26px; }
+.trio .tag { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 0 9px; margin-top: 6px; }
+.tag.calm { color: var(--ink-2); background: var(--surface-2); }
+.tag.warn { color: #9a6100; background: rgba(250,178,25,0.18); }
+.tag.bear { color: var(--neg-text); background: var(--shade); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.card { display: block; text-decoration: none; color: inherit; background: var(--surface-2); border-radius: 12px; padding: 14px 16px; border: 1px solid transparent; }
+.card:hover { border-color: var(--border); background: var(--surface); }
+.card:focus-visible { outline: 2px solid var(--up); outline-offset: 2px; }
+.card h3 { margin: 0 0 4px; font-size: 15px; }
+.card p { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+.card .go { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--up); }
+.watch td:nth-child(1) { white-space: nowrap; font-weight: 600; }
+@media (max-width: 880px) { .trio { grid-template-columns: 1fr; } }
+</style>
+
+<style id="wm-subpage-bar-style">
+.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
+.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
+.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html,body{max-width:100vw;overflow-x:hidden}
+table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+</style>
+</head>
+<body>
+<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more">‹ 返回财富工作台</a><span class="wm-back-title">美股大跌复盘总览</span></div>
+<style>
+.sitenav { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--page); border-bottom: 1px solid var(--border); }
+.sitenav .in { max-width: 1080px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; padding-block: 8px; }
+.sitenav .brand { font-weight: 700; font-size: 14px; margin-right: 6px; color: var(--ink); white-space: nowrap; }
+.sitenav .links { display: flex; gap: 2px; overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.sitenav a { color: var(--ink-2); text-decoration: none; font-size: 13.5px; padding: 5px 10px; border-radius: 7px; white-space: nowrap; }
+.sitenav a:hover { background: var(--surface-2); color: var(--ink); }
+.sitenav a[aria-current="page"] { background: var(--ink); color: var(--page); font-weight: 600; }
+.sitenav a:focus-visible { outline: 2px solid var(--up); outline-offset: 1px; }
+.ctrl { top: calc(env(safe-area-inset-top, 0px) + 46px) !important; }
+</style><nav class="sitenav" aria-label="站内导航"><div class="in"><span class="brand">美股大跌复盘</span><div class="links"><a href="index.html" aria-current="page">总览</a><a href="ndx.html">纳指 100</a><a href="spx.html">标普 500</a><a href="smh.html">半导体 SMH</a><a href="extreme.html">极端大跌</a><a href="cross.html">跨资产</a></div></div></nav>
+<div class="wrap">
+  <h1>11 月 5 日美股大跌复盘</h1>
+  <div class="meta">纳指 100、标普 500、半导体 SMH 的大跌复盘、极端大跌研究与跨资产对比 · 数据截至 2026-11-17 收盘 · 历史统计与公开信息整理，不构成投资建议</div>
+
+  <div class="trio">
+    <div class="kpi"><div class="k">半导体 SMH</div><div class="v neg">−11.2%</div>
+      <div class="s">单日跌幅是 32 年里第 2 大；11/06 反弹 +3.6%；距 6/22 高点 −31.2%（最深 −33.1%）</div></div>
+    <div class="kpi"><div class="k">纳指 100</div><div class="v neg">−6.4%</div>
+      <div class="s">2020 年 3 月以来最大单日跌幅；11/06 反弹 +1.4%；距 10-06 高点 −13.5%（最深 −14.7%）；VXN 25 → 38 → 34</div></div>
+    <div class="kpi"><div class="k">标普 500</div><div class="v neg">−4.4%</div>
+      <div class="s">2025 年 4 月以来最大单日跌幅；11/06 小涨 +0.3%；距高点只有 −6.1%；VIX 17 → 28 → 25</div></div>
+  </div>
+
+  <section class="verdict">
+    <h2>回撤与修复</h2>
+    <ol>
+      <li><b>先区分事件日跌幅和最新回撤。</b>11 月 5 日，SMH、纳指 100 和标普 500 分别下跌 −11.2%、−6.4%、−4.4%。截至 2026-11-17 收盘，三个标的距本轮各自高点 −31.2%、−13.5%、−6.1%。</li>
+      <li><b>看反弹能否延续。</b>在历史极端大跌样本中，SMH、纳指和标普分别有 9/13、10/20、23/29 的事件在一年后上涨。短期反弹也出现在危机样本里，单日回升只能说明当日价格变化。</li>
+      <li><b>不同资产的缓冲会随行情变化。</b>国债和黄金在历次纳指大跌中的收益中位数为 +3%、+3%。加息时期的国债表现和其它资产的同期回报可查<a href="cross.html">跨资产明细</a>。</li>
+    </ol>
+  </section>
+
+  <section id="progress">
+    <h2>事件后的公开进展</h2>
+    <div class="tablewrap"><table class="watch">
+      <thead><tr><th>日期（美东）</th><th>进展</th><th>已公布结果</th></tr></thead>
+      <tbody>
+        <tr><td>11/10</td><td>美国 10 月 CPI</td><td>季调环比 +0.4%，9 月为 +0.6%。核心 CPI 环比 +0.3%。<a href="https://www.bls.gov/news.release/archives/cpi_11102026.htm" target="_blank" rel="noopener">美国劳工统计局</a></td></tr>
+        <tr><td>11/10</td><td>CoreWeave 三季报</td><td>公司上调 2026 年营收指引至 130 亿–133 亿美元。<a href="https://investors.coreweave.com/news/news-details/2026/CoreWeave-Reports-Strong-Third-Quarter-2026-Results/" target="_blank" rel="noopener">公司公告</a></td></tr>
+        <tr><td>11/17</td><td>NVIDIA 三季报</td><td>数据中心营收 1,076 亿美元，第四财季总营收指引约 1,300 亿美元。<a href="https://investor.nvidia.com/news/press-release-details/2026/NVIDIA-Announces-Financial-Results-for-Third-Quarter-Fiscal-2027/" target="_blank" rel="noopener">公司公告</a></td></tr>
+        <tr><td>12/08–09</td><td>美联储议息会议</td><td>日程已公布。关注 12 月 9 日的决议和经济预测。<a href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" target="_blank" rel="noopener">美联储会议日历</a></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>详细内容</h2>
+    <div class="cards">
+      <a class="card" href="ndx.html"><h3>纳指 100 大跌复盘</h3><p>41 年里 20 次跌超 15%，各用多久涨回；平时一天涨跌多少算正常；恐慌指数 VXN。</p><div class="go">打开 →</div></a>
+      <a class="card" href="spx.html"><h3>标普 500 大跌复盘</h3><p>77 年里 19 次跌超 15%，从 1957 年衰退到 2025 年关税冲击；VIX 恐慌指数。</p><div class="go">打开 →</div></a>
+      <a class="card" href="smh.html"><h3>半导体 SMH 大跌复盘</h3><p>32 年里 11 次跌超 20%（早年用 SOX 补充），SMH 平时的波动和最近的颠簸程度。</p><div class="go">打开 →</div></a>
+      <a class="card" href="extreme.html"><h3>极端大跌之后</h3><p>历次单日暴跌之后 1 年怎么走、还会再跌多少；恐慌型和危机型的区别，这次像哪种，各方观点。</p><div class="go">打开 →</div></a>
+      <a class="card" href="cross.html"><h3>跨资产对比</h3><p>纳指每次大跌时，国债、黄金、房产、加密货币和 9 个海外股市各涨跌了多少，这一波又怎样。</p><div class="go">打开 →</div></a>
+    </div>
+  </section>
+
+  <section class="note" style="color:var(--muted);font-size:12.5px">
+    <p style="margin:0">数据来自 Yahoo Finance、Cboe、FRED 等公开来源，股票指数为价格涨跌、不含分红。样本量小，历史统计误差很大；这里的判断基于历史规律和公开信息，不是对未来走势的预测，也不构成任何投资建议。</p>
+  </section>
+</div>
+</body>
+</html>

@@ -1,0 +1,1113 @@
+/* ==========================================================================
+ * 财富手机APP · Private Banking × Swiss Quant Terminal 移动端原生体验样式层
+ * 适配：iPhone Safari / iOS Standalone PWA · 华为 HarmonyOS / Android PWA
+ * ========================================================================== */
+
+:root {
+  --wm-bg: #f3f5f7;
+  --wm-surface: #ffffff;
+  --wm-surface-2: #f8fafb;
+  --wm-glass: rgba(255, 255, 255, 0.84);
+  --wm-glass-strong: rgba(255, 255, 255, 0.94);
+  --wm-ink: #0f1722;
+  --wm-ink-2: #334155;
+  --wm-muted: #64748b;
+  --wm-line: rgba(15, 23, 34, 0.09);
+  --wm-brand: #0c5f63;
+  --wm-brand-soft: rgba(12, 95, 99, 0.11);
+  --wm-jade: #0d9488;
+  --wm-gold: #b87e1b;
+  --wm-gold-soft: rgba(184, 126, 27, 0.13);
+  --wm-danger: #c83232;
+  --wm-danger-soft: rgba(200, 50, 50, 0.11);
+  --wm-safe-top: env(safe-area-inset-top, 0px);
+  --wm-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --wm-topbar-h: 54px;
+  --wm-tabbar-h: 62px;
+  --wm-font-sans: "HarmonyOS Sans SC", "PingFang SC", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Noto Sans CJK SC", sans-serif;
+  --wm-shadow-sm: 0 1px 2px rgba(15, 23, 34, 0.04), 0 6px 18px rgba(15, 23, 34, 0.04);
+  --wm-shadow-lg: 0 -8px 36px rgba(15, 23, 34, 0.18);
+}
+
+[data-theme="dark"] {
+  --wm-bg: #080d12;
+  --wm-surface: #111822;
+  --wm-surface-2: #161f2b;
+  --wm-glass: rgba(14, 20, 29, 0.86);
+  --wm-glass-strong: rgba(17, 24, 34, 0.96);
+  --wm-ink: #f1f5f9;
+  --wm-ink-2: #cbd5e1;
+  --wm-muted: #8b9bb0;
+  --wm-line: rgba(148, 163, 184, 0.15);
+  --wm-brand: #2dd4bf;
+  --wm-brand-soft: rgba(45, 212, 191, 0.14);
+  --wm-jade: #14b8a6;
+  --wm-gold: #eab308;
+  --wm-gold-soft: rgba(234, 179, 8, 0.15);
+  --wm-danger: #f87171;
+  --wm-danger-soft: rgba(248, 113, 113, 0.14);
+  --wm-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --wm-shadow-lg: 0 -10px 42px rgba(0, 0, 0, 0.52);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  scroll-behavior: smooth;
+  overscroll-behavior-y: contain;
+}
+
+body.wm-mobile-app {
+  font-family: var(--wm-font-sans) !important;
+  background: var(--wm-bg) !important;
+  color: var(--wm-ink);
+  margin: 0;
+  padding-top: calc(var(--wm-topbar-h) + var(--wm-safe-top));
+  padding-bottom: calc(var(--wm-tabbar-h) + var(--wm-safe-bottom) + 22px);
+  overflow-x: hidden;
+  min-height: 100dvh;
+}
+
+/* 防止 iOS Safari 聚焦输入框时触发页面放大 */
+body.wm-mobile-app input,
+body.wm-mobile-app select,
+body.wm-mobile-app textarea {
+  font-size: 16px;
+}
+
+/* 隐藏原桌面端冗余顶部、中间重复 Tab 栏与仅限 Mac 18766 的桌面哨兵按钮 */
+body.wm-mobile-app .topbar,
+body.wm-mobile-app .workspace-tabs-bar,
+body.wm-mobile-app #semi-jump-alerts-btn {
+  display: none !important;
+}
+
+/* ==========================================================================
+ * 1. 手机端原生顶部 App Bar
+ * ========================================================================== */
+.wm-appbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 900;
+  padding-top: var(--wm-safe-top);
+  background: var(--wm-glass);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--wm-line);
+}
+
+.wm-appbar-inner {
+  height: var(--wm-topbar-h);
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wm-appbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.wm-appbar-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #0b262a 0%, #0f4c50 100%);
+  border: 1px solid rgba(223, 186, 105, 0.55);
+  color: #f3d792;
+  font-weight: 700;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(11, 38, 42, 0.22);
+}
+
+.wm-appbar-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wm-appbar-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--wm-ink);
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wm-appbar-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--wm-muted);
+  line-height: 1.25;
+  margin-top: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wm-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--wm-jade);
+  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.22);
+  flex-shrink: 0;
+}
+
+.wm-live-dot.is-stale {
+  background: var(--wm-gold);
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.22);
+}
+
+.wm-appbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* 隐私权限锁按钮（未解锁为极简小锁图标，解锁后亮起翡翠琥珀「完整版」胶囊） */
+.wm-vault-pill {
+  height: 34px;
+  min-width: 34px;
+  padding: 0 9px;
+  border-radius: 10px;
+  border: 1px solid var(--wm-line);
+  background: var(--wm-surface-2);
+  color: var(--wm-muted);
+  font-size: 12.5px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wm-vault-pill:not(.is-unlocked) #wm-vault-pill-text:empty {
+  display: none;
+}
+
+.wm-vault-pill:active {
+  transform: scale(0.96);
+}
+
+.wm-vault-pill.is-unlocked {
+  border-radius: 999px;
+  padding: 0 11px;
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.15) 0%, rgba(184, 126, 27, 0.16) 100%);
+  border-color: rgba(13, 148, 136, 0.45);
+  color: var(--wm-brand);
+}
+
+.wm-vault-pill svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.wm-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--wm-line);
+  background: var(--wm-surface-2);
+  color: var(--wm-ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.14s ease, background 0.18s ease;
+}
+
+.wm-icon-btn:active {
+  transform: scale(0.94);
+}
+
+.wm-icon-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* ==========================================================================
+ * 2. 隐私模式身份条（位于内容流顶部，透明版 vs 完整版清晰可见）
+ * ========================================================================== */
+.wm-mode-strip {
+  max-width: 960px;
+  margin: 10px auto 6px;
+  padding: 0 12px;
+}
+
+.wm-mode-strip-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: var(--wm-surface);
+  border: 1px solid var(--wm-line);
+  box-shadow: var(--wm-shadow-sm);
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.wm-mode-strip-card.is-unlocked {
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.08) 0%, rgba(184, 126, 27, 0.06) 100%);
+  border-color: rgba(13, 148, 136, 0.36);
+}
+
+.wm-mode-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.wm-mode-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--wm-surface-2);
+  color: var(--wm-muted);
+  flex-shrink: 0;
+}
+
+.wm-mode-strip-card.is-unlocked .wm-mode-badge {
+  background: var(--wm-brand-soft);
+  color: var(--wm-brand);
+}
+
+.wm-mode-copy {
+  min-width: 0;
+}
+
+.wm-mode-copy strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--wm-ink);
+  line-height: 1.25;
+}
+
+.wm-mode-copy span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--wm-muted);
+  line-height: 1.35;
+  margin-top: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wm-mode-cta {
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--wm-brand);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wm-mode-strip-card.is-unlocked .wm-mode-cta {
+  background: transparent;
+  border: 1px solid var(--wm-line);
+  color: var(--wm-ink-2);
+}
+
+/* 微信内置浏览器提示条 */
+.wm-wechat-tip {
+  max-width: 960px;
+  margin: 8px auto 0;
+  padding: 0 12px;
+}
+
+.wm-wechat-tip-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--wm-gold-soft);
+  border: 1px solid rgba(184, 126, 27, 0.3);
+  color: var(--wm-ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* ==========================================================================
+ * 3. 「市场」Tab 二级原生分段控制器
+ * ========================================================================== */
+.wm-market-subnav {
+  max-width: 960px;
+  margin: 6px auto 10px;
+  padding: 0 12px;
+}
+
+.wm-seg-control {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 13px;
+  background: var(--wm-surface);
+  border: 1px solid var(--wm-line);
+  box-shadow: var(--wm-shadow-sm);
+}
+
+.wm-seg-btn {
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--wm-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.wm-seg-btn.is-active {
+  background: var(--wm-brand);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(12, 95, 99, 0.25);
+}
+
+/* ==========================================================================
+ * 4. 底部 5 槽固定原生 Tab 导航栏（适配 iOS 小黑条与华为手势条）
+ * ========================================================================== */
+.wm-tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 900;
+  padding-bottom: var(--wm-safe-bottom);
+  background: var(--wm-glass-strong);
+  backdrop-filter: saturate(190%) blur(22px);
+  -webkit-backdrop-filter: saturate(190%) blur(22px);
+  border-top: 1px solid var(--wm-line);
+}
+
+.wm-tabbar-inner {
+  max-width: 720px;
+  height: var(--wm-tabbar-h);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+  padding: 0 4px;
+}
+
+.wm-tab-btn {
+  position: relative;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--wm-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 2px;
+  cursor: pointer;
+  transition: color 0.16s ease, transform 0.12s ease;
+}
+
+.wm-tab-btn:active {
+  transform: scale(0.93);
+}
+
+.wm-tab-btn svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.85;
+}
+
+.wm-tab-btn span {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.wm-tab-btn.is-active {
+  color: var(--wm-brand);
+}
+
+.wm-tab-btn.is-active::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 28px;
+  height: 3px;
+  border-radius: 0 0 99px 99px;
+  background: var(--wm-brand);
+}
+
+/* ==========================================================================
+ * 5. 主内容区手机端精细重构（覆盖原桌面宽布局，消灭横向溢出）
+ * ========================================================================== */
+body.wm-mobile-app main.shell.v2-dashboard {
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 4px 12px 18px !important;
+  box-sizing: border-box;
+}
+
+body.wm-mobile-app .workbench-heading {
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+body.wm-mobile-app .workbench-title-row h1 {
+  font-size: 20px !important;
+  line-height: 1.25;
+}
+
+body.wm-mobile-app .workbench-heading-actions {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+body.wm-mobile-app .manual-refresh-btn {
+  min-height: 36px;
+}
+
+body.wm-mobile-app .workbench-freshness {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+}
+
+body.wm-mobile-app .workbench-freshness > div {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: baseline !important;
+  justify-content: space-between !important;
+  gap: 10px !important;
+  width: 100% !important;
+  min-width: 0;
+  padding: 0 0 7px 0 !important;
+  margin: 0 !important;
+  border-bottom: 1px dashed var(--wm-line);
+}
+
+body.wm-mobile-app .workbench-freshness > div:last-child {
+  padding-bottom: 0 !important;
+  border-bottom: 0;
+}
+
+body.wm-mobile-app .workbench-freshness dt {
+  font-size: 12px !important;
+  color: var(--wm-muted) !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+  text-align: left !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+body.wm-mobile-app .workbench-freshness dd {
+  margin: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-end !important;
+  text-align: right !important;
+  min-width: 0;
+}
+
+body.wm-mobile-app .workbench-freshness time {
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+body.wm-mobile-app .workbench-freshness small {
+  font-size: 11px !important;
+  color: var(--wm-muted) !important;
+}
+
+body.wm-mobile-app .round-instrument select {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--wm-line);
+  background: var(--wm-surface-2);
+  color: var(--wm-ink);
+  font-weight: 600;
+}
+
+body.wm-mobile-app .cross-market-strip {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  body.wm-mobile-app .bento-command-grid,
+  body.wm-mobile-app .round-diagnostics-row,
+  body.wm-mobile-app .round-evidence-grid,
+  body.wm-mobile-app .round-macro-grid,
+  body.wm-mobile-app .v2-summary,
+  body.wm-mobile-app .v2-interpretation,
+  body.wm-mobile-app .console-list {
+    grid-template-columns: 1fr !important;
+  }
+
+  body.wm-mobile-app .home-semi-pulse {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+    padding: 13px !important;
+  }
+
+  body.wm-mobile-app .home-semi-pulse-left {
+    flex-wrap: wrap !important;
+  }
+
+  body.wm-mobile-app .home-semi-pulse-metrics {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 6px 10px !important;
+    font-size: 12px !important;
+  }
+
+  body.wm-mobile-app .home-semi-pulse-cta {
+    align-self: flex-start;
+  }
+
+  body.wm-mobile-app .group {
+    margin-top: 10px !important;
+  }
+
+  body.wm-mobile-app .group-header {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 8px !important;
+  }
+
+  body.wm-mobile-app .group-header h2 {
+    font-size: 18px !important;
+    line-height: 1.3 !important;
+  }
+
+  body.wm-mobile-app .v2-switch-bar,
+  body.wm-mobile-app .v2-history-controls {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+  }
+
+  body.wm-mobile-app .v2-ranges {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    flex-wrap: nowrap !important;
+    padding-bottom: 2px;
+  }
+
+  body.wm-mobile-app .semi-plan-kpis,
+  body.wm-mobile-app .semi-form.is-grid-3 {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* 表格移动端横向顺滑滚动保护 */
+body.wm-mobile-app table {
+  max-width: 100%;
+}
+
+body.wm-mobile-app .strategy-matrix-wrap,
+body.wm-mobile-app .etf-watch,
+body.wm-mobile-app .v2-research,
+body.wm-mobile-app .v3-account-backtest {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 按钮与可点击控件触控热区保护 */
+body.wm-mobile-app .round-button,
+body.wm-mobile-app .round-journal-action-btn,
+body.wm-mobile-app .strategy-link-btn {
+  min-height: 40px;
+}
+
+/* 「更多」视图顶部的隐私保险箱专属管理卡片 */
+.wm-more-vault-card {
+  margin-bottom: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #0d262b 0%, #103a3f 56%, #0c1922 100%);
+  color: #f1f5f9;
+  border: 1px solid rgba(94, 234, 212, 0.24);
+  box-shadow: 0 10px 28px rgba(11, 25, 32, 0.2);
+}
+
+.wm-more-vault-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wm-more-vault-card h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.wm-more-vault-card p {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: rgba(241, 245, 249, 0.78);
+}
+
+.wm-more-vault-tag {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fde68a;
+  white-space: nowrap;
+}
+
+.wm-more-vault-tag.is-unlocked {
+  background: rgba(20, 184, 166, 0.24);
+  color: #5eead4;
+}
+
+.wm-more-vault-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 13px;
+}
+
+.wm-more-vault-btns button {
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wm-more-vault-btns button.is-primary {
+  background: #14b8a6;
+  border-color: #2dd4bf;
+  color: #062124;
+  font-weight: 700;
+}
+
+/* ==========================================================================
+ * 6. 原生底部抽屉（Bottom Sheet：密码解锁 / 保险箱管理 / 设置与安装引导）
+ * ========================================================================== */
+.wm-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  background: rgba(6, 11, 18, 0.58);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.wm-sheet-backdrop.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.wm-sheet {
+  width: 100%;
+  max-width: 540px;
+  max-height: 88dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--wm-surface);
+  color: var(--wm-ink);
+  border-radius: 22px 22px 0 0;
+  border-top: 1px solid var(--wm-line);
+  box-shadow: var(--wm-shadow-lg);
+  padding: 10px 18px calc(20px + var(--wm-safe-bottom));
+  transform: translateY(28px);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wm-sheet-backdrop.is-open .wm-sheet {
+  transform: translateY(0);
+}
+
+@media (min-width: 680px) {
+  .wm-sheet-backdrop {
+    align-items: center;
+    padding: 20px;
+  }
+  .wm-sheet {
+    border-radius: 20px;
+    border: 1px solid var(--wm-line);
+    padding-bottom: 22px;
+  }
+}
+
+.wm-sheet-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--wm-line);
+  margin: 2px auto 12px;
+}
+
+.wm-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.wm-sheet-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+}
+
+.wm-sheet-head p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--wm-muted);
+  line-height: 1.5;
+}
+
+.wm-sheet-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--wm-line);
+  background: var(--wm-surface-2);
+  color: var(--wm-muted);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wm-field {
+  margin-bottom: 12px;
+}
+
+.wm-field label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--wm-ink-2);
+  margin-bottom: 6px;
+}
+
+.wm-pwd-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.wm-input {
+  width: 100%;
+  height: 44px;
+  padding: 0 13px;
+  border-radius: 12px;
+  border: 1px solid var(--wm-line);
+  background: var(--wm-surface-2);
+  color: var(--wm-ink);
+  font-size: 16px;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.wm-input:focus {
+  border-color: var(--wm-brand);
+  box-shadow: 0 0 0 3px var(--wm-brand-soft);
+}
+
+.wm-pwd-toggle {
+  position: absolute;
+  right: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--wm-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wm-btn-primary {
+  width: 100%;
+  height: 46px;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0c5f63 0%, #0d9488 100%);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.16s ease, transform 0.12s ease;
+}
+
+.wm-btn-primary:active {
+  transform: scale(0.985);
+}
+
+.wm-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.wm-btn-secondary {
+  width: 100%;
+  height: 42px;
+  border: 1px solid var(--wm-line);
+  border-radius: 11px;
+  background: var(--wm-surface-2);
+  color: var(--wm-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wm-btn-danger {
+  width: 100%;
+  height: 44px;
+  border: 1px solid rgba(200, 50, 50, 0.35);
+  border-radius: 12px;
+  background: var(--wm-danger-soft);
+  color: var(--wm-danger);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wm-form-msg {
+  min-height: 20px;
+  margin: 8px 0 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--wm-muted);
+}
+
+.wm-form-msg.is-err {
+  color: var(--wm-danger);
+  font-weight: 600;
+}
+
+.wm-form-msg.is-ok {
+  color: var(--wm-jade);
+  font-weight: 600;
+}
+
+.wm-sheet-divider {
+  border: 0;
+  border-top: 1px solid var(--wm-line);
+  margin: 16px 0;
+}
+
+.wm-sheet-grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wm-vault-meta-box {
+  padding: 12px 13px;
+  border-radius: 13px;
+  background: var(--wm-surface-2);
+  border: 1px solid var(--wm-line);
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.wm-vault-meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wm-vault-meta-row span {
+  color: var(--wm-muted);
+}
+
+.wm-vault-meta-row strong {
+  color: var(--wm-ink);
+  text-align: right;
+}
+
+.wm-lock-chips {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.wm-lock-chips button {
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--wm-line);
+  background: var(--wm-surface-2);
+  color: var(--wm-ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wm-lock-chips button.is-active {
+  background: var(--wm-brand-soft);
+  border-color: var(--wm-brand);
+  color: var(--wm-brand);
+  font-weight: 700;
+}
+
+.wm-sheet-fold {
+  margin-top: 10px;
+  border: 1px solid var(--wm-line);
+  border-radius: 12px;
+  background: var(--wm-surface-2);
+  padding: 10px 12px;
+}
+
+.wm-sheet-fold summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--wm-ink);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wm-sheet-fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.wm-sheet-fold-body {
+  margin-top: 12px;
+}
+
+/* 设置与安装引导列表 */
+.wm-setting-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wm-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 13px;
+  border-radius: 13px;
+  background: var(--wm-surface-2);
+  border: 1px solid var(--wm-line);
+}
+
+.wm-setting-row strong {
+  display: block;
+  font-size: 13.5px;
+  color: var(--wm-ink);
+}
+
+.wm-setting-row small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--wm-muted);
+  margin-top: 2px;
+}
+
+.wm-install-steps {
+  margin: 10px 0 0;
+  padding: 12px 13px;
+  border-radius: 13px;
+  background: var(--wm-surface-2);
+  border: 1px solid var(--wm-line);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--wm-ink-2);
+}
+
+.wm-install-steps ol {
+  margin: 6px 0 0 18px;
+  padding: 0;
+}
+
+.wm-install-steps li {
+  margin-bottom: 4px;
+}
+
+.wm-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--wm-tabbar-h) + var(--wm-safe-bottom) + 16px);
+  transform: translateX(-50%) translateY(16px);
+  z-index: 1600;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: rgba(15, 23, 34, 0.94);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  max-width: calc(100vw - 32px);
+  text-align: center;
+}
+
+.wm-toast.is-show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}

@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>纳指 V3.2 深层因果架构、反过拟合检验与全局位置诊断</title>
+<style>
+:root {
+  --bg: #f8fafc; --card: #ffffff; --ink: #0f172a; --ink2: #334155; --muted: #64748b;
+  --line: #e2e8f0; --accent: #2563eb; --green: #16a34a; --red: #dc2626; --amber: #d97706;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  line-height: 1.68; -webkit-font-smoothing: antialiased;
+}
+.page { max-width: 1060px; margin: 0 auto; padding: 34px 22px 68px; }
+.hero {
+  background: linear-gradient(135deg, #0b1120 0%, #172554 55%, #1e293b 100%);
+  color: #f8fafc; border-radius: 22px; padding: 36px 38px; margin-bottom: 24px;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18);
+}
+.hero-tag {
+  display: inline-block; padding: 4px 11px; border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18); color: #7dd3fc; font-size: 12px; font-weight: 650; margin-bottom: 12px;
+}
+.hero h1 { margin: 0 0 12px; font-size: 29px; letter-spacing: -0.02em; line-height: 1.25; }
+.hero p { margin: 0; color: #cbd5e1; font-size: 14.5px; max-width: 860px; }
+.card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  padding: 25px 28px; margin-bottom: 22px; box-shadow: 0 2px 12px rgba(15, 23, 42, 0.03);
+}
+.card h2 { margin: 0 0 6px; font-size: 19.5px; display: flex; align-items: center; gap: 10px; }
+.badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border-radius: 8px; background: #eff6ff; color: var(--accent);
+  font-size: 13px; font-weight: 750; flex-shrink: 0;
+}
+.sub { margin: 0 0 16px; font-size: 13.5px; color: var(--muted); }
+.callout {
+  border-radius: 11px; padding: 14px 18px; margin: 14px 0; font-size: 14px;
+}
+.callout.green { background: #f0fdf4; border-left: 4px solid var(--green); color: #14532d; }
+.callout.blue { background: #eff6ff; border-left: 4px solid var(--accent); color: #1e3a8a; }
+.callout.amber { background: #fffbeb; border-left: 4px solid var(--amber); color: #78350f; }
+.callout.red { background: #fef2f2; border-left: 4px solid var(--red); color: #7f1d1d; }
+.chart-svg { width: 100%; height: auto; display: block; margin: 8px 0 6px; }
+.grid-line { stroke: #e2e8f0; stroke-width: 1; }
+.grid-zero { stroke: #64748b; stroke-width: 1.3; }
+.grid-thresh { stroke: #16a34a; stroke-width: 1.2; stroke-dasharray: 4 3; opacity: 0.7; }
+.axis-txt { font-size: 11px; fill: #64748b; font-variant-numeric: tabular-nums; }
+.axis-txt-bold { font-size: 11.5px; fill: #0f172a; font-weight: 650; }
+.axis-txt-dim { font-size: 10px; fill: #64748b; }
+.sub-title { font-size: 13px; fill: #0f172a; font-weight: 700; }
+.bar-val-sm { font-size: 10.5px; fill: #334155; font-weight: 650; }
+.bar-val-bold { font-size: 11.5px; font-weight: 750; }
+.zone-lbl { font-size: 11.5px; font-weight: 700; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 11px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { background: #f8fafc; color: var(--muted); font-weight: 650; font-size: 12px; }
+.pos { color: var(--green); font-weight: 650; }
+.neg { color: var(--red); font-weight: 650; }
+.radar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; margin-top: 12px; }
+.radar-box { border: 1px solid var(--line); border-radius: 12px; padding: 15px 17px; background: #fbfdff; }
+.radar-box h3 { margin: 0 0 6px; font-size: 14.5px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700; white-space: nowrap; }
+.pill.green { background: #dcfce7; color: #166534; }
+.pill.amber { background: #fef3c7; color: #92400e; }
+.pill.red { background: #fee2e2; color: #991b1b; }
+.pill.blue { background: #dbeafe; color: #1e40af; }
+.radar-box p { margin: 6px 0 0; font-size: 13px; color: var(--ink2); }
+.frontier-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 12px; }
+.f-card { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; background: #ffffff; }
+.f-card h3 { margin: 0 0 6px; font-size: 14.5px; color: #0f172a; }
+.f-card p { margin: 5px 0 0; font-size: 13px; color: var(--ink2); }
+.foot { text-align: center; font-size: 12px; color: var(--muted); margin-top: 32px; }
+.top-nav {
+  position: sticky; top: 0; z-index: 50; background: rgba(248, 250, 252, 0.88);
+  backdrop-filter: blur(12px); border-bottom: 1px solid var(--line);
+}
+.top-nav-inner {
+  max-width: 1060px; margin: 0 auto; padding: 10px 22px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.back-link { font-size: 13px; font-weight: 650; color: var(--accent); text-decoration: none; }
+.back-link:hover { text-decoration: underline; }
+.nav-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.nav-pills a {
+  font-size: 12px; font-weight: 600; color: var(--ink2); text-decoration: none;
+  padding: 4px 10px; border-radius: 999px; background: #fff; border: 1px solid var(--line);
+}
+.nav-pills a:hover, .nav-pills a.is-cur { border-color: var(--accent); color: var(--accent); background: #eff6ff; }
+.help-tip {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border-radius: 999px; border: 1px solid #cbd5e1;
+  background: #f8fafc; color: #475569; font-size: 10.5px; font-weight: 700;
+  cursor: help; padding: 0; margin-left: 4px; vertical-align: middle; line-height: 1;
+}
+.help-tip:hover { background: #2563eb; color: #fff; border-color: #2563eb; }
+.wg-tooltip-popover {
+  position: fixed; z-index: 9999; max-width: 300px; padding: 10px 13px; border-radius: 12px;
+  background: #0f172a; color: #f8fafc; font-size: 12.5px; line-height: 1.55;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.35); border: 1px solid rgba(148, 163, 184, 0.25);
+}
+.wg-tip-title { display: block; font-size: 12.5px; color: #7dd3fc; margin-bottom: 3px; }
+@media print { .top-nav { display: none; } body { background: #fff; } .page { padding: 10px; } .card { break-inside: avoid; box-shadow: none; } }
+</style>
+
+<style id="wm-subpage-bar-style">
+.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
+.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
+.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html,body{max-width:100vw;overflow-x:hidden}
+table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+</style>
+</head>
+<body>
+<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more">‹ 返回财富工作台</a><span class="wm-back-title">V3.2 深层因果架构研报</span></div>
+<nav class="top-nav" aria-label="专题研报导航">
+  <div class="top-nav-inner">
+    <a class="back-link" href="财富工具导览.html#v3-reports-section">← 返回财富研究工作台</a>
+    <div class="nav-pills">
+      <a href="V3.2超额收益规律与后市展望.html">① 超额规律与展望</a>
+      <a href="V3.2深层因果架构与全局定位研报.html" class="is-cur">② 深层因果架构</a>
+      <a href="V3.2五大前沿量化课题实证研报.html">③ 五大前沿课题</a>
+    </div>
+  </div>
+</nav>
+<main class="page">
+  <header class="hero">
+    <span class="hero-tag">FIRST-PRINCIPLES QUANT & MACRO RESEARCH · 跨 40 年数据与全库材料深度挖掘</span>
+    <h1>纳指 V3.2 深层因果架构、反过拟合检验与全局位置诊断</h1>
+    <p>跳脱单一的“3 年大赢”表象，融合本机 40 年日线账本（1986–2026）、71 轮完整融资解剖、历史估值分位、前期 45+ 变体红队审计、历史韵律拟合与 17 家投行 2027 展望，从随机微积分、政治经济周期、产业结构与信贷传导四个层级，回答「哪些是物理因果、哪些是噪音巧合、我们此刻站在哪、下一步该研究什么」。</p>
+  </header>
+
+  <section class="card">
+    <h2><span class="badge">01</span> 认识论总判：巧合、过拟合，还是可复现的物理因果？<button type="button" class="help-tip" data-tip-title="凯利方差拖累与 White's Reality Check" data-tip="加杠杆复利约等于 k×收益 − ½×k²×波动²，波动率越过 30% 时平方项会直接吞噬复利；White's Reality Check 用于检验多参数尝试是否只是撞大运（p=0.2253 说明 V3.2 已拿走约 95% 真实红利）。" aria-label="凯利方差拖累与反过拟合说明">?</button></h2>
+    <p class="sub">把 V3.2 拆成“核心引擎”与“外部现象”两层来审视，结论截然不同——核心引擎是随机微积分的数学铁律，而你观察到的“3–4 年节律”是政治与信用周期的宏观投影。</p>
+    <svg viewBox="0 0 960 295" class="chart-svg" role="img" aria-label="凯利方差拖累与30%波动率门槛物理定律"><rect x="583.6" y="38" width="346.4" height="209" fill="#ef4444" opacity="0.06"/><line x1="583.6" x2="583.6" y1="38" y2="247" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="5 3"/><text x="591.6" y="53" class="zone-lbl" fill="#dc2626">V3.2 30% 物理断崖：1.55x 杠杆几何复利转负</text><line x1="64" x2="930" y1="224.6" y2="224.6" class="grid-line"/><text x="56" y="224.6" text-anchor="end" dominant-baseline="central" class="axis-txt">-12pp</text><line x1="64" x2="930" y1="179.8" y2="179.8" class="grid-line"/><text x="56" y="179.8" text-anchor="end" dominant-baseline="central" class="axis-txt">-6pp</text><line x1="64" x2="930" y1="135.0" y2="135.0" class="grid-zero"/><text x="56" y="135.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+0pp</text><line x1="64" x2="930" y1="90.2" y2="90.2" class="grid-line"/><text x="56" y="90.2" text-anchor="end" dominant-baseline="central" class="axis-txt">+6pp</text><line x1="64" x2="930" y1="45.5" y2="45.5" class="grid-line"/><text x="56" y="45.5" text-anchor="end" dominant-baseline="central" class="axis-txt">+12pp</text><rect x="116.6" y="114.1" width="68" height="20.9" rx="5" fill="#16a34a" opacity="0.86"/><text x="150.6" y="106.1" text-anchor="middle" class="bar-val-bold" fill="#16a34a">+2.8pp</text><text x="150.6" y="263.0" text-anchor="middle" class="axis-txt-bold"><15% 极低波</text><text x="150.6" y="278.0" text-anchor="middle" class="axis-txt-dim">凯利 +3.7x · V3.2持融 97%</text><rect x="289.8" y="67.1" width="68" height="67.9" rx="5" fill="#16a34a" opacity="0.86"/><text x="323.8" y="59.1" text-anchor="middle" class="bar-val-bold" fill="#16a34a">+9.1pp</text><text x="323.8" y="263.0" text-anchor="middle" class="axis-txt-bold">15–20% 舒适牛</text><text x="323.8" y="278.0" text-anchor="middle" class="axis-txt-dim">凯利 +6.4x · V3.2持融 91%</text><rect x="463.0" y="88.0" width="68" height="47.0" rx="5" fill="#16a34a" opacity="0.86"/><text x="497.0" y="80.0" text-anchor="middle" class="bar-val-bold" fill="#16a34a">+6.3pp</text><text x="497.0" y="263.0" text-anchor="middle" class="axis-txt-bold">20–30% 温高波</text><text x="497.0" y="278.0" text-anchor="middle" class="axis-txt-dim">凯利 +3.1x · V3.2持融 76%</text><rect x="636.2" y="135.0" width="68" height="86.6" rx="5" fill="#dc2626" opacity="0.86"/><text x="670.2" y="235.6" text-anchor="middle" class="bar-val-bold" fill="#dc2626">-11.6pp</text><text x="670.2" y="263.0" text-anchor="middle" class="axis-txt-bold">30–40% 警戒区</text><text x="670.2" y="278.0" text-anchor="middle" class="axis-txt-dim">凯利 -0.5x · V3.2持融 7%</text><rect x="809.4" y="135.0" width="68" height="70.9" rx="5" fill="#dc2626" opacity="0.86"/><text x="843.4" y="219.9" text-anchor="middle" class="bar-val-bold" fill="#dc2626">-9.5pp</text><text x="843.4" y="263.0" text-anchor="middle" class="axis-txt-bold">>40% 危机区</text><text x="843.4" y="278.0" text-anchor="middle" class="axis-txt-dim">凯利 +0.7x · V3.2持融 1%</text></svg>
+    <div class="callout green">
+      <strong>第一性因果证明（凯利方差拖累定理）：30% 波动门槛不是参数拟合，而是数学物理！</strong><br>
+      杠杆资产的长期复利增速遵循 <code>g(k) ≈ k·μ − ½·k²·σ²</code>。实测 10,166 个交易日发现：当 20 日波动率 <code>&lt;30%</code> 时，1.55x 杠杆几何超额稳定在 <strong>+2.8pp ~ +9.1pp</strong>，理论凯利仓位高达 3x–6x；一旦越过 <code>30%</code> 断崖，哪怕在 <code>&gt;40%</code> 危机区里算术平均收益因暴涨反弹高达 +22%，平方方差项 <code>½(1.55²−1)σ²</code> 也会瞬间吃掉 20% 复利，导致 1.55x 几何超额暴跌至 <strong>−9.5pp ~ −11.6pp</strong>，理论凯利仓位跌破 1x。V3.2 在 30% 以上把持融率从 85%+ 直接压到 0.7%–7.4%，精准避开了复利黑洞。
+    </div>
+    <svg viewBox="0 0 960 265" class="chart-svg" role="img" aria-label="三时代样本外稳定性与四档利率压力测试"><text x="56" y="20" class="sub-title">A. 三大历史时代样本外检验（CAGR 对比）</text><line x1="56" x2="476" y1="215.3" y2="215.3" class="grid-line"/><text x="50" y="215.3" text-anchor="end" dominant-baseline="central" class="axis-txt">-5%</text><line x1="56" x2="476" y1="196.6" y2="196.6" class="grid-zero"/><text x="50" y="196.6" text-anchor="end" dominant-baseline="central" class="axis-txt">0%</text><line x1="56" x2="476" y1="159.3" y2="159.3" class="grid-line"/><text x="50" y="159.3" text-anchor="end" dominant-baseline="central" class="axis-txt">10%</text><line x1="56" x2="476" y1="122.0" y2="122.0" class="grid-line"/><text x="50" y="122.0" text-anchor="end" dominant-baseline="central" class="axis-txt">20%</text><line x1="56" x2="476" y1="84.8" y2="84.8" class="grid-line"/><text x="50" y="84.8" text-anchor="end" dominant-baseline="central" class="axis-txt">30%</text><line x1="56" x2="476" y1="47.5" y2="47.5" class="grid-line"/><text x="50" y="47.5" text-anchor="end" dominant-baseline="central" class="axis-txt">40%</text><rect x="92.0" y="56.6" width="30" height="140.0" rx="3" fill="#2563eb" opacity="0.9"/><rect x="130.0" y="90.7" width="30" height="105.9" rx="3" fill="#94a3b8" opacity="0.7"/><text x="126.0" y="48.6" text-anchor="middle" class="bar-val-bold" fill="#16a34a">+9.15pp</text><text x="126.0" y="234.0" text-anchor="middle" class="axis-txt-bold">1987–1999</text><text x="126.0" y="248.0" text-anchor="middle" class="axis-txt-dim">互联网崛起</text><rect x="232.0" y="196.6" width="30" height="2.0" rx="3" fill="#2563eb" opacity="0.9"/><rect x="270.0" y="196.6" width="30" height="7.9" rx="3" fill="#94a3b8" opacity="0.7"/><text x="266.0" y="190.1" text-anchor="middle" class="bar-val-bold" fill="#16a34a">+1.73pp</text><text x="266.0" y="234.0" text-anchor="middle" class="axis-txt-bold">2000–2012</text><text x="266.0" y="248.0" text-anchor="middle" class="axis-txt-dim">失落十年</text><rect x="372.0" y="103.0" width="30" height="93.6" rx="3" fill="#2563eb" opacity="0.9"/><rect x="410.0" y="128.1" width="30" height="68.5" rx="3" fill="#94a3b8" opacity="0.7"/><text x="406.0" y="95.0" text-anchor="middle" class="bar-val-bold" fill="#16a34a">+6.74pp</text><text x="406.0" y="234.0" text-anchor="middle" class="axis-txt-bold">2013–2026</text><text x="406.0" y="248.0" text-anchor="middle" class="axis-txt-dim">移动云+AI</text><text x="540" y="20" class="sub-title">B. 融资年利率压力测试（基准 2.8% → 极端 8.35%）</text><line x1="540" x2="930" y1="219.0" y2="219.0" class="grid-line"/><text x="534" y="219.0" text-anchor="end" dominant-baseline="central" class="axis-txt">12%</text><line x1="540" x2="930" y1="179.2" y2="179.2" class="grid-line"/><text x="534" y="179.2" text-anchor="end" dominant-baseline="central" class="axis-txt">14%</text><line x1="540" x2="930" y1="139.4" y2="139.4" class="grid-line"/><text x="534" y="139.4" text-anchor="end" dominant-baseline="central" class="axis-txt">16%</text><line x1="540" x2="930" y1="99.7" y2="99.7" class="grid-line"/><text x="534" y="99.7" text-anchor="end" dominant-baseline="central" class="axis-txt">18%</text><line x1="540" x2="930" y1="59.9" y2="59.9" class="grid-line"/><text x="534" y="59.9" text-anchor="end" dominant-baseline="central" class="axis-txt">20%</text><line x1="540" x2="930" y1="180.2" y2="180.2" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="4 3"/><text x="930" y="174.2" text-anchor="end" class="axis-txt" fill="#dc2626">纯底仓基准 13.95%（夏普 0.637）</text><rect x="564.8" y="74.8" width="48" height="144.2" rx="4" fill="#0ea5e9" opacity="0.85"/><text x="588.8" y="68.8" text-anchor="middle" class="bar-val-bold" fill="#0369a1">19.25%</text><text x="588.8" y="234.0" text-anchor="middle" class="axis-txt-bold">2.80%</text><text x="588.8" y="248.0" text-anchor="middle" class="axis-txt-dim">夏普 0.721</text><rect x="662.2" y="92.5" width="48" height="126.5" rx="4" fill="#0ea5e9" opacity="0.85"/><text x="686.2" y="86.5" text-anchor="middle" class="bar-val-bold" fill="#0369a1">18.36%</text><text x="686.2" y="234.0" text-anchor="middle" class="axis-txt-bold">5.00%</text><text x="686.2" y="248.0" text-anchor="middle" class="axis-txt-dim">夏普 0.697</text><rect x="759.8" y="104.6" width="48" height="114.4" rx="4" fill="#0ea5e9" opacity="0.85"/><text x="783.8" y="98.6" text-anchor="middle" class="bar-val-bold" fill="#0369a1">17.75%</text><text x="783.8" y="234.0" text-anchor="middle" class="axis-txt-bold">6.50%</text><text x="783.8" y="248.0" text-anchor="middle" class="axis-txt-dim">夏普 0.680</text><rect x="857.2" y="119.6" width="48" height="99.4" rx="4" fill="#0ea5e9" opacity="0.85"/><text x="881.2" y="113.6" text-anchor="middle" class="bar-val-bold" fill="#0369a1">17.00%</text><text x="881.2" y="234.0" text-anchor="middle" class="axis-txt-bold">8.35%</text><text x="881.2" y="248.0" text-anchor="middle" class="axis-txt-dim">夏普 0.659</text></svg>
+    <div class="callout blue">
+      <strong>反过拟合双重铁证：</strong><br>
+      ① <strong>三大时代样本外全胜</strong>：互联网崛起期（+9.15pp）、<strong>2000–2012 纳指 13 年零收益失落十年（+1.73pp，且零强平）</strong>、移动云+AI 超级周期（+6.74pp），证明策略不是靠过去十年美股长牛“吃出来的”。<br>
+      ② <strong>高利率护城河</strong>：即便把融资年利率从 2.80% 翻三倍压测到 <strong>8.35%</strong>，V3.2 仍以 <strong>17.00% vs 13.95%</strong>（夏普 0.659 vs 0.637）跑赢纯底仓，因平均负债率仅 35.0%，每加 1% 利率仅耗 0.35–0.40pp 年化。<br>
+      ③ <strong>警惕边际过拟合</strong>：你本地红队审计（45+ 变体，White's Reality Check p = 0.2253）已经证明，V2/V3.2 核心框架已吃掉公开日线中约 95% 的真实择时红利——任何再往里硬塞的复杂指标（RSI/宏观择时/PE 开关），大概率都是过拟合噪音。
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="badge">02</span> 宏观政治与地缘因果：为什么“大赢”惊人地扎堆在 Y3 大选前一年？<button type="button" class="help-tip" data-tip-title="美国总统四年周期（Y1–Y4）" data-tip="按美国总统任期第 1–4 年分组统计：Y2 中期选举年（2026）常因政策摩擦触发出清回调；Y3 大选前一年（2027）因连任稳经济叠加低基数，40 年来 6/10 年出现 ≥+15pp 大赢（显著性 p=0.0233）。" aria-label="美国总统四年周期说明">?</button></h2>
+    <p class="sub">把 1987–2026 共 10 个完整的美国总统四年周期按年份拆解，我们找到了比“每 3 年”更深刻、且在统计学上真正显著（p = 0.0233）的宏观政治因果。</p>
+    <svg viewBox="0 0 960 275" class="chart-svg" role="img" aria-label="美国总统四年周期V3.2超额表现"><line x1="60" x2="930" y1="227.0" y2="227.0" class="grid-zero"/><text x="52" y="227.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+0pp</text><line x1="60" x2="930" y1="181.5" y2="181.5" class="grid-line"/><text x="52" y="181.5" text-anchor="end" dominant-baseline="central" class="axis-txt">+5pp</text><line x1="60" x2="930" y1="136.0" y2="136.0" class="grid-line"/><text x="52" y="136.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+10pp</text><line x1="60" x2="930" y1="90.6" y2="90.6" class="grid-thresh"/><text x="52" y="90.6" text-anchor="end" dominant-baseline="central" class="axis-txt">+15pp</text><line x1="60" x2="930" y1="45.1" y2="45.1" class="grid-line"/><text x="52" y="45.1" text-anchor="end" dominant-baseline="central" class="axis-txt">+20pp</text><rect x="120.8" y="139.6" width="42" height="87.4" rx="4" fill="#3b82f6" opacity="0.88"/><text x="141.8" y="133.6" text-anchor="middle" class="bar-val-sm">均+9.6</text><rect x="174.8" y="151.3" width="42" height="75.7" rx="4" fill="#94a3b8" opacity="0.55"/><text x="195.8" y="145.3" text-anchor="middle" class="bar-val-sm">中+8.3</text><text x="168.8" y="243.0" text-anchor="middle" class="axis-txt-bold">Y1 大选次年</text><text x="168.8" y="258.0" text-anchor="middle" class="axis-txt-dim">2/10 大赢</text><rect x="338.2" y="186.6" width="42" height="40.4" rx="4" fill="#f59e0b" opacity="0.88"/><text x="359.2" y="180.6" text-anchor="middle" class="bar-val-sm">均+4.4</text><rect x="392.2" y="225.2" width="42" height="1.8" rx="4" fill="#b45309" opacity="0.55"/><text x="413.2" y="219.2" text-anchor="middle" class="bar-val-sm">中+0.0</text><text x="386.2" y="243.0" text-anchor="middle" class="axis-txt-bold">Y2 中期选举年（2026）</text><text x="386.2" y="258.0" text-anchor="middle" class="axis-txt-dim">1/10 大赢 · 中位仅+0.01pp</text><rect x="555.8" y="91.0" width="42" height="136.0" rx="4" fill="#16a34a" opacity="0.88"/><text x="576.8" y="85.0" text-anchor="middle" class="bar-val-sm">均+14.9</text><rect x="609.8" y="65.4" width="42" height="161.6" rx="4" fill="#15803d" opacity="0.55"/><text x="630.8" y="59.4" text-anchor="middle" class="bar-val-sm">中+17.8</text><text x="603.8" y="243.0" text-anchor="middle" class="axis-txt-bold">Y3 大选前一年（2027）</text><text x="603.8" y="258.0" text-anchor="middle" class="axis-txt-dim">6/10 大赢 · p=0.0233 ★</text><rect x="773.2" y="192.9" width="42" height="34.1" rx="4" fill="#3b82f6" opacity="0.88"/><text x="794.2" y="186.9" text-anchor="middle" class="bar-val-sm">均+3.8</text><rect x="827.2" y="200.5" width="42" height="26.5" rx="4" fill="#94a3b8" opacity="0.55"/><text x="848.2" y="194.5" text-anchor="middle" class="bar-val-sm">中+2.9</text><text x="821.2" y="243.0" text-anchor="middle" class="axis-txt-bold">Y4 总统大选年</text><text x="821.2" y="258.0" text-anchor="middle" class="axis-txt-dim">0/10 大赢</text><text x="930" y="18" text-anchor="end" class="axis-txt">左柱：10 轮周期平均超额 ｜ 右柱：中位数超额（1987–2026）</text></svg>
+    <table>
+      <thead><tr><th>美国政治经济周期阶段</th><th>40 年样本</th><th>纯底仓均涨</th><th>V3.2 超额均值 / 中位</th><th>≥+15pp 大赢</th><th>背后政策与宏观因果机制</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Y1 大选次年</strong></td><td>10 年</td><td>+19.78%</td><td>+9.61pp / +8.32pp</td><td>2/10</td><td>新政蜜月期与前期惯性延续，波动温和。</td></tr>
+        <tr><td><strong>Y2 中期选举年（2026）</strong></td><td>10 年</td><td>+5.22%</td><td>+4.44pp / <strong>+0.01pp</strong></td><td>1/10</td><td><strong>“痛药集中释放期”</strong>：关税冲突、监管收紧、紧缩政策与选举不确定性叠加，最易诱发 15–35% 级别出清回调（1990/1994/2002/2018/2022/2026）。</td></tr>
+        <tr><td><strong>Y3 大选前一年（2027）</strong></td><td>10 年</td><td class="pos">+39.21%</td><td class="pos"><strong>+14.95pp / +17.77pp</strong></td><td class="pos"><strong>6/10（p=0.0233）</strong></td><td><strong>“连任刺激 + 分裂国会红利”</strong>：中选落地消除极端立法风险，白宫为连任转向亲商与财政托底，紧缩尾声叠加低基数触发 65% 修复主升（1991/1995/1999/2003/2019/2023）。</td></tr>
+        <tr><td><strong>Y4 总统大选年</strong></td><td>10 年</td><td>+9.68%</td><td>+3.75pp / +2.91pp</td><td>0/10</td><td>政策观望与换届博弈，历史上 40 年 0 次 ≥+15pp 大赢。</td></tr>
+      </tbody>
+    </table>
+    <div class="callout amber">
+      <strong>产业结构与盈利底层（为什么纳指 100 天生适配 V3.2？）：</strong><br>
+      纳指 100 过去 30 年经历了从“PC/电信硬件”到“移动/云软件寡头”再到“AI 算力与平台超级周期”的跃迁：头部科技巨头拥有极高自由现金流利润率与巨额回购托底（形成长期正漂移 <code>μ &gt; 0</code> 与右偏厚尾），但又因高久期对长端利率和地缘冲击极其敏感（形成阶段性脉冲高波 <code>σ &gt; 30%</code>）。<strong>正漂移 + 脉冲高波</strong>，恰好是“波动率门控 + 趋势凸性杠杆”最理想的土壤。
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="badge">03</span> 跳脱年份的深度解剖：71 轮融资的幂律真相与估值温度计</h2>
+    <p class="sub">拆解 40 年里全部 71 次已结清融资轮次（总胜率 59.2%，盈亏比 3.12 倍）与 514 周 TTM 市盈率分位，发现两条极易被忽视的实战定律。</p>
+    <svg viewBox="0 0 960 270" class="chart-svg" role="img" aria-label="71轮持仓时长幂律与估值分位单调性"><text x="56" y="20" class="sub-title">A. 71 轮融资时长幂律（短轮磨损 · 长拿封神）</text><line x1="56" x2="476" y1="222.0" y2="222.0" class="grid-line"/><text x="50" y="222.0" text-anchor="end" dominant-baseline="central" class="axis-txt">-4pp</text><line x1="56" x2="476" y1="196.0" y2="196.0" class="grid-zero"/><text x="50" y="196.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+0pp</text><line x1="56" x2="476" y1="163.5" y2="163.5" class="grid-line"/><text x="50" y="163.5" text-anchor="end" dominant-baseline="central" class="axis-txt">+5pp</text><line x1="56" x2="476" y1="131.0" y2="131.0" class="grid-line"/><text x="50" y="131.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+10pp</text><line x1="56" x2="476" y1="98.5" y2="98.5" class="grid-line"/><text x="50" y="98.5" text-anchor="end" dominant-baseline="central" class="axis-txt">+15pp</text><line x1="56" x2="476" y1="66.0" y2="66.0" class="grid-line"/><text x="50" y="66.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+20pp</text><rect x="76.0" y="196.0" width="44" height="4.0" rx="4" fill="#ef4444" opacity="0.88"/><text x="98.0" y="212.0" text-anchor="middle" class="bar-val-sm">-0.6pp</text><text x="98.0" y="237.0" text-anchor="middle" class="axis-txt-bold"><30天</text><text x="98.0" y="251.0" text-anchor="middle" class="axis-txt-dim">27轮 · 胜41%</text><rect x="160.0" y="195.0" width="44" height="2.0" rx="4" fill="#3b82f6" opacity="0.88"/><text x="182.0" y="189.0" text-anchor="middle" class="bar-val-sm">+0.2pp</text><text x="182.0" y="237.0" text-anchor="middle" class="axis-txt-bold">30–90天</text><text x="182.0" y="251.0" text-anchor="middle" class="axis-txt-dim">16轮 · 胜38%</text><rect x="244.0" y="183.6" width="44" height="12.4" rx="4" fill="#3b82f6" opacity="0.88"/><text x="266.0" y="177.6" text-anchor="middle" class="bar-val-sm">+1.9pp</text><text x="266.0" y="237.0" text-anchor="middle" class="axis-txt-bold">90–180天</text><text x="266.0" y="251.0" text-anchor="middle" class="axis-txt-dim">5轮 · 胜80%</text><rect x="328.0" y="155.9" width="44" height="40.1" rx="4" fill="#16a34a" opacity="0.88"/><text x="350.0" y="149.9" text-anchor="middle" class="bar-val-sm">+6.2pp</text><text x="350.0" y="237.0" text-anchor="middle" class="axis-txt-bold">180–365天</text><text x="350.0" y="251.0" text-anchor="middle" class="axis-txt-dim">11轮 · 胜82%</text><rect x="412.0" y="62.8" width="44" height="133.2" rx="4" fill="#16a34a" opacity="0.88"/><text x="434.0" y="56.8" text-anchor="middle" class="bar-val-sm">+20.5pp</text><text x="434.0" y="237.0" text-anchor="middle" class="axis-txt-bold">>365天</text><text x="434.0" y="251.0" text-anchor="middle" class="axis-txt-dim">12轮 · 胜100%</text><text x="540" y="20" class="sub-title">B. 估值 5 年分位 vs 未来 1 年 V3.2 超额（完美单调）</text><line x1="540" x2="930" y1="222.0" y2="222.0" class="grid-zero"/><text x="534" y="222.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+0pp</text><line x1="540" x2="930" y1="178.7" y2="178.7" class="grid-line"/><text x="534" y="178.7" text-anchor="end" dominant-baseline="central" class="axis-txt">+5pp</text><line x1="540" x2="930" y1="135.3" y2="135.3" class="grid-line"/><text x="534" y="135.3" text-anchor="end" dominant-baseline="central" class="axis-txt">+10pp</text><line x1="540" x2="930" y1="92.0" y2="92.0" class="grid-line"/><text x="534" y="92.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+15pp</text><line x1="540" x2="930" y1="48.7" y2="48.7" class="grid-line"/><text x="534" y="48.7" text-anchor="end" dominant-baseline="central" class="axis-txt">+20pp</text><rect x="557.0" y="66.7" width="44" height="155.3" rx="4" fill="#16a34a" stroke="#0f172a" stroke-width="1.8" opacity="0.9"/><text x="579.0" y="60.7" text-anchor="middle" class="bar-val-bold" fill="#15803d">+17.9</text><text x="579.0" y="237.0" text-anchor="middle" class="axis-txt-bold">0–20%</text><text x="579.0" y="251.0" text-anchor="middle" class="axis-txt-dim">当前 9.1%</text><rect x="635.0" y="81.7" width="44" height="140.3" rx="4" fill="#22c55e" stroke="none" stroke-width="1.8" opacity="0.9"/><text x="657.0" y="75.7" text-anchor="middle" class="bar-val-bold" fill="#334155">+16.2</text><text x="657.0" y="237.0" text-anchor="middle" class="axis-txt-bold">20–40%</text><text x="657.0" y="251.0" text-anchor="middle" class="axis-txt-dim">胜100%</text><rect x="713.0" y="113.1" width="44" height="108.9" rx="4" fill="#3b82f6" stroke="none" stroke-width="1.8" opacity="0.9"/><text x="735.0" y="107.1" text-anchor="middle" class="bar-val-bold" fill="#334155">+12.6</text><text x="735.0" y="237.0" text-anchor="middle" class="axis-txt-bold">40–60%</text><text x="735.0" y="251.0" text-anchor="middle" class="axis-txt-dim">胜100%</text><rect x="791.0" y="147.4" width="44" height="74.6" rx="4" fill="#94a3b8" stroke="none" stroke-width="1.8" opacity="0.9"/><text x="813.0" y="141.4" text-anchor="middle" class="bar-val-bold" fill="#334155">+8.6</text><text x="813.0" y="237.0" text-anchor="middle" class="axis-txt-bold">60–80%</text><text x="813.0" y="251.0" text-anchor="middle" class="axis-txt-dim">胜90%</text><rect x="869.0" y="167.4" width="44" height="54.6" rx="4" fill="#94a3b8" stroke="none" stroke-width="1.8" opacity="0.9"/><text x="891.0" y="161.4" text-anchor="middle" class="bar-val-bold" fill="#334155">+6.3</text><text x="891.0" y="237.0" text-anchor="middle" class="axis-txt-bold">80–100%</text><text x="891.0" y="251.0" text-anchor="middle" class="axis-txt-dim">胜93%</text></svg>
+    <table>
+      <thead><tr><th>实战维度</th><th>实测数据证据</th><th>对你的直接指导意义</th></tr></thead>
+      <tbody>
+        <tr><td><strong>定律 A：持仓时长幂律</strong></td><td>持仓 &lt;30 天（27 轮，占 38% 次数）平均亏 <strong>−0.61pp</strong>；持仓 &gt;365 天（12 轮）<strong>12 战 12 胜（100% 胜率）</strong>，平均单轮净赚 <strong>+33.09%</strong>、超额 <strong>+20.49pp</strong>！</td><td>不要因短线连续 2–3 轮假突破小亏（每次 −4%~−5pp）就怀疑系统——那是买入长期看涨期权必须支付的“保费”，真正的复利全部来自那 12 次拿满 1 年以上的主升浪。</td></tr>
+        <tr><td><strong>定律 B：修复开仓 &gt; 趋势开仓</strong></td><td>修复开仓（37 轮）均超额 <strong>+5.52pp</strong>、均持仓 173 天；正常趋势开仓（28 轮）均超额 <strong>+3.54pp</strong>、均持仓 136 天；双灯红灯降档（6 轮）胜率 <strong>66.7%</strong> 且成功保住 233.6% 最低担保。</td><td>大跌后最恐惧的时刻触发的 65% 修复档，才是全策略性价比最高的黄金击球点；而双灯（BAA10Y/NFCI）的价值不是多赚钱，是把 <code>&lt;240%</code> 预警天数从 V3.1 的 116 天压缩到 <strong>4 天</strong>（降幅 96.6%）。</td></tr>
+        <tr><td><strong>定律 C：估值不是开关，是赔率温度计</strong></td><td>TTM 5 年分位从 <code>0–20%</code> 到 <code>80–100%</code>，后 1 年 V3.2 超额严格单调递减：<strong>+17.92pp → +16.19pp → +12.56pp → +8.61pp → +6.30pp</strong>（全区间胜率 ≥90%）。</td><td>不能因为高估就关杠杆（高估区仍能赚 +6.3pp），但当估值跌到 <code>0–20%</code> 极低估区（<strong>2026-11-20 恰为 9.06% 分位！</strong>），下一次右侧信号触发时的赔率是高估区的 <strong>2.8 倍</strong>。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2><span class="badge">04</span> 策略定位仪表盘：2026-11-20 我们此刻究竟站在哪？</h2>
+    <p class="sub">整合本机快照、历史韵律拟合（NDX + SMH）与 17 家投行 2027 展望，用五个正交维度给当下精准定位：</p>
+    <div class="radar-grid">
+      <div class="radar-box">
+        <h3>① 波动与微观结构 <span class="pill red">极端踩踏 · 严格 0% 融资</span></h3>
+        <p>QQQ 20 日波动率 <strong>40.48%</strong>（远超 30% 门槛），^VIX <strong>35.89</strong>，VIX/VIX3M 深度倒挂 <strong>1.16</strong>，^VVIX <strong>138.03</strong>（对冲盘抢筹挤兑）。微观踩踏未退潮，严禁左侧接飞刀。</p>
+      </div>
+      <div class="radar-box">
+        <h3>② 信用与流动性双灯 <span class="pill amber">投资级绿 · 垃圾债黄警</span></h3>
+        <p>V3.2 双灯仍绿（BAA10Y <strong>1.56%</strong> / 20日+0.12pp；NFCI <strong>−0.478</strong>），支持快修基准；但高收益最弱端 CCC 利差已达 99% 分位（13.53%），须紧盯 AI 举债是否向投资级传染。</p>
+      </div>
+      <div class="radar-box">
+        <h3>③ 估值与产业盈利 <span class="pill green">极低分位 · 变现大考</span></h3>
+        <p>NDX TTM PE 跌至 <strong>25.46x（5 年 9.06% 分位）</strong>，前瞻 PE <strong>16.42x（0% 分位）</strong>，历史同分位后 1 年超额均 +17.9pp。但半导体 SMH 已跌 −39.9%（Vol 74%），2027 上半年云商 FCF 低谷是关键试金石。</p>
+      </div>
+      <div class="radar-box">
+        <h3>④ 政治与利率周期 <span class="pill blue">Y2 出清 → Y3 弹弓前夜</span></h3>
+        <p>2026 中期选举年（Y2）叠加伊朗油价冲击与沃什偏鹰（10Y 4.94%），已完成 −19.9% 深蹲；即将步入 40 年胜率最高、超额均值 +14.95pp 的 <strong>2027 大选前一年（Y3）</strong>。</p>
+      </div>
+      <div class="radar-box">
+        <h3>⑤ 场内实盘摩擦 <span class="pill red">QDII 溢价 13.8%–16.7%</span></h3>
+        <p>513100（16.5%）、159941（14.7%）、159696（16.7%）、513390（13.8%）均处高溢价区，叠加 2027 投行预期人民币温和升值 2%–4%，<strong>国内场内开仓务必严格执行溢价护栏折扣</strong>。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="badge">05</span> 跳脱框架的 5 个全新可研究课题（全库材料交叉挖掘）<a href="V3.2五大前沿量化课题实证研报.html" style="font-size:12.5px;font-weight:650;color:#2563eb;text-decoration:none;margin-left:auto;">查看五大课题完整实证结果 →</a></h2>
+    <p class="sub">不止于解释过去——结合你的红队审计、期权微观结构与跨资产数据，提炼出 5 个值得后续立项验证的高价值研究方向：</p>
+    <div class="frontier-grid">
+      <div class="f-card">
+        <h3>课题 1｜SMH 与 NDX 剪刀差作为“真假危机”领先探针</h3>
+        <p>本次 2026-11-20 出现罕见分化：NDX 跌 −19.8%（拟合指向 2025.04 快修底），但 SMH 暴跌 −39.9% 且 60/250 日双窗亮起 2000.10 警钟。可回测 1994–2026 当 <code>SMH/NDX 相对回撤差 &gt; 15pp</code> 时，NDX 后续 6 个月走 W 型二探的概率，作为仓位心理预期辅助。</p>
+      </div>
+      <div class="f-card">
+        <h3>课题 2｜CCC 垃圾债利差 vs BAA10Y 的“信用传导预警提前量”</h3>
+        <p>当前 BAA10Y 仅 1.56%（绿灯），但 CCC 利差已飙至 99% 分位。可检验历史上 CCC 利差领先 BAA10Y 走阔的平均周数，判断它能否在不增加过度交易的前提下，提前预警 2000/2008 级别的信用传染。</p>
+      </div>
+      <div class="f-card">
+        <h3>课题 3｜65% 修复开仓叠加 VIX/VIX3M 倒挂过滤</h3>
+        <p>你的 71 轮数据表明：&lt;30 天的 27 次短轮假突破是全策略主要磨损源。可回测在触发 65% 修复开仓时，若期权仍处于 <code>VIX/VIX3M &gt; 1.05</code> 深度倒挂，先给 35–45% 试探档、待倒挂修复后再加足 65%，能否砍掉一半短轮磨损。</p>
+      </div>
+      <div class="f-card">
+        <h3>课题 4｜场内 QDII 溢价压缩 + 人民币升值双杀对冲测算</h3>
+        <p>当前场内 ETF 溢价高达 14%–17%，叠加 2027 投行共识人民币升值至 6.45–6.60（约 −3% 汇损）。值得做专项测算：在何种溢价阈值下，“溢价均值回归 + 汇损”会彻底吞噬 65% 修复档的首波反弹利润，以及如何搭配场外限额申购做溢价套利轮动。</p>
+      </div>
+      <div class="f-card">
+        <h3>课题 5｜40 年月度季节性微结构（5 月/7 月/11 月超额集中）</h3>
+        <p>全样本 12 个月统计显示：V3.2 超额最丰厚的三个月是 <strong>5 月（+1.08pp，胜率 68%）</strong>、<strong>11 月（+0.93pp）</strong>、<strong>7 月（+0.81pp，胜率 65%）</strong>，而 3 月（+0.08pp）、8 月（+0.16pp）、10 月（+0.16pp）最易震荡磨损——与财报季和 Q4 机构做账高度吻合，可用于校准持仓耐心。</p>
+      </div>
+    </div>
+  </section>
+
+  <footer class="foot">基于本机 1986–2026 实时快照、71 轮交易账本、历史韵律拟合与红队审计交叉生成 · 截至 2026-11-20 美股收盘</footer>
+</main>
+<script src="导览V2信号/v2-glossary.js" defer></script>
+</body>
+</html>

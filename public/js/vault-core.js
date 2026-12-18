@@ -1,0 +1,568 @@
+"use strict";
+
+/**
+ * 财富手机APP · 端到端 AES-256-GCM 加密保险箱与双模式存储隔离引擎
+ *
+ * 安全设计不变量：
+ * 1. 默认进入「公开透明版」：仅暴露公开行情与脱敏演示模板，不读取、不暴露任何个人持仓；
+ * 2. 真正的端到端加密：仅支持 PBKDF2-SHA256 (310,000 次) + AES-256-GCM (256-bit) 认证加密，
+ *    与 tools/vault-cli.mjs 100% 字节级兼容；
+ * 3. 零明文落盘：解密后的个人持仓、成本价、QQQM 多账本与决策日志仅存活于闭包内存，
+ *    绝不以明文形式写入 localStorage / sessionStorage / IndexedDB；
+ * 4. 解锁态下的手机端记账修改会实时使用内存会话密钥 + 全新 12 字节随机 IV 重新加密存入本机密文槽位；
+ * 5. 一键锁定或空闲/切后台超时瞬间清零内存密钥与明文，全站无刷新热切换回透明版。
+ */
+(() => {
+  const VAULT_FORMAT = "wealth-vault-enc-v1";
+  const VAULT_KDF = "PBKDF2-SHA256";
+  const VAULT_CIPHER = "AES-256-GCM";
+  const DEFAULT_ITERATIONS = 310000;
+  const MIN_PASSWORD_LEN = 6;
+
+  const DEVICE_VAULT_KEY = "wm_vault_device_enc.v1";
+  const AUTOLOCK_PREF_KEY = "wm_vault_autolock_min.v1";
+  const REMOTE_VAULT_URL = "./data/vault.enc.json";
+
+  // 4 个受保险箱严格隔离托管的隐私业务存储键
+  const KEY_TO_FIELD = Object.freeze({
+    "wealth-guide-financing-round.v3.2": "financingV32",
+    "wealthGuideSemiPortfolioV1": "semiProfile",
+    "wealth-guide-qqqm-books.v4": "qqqmStore",
+    "wg_v2_decision_journal_v1": "decisionJournal",
+  });
+
+  // 闭包私密态（外部不可直接读取明文对象或密钥）
+  let _unlocked = false;
+  let _sessionKey = null;         // CryptoKey (non-extractable)
+  let _sessionSaltB64 = null;
+  let _sessionIterations = DEFAULT_ITERATIONS;
+  let _payload = null;            // 仅在解锁态存于内存
+  let _source = "none";           // "remote" | "device" | "imported" | "created"
+  let _remoteEnvelope = null;     // 已拉取的远端密文包缓存
+  let _remoteLoaded = false;
+  let _guestMemory = Object.create(null);
+  let _failedAttempts = 0;
+  let _lockoutUntil = 0;
+  let _lastActivityAt = Date.now();
+  let _hiddenAt = 0;
+  let _autoLockMinutes = readAutoLockPref();
+  let _persistTimer = null;
+  let _persistQueue = Promise.resolve();
+  let _dirtyDeviceSync = false;
+
+  function readAutoLockPref() {
+    try {
+      const v = Number(localStorage.getItem(AUTOLOCK_PREF_KEY));
+      return [1, 5, 15, 30].includes(v) ? v : 15;
+    } catch {
+      return 15;
+    }
+  }
+
+  function hasWebCrypto() {
+    return Boolean(typeof window !== "undefined" && window.crypto && window.crypto.subtle);
+  }
+
+  function bytesToBase64(bytes) {
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function base64ToBytes(b64) {
+    const bin = atob(String(b64 || ""));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async function deriveAesKey(password, saltBytes, iterations = DEFAULT_ITERATIONS) {
+    if (!hasWebCrypto()) {
+      throw new Error("当前浏览器环境不支持加密引擎（请通过 HTTPS 链接访问正式版）");
+    }
+    const enc = new TextEncoder();
+    const baseKey = await window.crypto.subtle.importKey(
+      "raw",
+      enc.encode(password),
+      { name: "PBKDF2" },
+      false,
+      ["deriveKey"]
+    );
+    return window.crypto.subtle.deriveKey(
+      {
+        name: "PBKDF2",
+        salt: saltBytes,
+        iterations,
+        hash: "SHA-256",
+      },
+      baseKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"]
+    );
+  }
+
+  function normalizePayload(raw) {
+    return {
+      schema: "wealth-mobile-vault.v1",
+      ownerLabel: typeof raw?.ownerLabel === "string" && raw.ownerLabel.trim()
+        ? raw.ownerLabel.trim().slice(0, 24)
+        : "个人完整账户",
+      updatedAt: raw?.updatedAt || new Date().toISOString(),
+      financingV32: raw?.financingV32 && typeof raw.financingV32 === "object" ? raw.financingV32 : null,
+      semiProfile: raw?.semiProfile && typeof raw.semiProfile === "object" ? raw.semiProfile : null,
+      qqqmStore: raw?.qqqmStore && typeof raw.qqqmStore === "object" ? raw.qqqmStore : null,
+      decisionJournal: Array.isArray(raw?.decisionJournal) ? raw.decisionJournal : [],
+    };
+  }
+
+  async function decryptEnvelopeWithPassword(envelope, password) {
+    if (!envelope || envelope.format !== VAULT_FORMAT || !envelope.configured) {
+      throw new Error("保险箱尚未配置密文数据");
+    }
+    const salt = base64ToBytes(envelope.salt);
+    const iv = base64ToBytes(envelope.iv);
+    const ciphertext = base64ToBytes(envelope.ciphertext);
+    const iterations = Number(envelope.iterations) || DEFAULT_ITERATIONS;
+    const key = await deriveAesKey(password, salt, iterations);
+    try {
+      const plainBuf = await window.crypto.subtle.decrypt(
+        { name: "AES-GCM", iv },
+        key,
+        ciphertext
+      );
+      const text = new TextDecoder().decode(plainBuf);
+      const parsed = normalizePayload(JSON.parse(text));
+      return { payload: parsed, key, saltB64: envelope.salt, iterations };
+    } catch {
+      throw new Error("主密码错误或密文校验未通过");
+    }
+  }
+
+  async function encryptPayloadWithSessionKey(payloadObj, key, saltB64, iterations) {
+    const iv = window.crypto.getRandomValues(new Uint8Array(12));
+    const encoded = new TextEncoder().encode(JSON.stringify(normalizePayload(payloadObj)));
+    const cipherBuf = await window.crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      encoded
+    );
+    return {
+      format: VAULT_FORMAT,
+      configured: true,
+      kdf: VAULT_KDF,
+      iterations,
+      cipher: VAULT_CIPHER,
+      salt: saltB64,
+      iv: bytesToBase64(iv),
+      ciphertext: bytesToBase64(new Uint8Array(cipherBuf)),
+      updatedAt: payloadObj.updatedAt || new Date().toISOString(),
+    };
+  }
+
+  async function encryptPayloadWithNewPassword(payloadObj, password) {
+    if (typeof password !== "string" || password.length < MIN_PASSWORD_LEN) {
+      throw new Error(`主密码长度不能少于 ${MIN_PASSWORD_LEN} 位`);
+    }
+    const salt = window.crypto.getRandomValues(new Uint8Array(16));
+    const key = await deriveAesKey(password, salt, DEFAULT_ITERATIONS);
+    const saltB64 = bytesToBase64(salt);
+    const envelope = await encryptPayloadWithSessionKey(payloadObj, key, saltB64, DEFAULT_ITERATIONS);
+    return { envelope, key, saltB64, iterations: DEFAULT_ITERATIONS };
+  }
+
+  function readDeviceEnvelope() {
+    try {
+      const raw = localStorage.getItem(DEVICE_VAULT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.format === VAULT_FORMAT && parsed.configured ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeDeviceEnvelope(envelope) {
+    try {
+      localStorage.setItem(DEVICE_VAULT_KEY, JSON.stringify(envelope));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function fetchRemoteEnvelope(force = false) {
+    if (_remoteLoaded && !force) return _remoteEnvelope;
+    try {
+      const res = await fetch(`${REMOTE_VAULT_URL}?t=${Date.now()}`, { cache: "no-store" });
+      if (res.ok) {
+        const json = await res.json();
+        _remoteEnvelope = json && json.format === VAULT_FORMAT ? json : null;
+      } else {
+        _remoteEnvelope = null;
+      }
+    } catch {
+      _remoteEnvelope = null;
+    } finally {
+      _remoteLoaded = true;
+    }
+    return _remoteEnvelope;
+  }
+
+  function isEnvelopeConfigured(env) {
+    return Boolean(env && env.format === VAULT_FORMAT && env.configured === true && env.ciphertext);
+  }
+
+  function emitVaultChanged(reason = "toggle") {
+    try {
+      window.dispatchEvent(new CustomEvent("wealth-vault-changed", {
+        detail: {
+          unlocked: _unlocked,
+          source: _source,
+          ownerLabel: _unlocked ? (_payload?.ownerLabel || "个人完整账户") : "透明访客版",
+          updatedAt: _unlocked ? (_payload?.updatedAt || null) : null,
+          dirtyDeviceSync: _dirtyDeviceSync,
+          reason,
+        },
+      }));
+    } catch {}
+    // 同步触发主工作台重绘（确保半导体脉冲、蒙特卡洛、回测与雷达同步切换）
+    try {
+      window.rerenderWealthWorkbench?.();
+    } catch {}
+  }
+
+  function scheduleDeviceReEncrypt() {
+    if (!_unlocked || !_sessionKey || !_payload) return;
+    clearTimeout(_persistTimer);
+    _persistTimer = setTimeout(() => {
+      if (!_unlocked || !_sessionKey || !_payload) return;
+      const snapshotPayload = JSON.parse(JSON.stringify(_payload));
+      const key = _sessionKey;
+      const saltB64 = _sessionSaltB64;
+      const iters = _sessionIterations;
+      _persistQueue = _persistQueue.then(async () => {
+        try {
+          const env = await encryptPayloadWithSessionKey(snapshotPayload, key, saltB64, iters);
+          if (writeDeviceEnvelope(env)) {
+            _dirtyDeviceSync = true;
+            window.dispatchEvent(new CustomEvent("wealth-vault-saved", {
+              detail: { updatedAt: env.updatedAt },
+            }));
+          }
+        } catch {}
+      });
+    }, 180);
+  }
+
+  // 安全销毁所有内存明文与会话密钥，瞬时切回透明版
+  function lock(reason = "manual") {
+    clearTimeout(_persistTimer);
+    _unlocked = false;
+    _sessionKey = null;
+    _sessionSaltB64 = null;
+    _payload = null;
+    _source = "none";
+    _dirtyDeviceSync = false;
+    _guestMemory = Object.create(null);
+    emitVaultChanged(reason);
+  }
+
+  async function unlock(password) {
+    const now = Date.now();
+    if (now < _lockoutUntil) {
+      const waitSec = Math.ceil((_lockoutUntil - now) / 1000);
+      throw new Error(`密码尝试过于频繁，请 ${waitSec} 秒后再试`);
+    }
+    if (typeof password !== "string" || password.length < 1) {
+      throw new Error("请输入主密码");
+    }
+
+    const remoteEnv = await fetchRemoteEnvelope(true);
+    const deviceEnv = readDeviceEnvelope();
+    const hasRemote = isEnvelopeConfigured(remoteEnv);
+    const hasDevice = isEnvelopeConfigured(deviceEnv);
+
+    if (!hasRemote && !hasDevice) {
+      throw new Error("当前尚未配置个人加密保险箱，请先在下方点击「新建个人保险箱」或在电脑端生成 vault.enc.json。");
+    }
+
+    let remoteRes = null;
+    let deviceRes = null;
+    let lastErr = null;
+
+    if (hasDevice) {
+      try {
+        deviceRes = await decryptEnvelopeWithPassword(deviceEnv, password);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (hasRemote) {
+      try {
+        remoteRes = await decryptEnvelopeWithPassword(remoteEnv, password);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    if (!remoteRes && !deviceRes) {
+      _failedAttempts += 1;
+      if (_failedAttempts >= 3) {
+        const delayMs = Math.min(30_000, Math.pow(2, _failedAttempts - 2) * 1000);
+        _lockoutUntil = Date.now() + delayMs;
+      }
+      throw lastErr || new Error("主密码错误，无法解密个人保险箱");
+    }
+
+    // 若云端与本机密文均解密成功，自动选用 updatedAt 更新的一份
+    let chosen = remoteRes;
+    let chosenSource = "remote";
+    if (deviceRes && !remoteRes) {
+      chosen = deviceRes;
+      chosenSource = "device";
+    } else if (deviceRes && remoteRes) {
+      const dTime = Date.parse(deviceRes.payload.updatedAt || "") || 0;
+      const rTime = Date.parse(remoteRes.payload.updatedAt || "") || 0;
+      if (dTime > rTime) {
+        chosen = deviceRes;
+        chosenSource = "device";
+      }
+    }
+
+    _failedAttempts = 0;
+    _lockoutUntil = 0;
+    _unlocked = true;
+    _sessionKey = chosen.key;
+    _sessionSaltB64 = chosen.saltB64;
+    _sessionIterations = chosen.iterations;
+    _payload = chosen.payload;
+    _source = chosenSource;
+    _dirtyDeviceSync = chosenSource === "device";
+    _lastActivityAt = Date.now();
+    _hiddenAt = 0;
+
+    emitVaultChanged("unlock");
+    return getStatus();
+  }
+
+  /**
+   * 在手机端直接创建一个全新的个人加密保险箱（或用自定义初始持仓创建）
+   */
+  async function createNewVault(password, initialData = {}) {
+    if (typeof password !== "string" || password.length < MIN_PASSWORD_LEN) {
+      throw new Error(`主密码长度不能少于 ${MIN_PASSWORD_LEN} 位`);
+    }
+    const payload = normalizePayload({
+      ownerLabel: initialData.ownerLabel || "个人完整账户",
+      updatedAt: new Date().toISOString(),
+      financingV32: initialData.financingV32 || { symbol: "QQQ", positions: {}, history: [] },
+      semiProfile: initialData.semiProfile || null,
+      qqqmStore: initialData.qqqmStore || null,
+      decisionJournal: Array.isArray(initialData.decisionJournal) ? initialData.decisionJournal : [],
+    });
+    const { envelope, key, saltB64, iterations } = await encryptPayloadWithNewPassword(payload, password);
+    writeDeviceEnvelope(envelope);
+
+    _unlocked = true;
+    _sessionKey = key;
+    _sessionSaltB64 = saltB64;
+    _sessionIterations = iterations;
+    _payload = payload;
+    _source = "created";
+    _dirtyDeviceSync = true;
+    _lastActivityAt = Date.now();
+    emitVaultChanged("create");
+    return envelope;
+  }
+
+  /**
+   * 导入外部加密的 vault.enc.json 并立即解密激活
+   */
+  async function importEncryptedEnvelope(envelopeObj, password) {
+    if (!isEnvelopeConfigured(envelopeObj)) {
+      throw new Error("所选文件不是有效的加密保险箱文件（vault.enc.json）");
+    }
+    const res = await decryptEnvelopeWithPassword(envelopeObj, password);
+    writeDeviceEnvelope(envelopeObj);
+    _unlocked = true;
+    _sessionKey = res.key;
+    _sessionSaltB64 = res.saltB64;
+    _sessionIterations = res.iterations;
+    _payload = res.payload;
+    _source = "imported";
+    _dirtyDeviceSync = true;
+    _lastActivityAt = Date.now();
+    emitVaultChanged("import");
+    return getStatus();
+  }
+
+  /**
+   * 导出当前已解锁状态的全新加密包（AES-256-GCM 密文，可安全发回电脑同步到云端）
+   */
+  async function exportEncryptedEnvelope() {
+    if (!_unlocked || !_sessionKey || !_payload) {
+      throw new Error("请先解锁个人保险箱后再导出加密备份");
+    }
+    return encryptPayloadWithSessionKey(_payload, _sessionKey, _sessionSaltB64, _sessionIterations);
+  }
+
+  /**
+   * 在已解锁态下修改主密码并重新全量加密
+   */
+  async function changePassword(newPassword) {
+    if (!_unlocked || !_payload) {
+      throw new Error("请先解锁个人保险箱后再修改主密码");
+    }
+    _payload.updatedAt = new Date().toISOString();
+    const { envelope, key, saltB64, iterations } = await encryptPayloadWithNewPassword(_payload, newPassword);
+    writeDeviceEnvelope(envelope);
+    _sessionKey = key;
+    _sessionSaltB64 = saltB64;
+    _sessionIterations = iterations;
+    _dirtyDeviceSync = true;
+    emitVaultChanged("rekey");
+    return envelope;
+  }
+
+  /**
+   * 清除本机密文覆盖层（回退到云端 vault.enc.json）
+   */
+  function clearDeviceOverride() {
+    try { localStorage.removeItem(DEVICE_VAULT_KEY); } catch {}
+    if (_unlocked) lock("clear-device");
+    else emitVaultChanged("clear-device");
+  }
+
+  /**
+   * 统一存储读写代理：供 4 个核心业务模块透明调用
+   */
+  function getItem(key) {
+    const field = KEY_TO_FIELD[key];
+    if (!field) {
+      try { return localStorage.getItem(key); } catch { return null; }
+    }
+    if (!_unlocked) {
+      return Object.hasOwn(_guestMemory, key) ? _guestMemory[key] : null;
+    }
+    const val = _payload?.[field];
+    if (val === null || val === undefined) return null;
+    return JSON.stringify(val);
+  }
+
+  function setItem(key, valueStr) {
+    const field = KEY_TO_FIELD[key];
+    if (!field) {
+      try { localStorage.setItem(key, valueStr); } catch {}
+      return;
+    }
+    if (!_unlocked) {
+      // 透明版仅写纯内存访客沙盒，刷新即干净复原，永不污染真实保险箱
+      _guestMemory[key] = String(valueStr);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(valueStr);
+      _payload[field] = parsed;
+      _payload.updatedAt = new Date().toISOString();
+      _lastActivityAt = Date.now();
+      scheduleDeviceReEncrypt();
+    } catch {}
+  }
+
+  function setAutoLockMinutes(mins) {
+    const valid = [1, 5, 15, 30].includes(Number(mins)) ? Number(mins) : 5;
+    _autoLockMinutes = valid;
+    try { localStorage.setItem(AUTOLOCK_PREF_KEY, String(valid)); } catch {}
+    _lastActivityAt = Date.now();
+    return valid;
+  }
+
+  function getRemainingLockSeconds() {
+    if (!_unlocked) return 0;
+    const elapsed = Date.now() - _lastActivityAt;
+    return Math.max(0, Math.ceil((_autoLockMinutes * 60_000 - elapsed) / 1000));
+  }
+
+  function getStatus() {
+    const deviceEnv = readDeviceEnvelope();
+    return {
+      unlocked: _unlocked,
+      source: _source,
+      ownerLabel: _unlocked ? (_payload?.ownerLabel || "个人完整账户") : "透明访客版",
+      updatedAt: _unlocked ? (_payload?.updatedAt || null) : null,
+      hasRemoteVault: isEnvelopeConfigured(_remoteEnvelope),
+      hasDeviceVault: isEnvelopeConfigured(deviceEnv),
+      remoteUpdatedAt: _remoteEnvelope?.updatedAt || null,
+      deviceUpdatedAt: deviceEnv?.updatedAt || null,
+      dirtyDeviceSync: _dirtyDeviceSync,
+      autoLockMinutes: _autoLockMinutes,
+      remainingSeconds: getRemainingLockSeconds(),
+      cryptoSupported: hasWebCrypto(),
+    };
+  }
+
+  // 自动锁屏哨兵：切后台超时或长时间无操作自动上锁清内存
+  const touchActivity = () => {
+    if (_unlocked) _lastActivityAt = Date.now();
+  };
+  for (const evt of ["pointerdown", "keydown", "touchstart"]) {
+    window.addEventListener(evt, touchActivity, { passive: true });
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!_unlocked) return;
+    if (document.hidden) {
+      _hiddenAt = Date.now();
+    } else {
+      const awayMs = _hiddenAt ? (Date.now() - _hiddenAt) : 0;
+      _hiddenAt = 0;
+      if (awayMs >= _autoLockMinutes * 60_000) {
+        lock("auto-lock-background");
+      }
+    }
+  });
+  setInterval(() => {
+    if (!_unlocked) return;
+    if (Date.now() - _lastActivityAt >= _autoLockMinutes * 60_000) {
+      lock("auto-lock-idle");
+    }
+  }, 5000);
+
+  // 页面卸载时清理闭包敏感对象
+  window.addEventListener("pagehide", () => {
+    if (_unlocked) {
+      _sessionKey = null;
+      _payload = null;
+    }
+  });
+
+  // 预加载远端密文状态元信息（只拉取密文壳，未输入密码无法解密）
+  fetchRemoteEnvelope(false);
+
+  window.wealthVault = Object.freeze({
+    isUnlocked: () => _unlocked,
+    getStatus,
+    getItem,
+    setItem,
+    unlock,
+    lock,
+    createNewVault,
+    importEncryptedEnvelope,
+    exportEncryptedEnvelope,
+    changePassword,
+    clearDeviceOverride,
+    setAutoLockMinutes,
+    getRemainingLockSeconds,
+    fetchRemoteEnvelope,
+    // 仅供自动化测试验证加解密字节级互通
+    _cryptoUtils: {
+      encryptPayloadWithNewPassword,
+      decryptEnvelopeWithPassword,
+      VAULT_FORMAT,
+      DEFAULT_ITERATIONS,
+    },
+  });
+})();

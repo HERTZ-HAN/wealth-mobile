@@ -1,0 +1,121 @@
+.v2-margin {
+  --v2-margin-focus: color-mix(in srgb, var(--accent) 8%, var(--card));
+  min-width: 0;
+}
+.v2-margin h5 { margin: 0; color: var(--ink); font-size: 14px; }
+.v2-margin .v2-margin-note { margin: 5px 0 0; color: var(--ink-2); font-size: 12px; }
+.v2-margin-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 7px 12px;
+  margin-top: 9px;
+}
+.v2-margin-toolbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.v2-margin-toolbar select {
+  min-height: 32px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+.v2-margin-toolbar select:focus-visible, .v2-margin-assumptions summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.v2-margin-period {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.v2-margin-comparison {
+  width: 100%;
+  margin-top: 7px;
+  table-layout: fixed;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  border-spacing: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.v2-margin-comparison th, .v2-margin-comparison td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.v2-margin-comparison thead th {
+  background: var(--card-2);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.v2-margin-comparison thead th:first-child { width: 22%; }
+.v2-margin-comparison tbody th {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.v2-margin-comparison th:first-child { text-align: left; }
+.v2-margin-comparison tbody tr:last-child > * { border-bottom: 0; }
+.v2-margin-comparison tr > :nth-child(2) { background: var(--v2-margin-focus); }
+.v2-margin-comparison .v2-margin-primary-value { color: var(--ink); font-weight: 700; }
+.v2-margin-comparison td[data-effect="positive"] { color: var(--v2-on, var(--ok)); }
+.v2-margin-comparison td[data-effect="negative"] { color: var(--v2-off, var(--warn)); }
+.v2-margin-comparison th small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+.v2-margin-comparison td small.v2-margin-trim-count {
+  display: inline-block;
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.v2-margin-decision {
+  margin-top: 9px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--v2-margin-focus);
+}
+.v2-margin-decision h5 { font-size: 13px; }
+.v2-margin .v2-margin-decision p { margin: 3px 0 0; }
+.v2-margin-assumptions {
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.v2-margin-assumptions summary { cursor: pointer; font-weight: 650; }
+@media (max-width: 460px) {
+  .v2-margin-comparison th, .v2-margin-comparison td { padding: 6px 4px; }
+  .v2-margin-comparison { font-size: 12px; }
+  .v2-margin-comparison thead th, .v2-margin-comparison tbody th { font-size: 11px; }
+}
+.v2-v3-ledger-details {
+  margin-top: 14px;
+}
+.v2-v3-ledger-details > summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 650;
+  padding-block: 7px;
+}
+.disclosure-context {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}

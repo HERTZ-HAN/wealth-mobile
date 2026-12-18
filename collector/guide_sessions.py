@@ -1,0 +1,81 @@
+"""One regular-session calendar for the guide, entry system and SMH."""
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+NY = ZoneInfo("America/New_York")
+GRACE = timedelta(minutes=30)
+US_MARKET_HOLIDAYS: frozenset[str] = frozenset({
+    "2025-01-01", "2025-01-09", "2025-01-20", "2025-02-17", "2025-04-18",
+    "2025-05-26", "2025-06-19", "2025-07-04", "2025-09-01", "2025-11-27", "2025-12-25",
+    "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25",
+    "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25",
+    "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31",
+    "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24",
+    "2028-01-17", "2028-02-21", "2028-04-14", "2028-05-29", "2028-06-19",
+    "2028-07-04", "2028-09-04", "2028-11-23", "2028-12-25",
+    "2029-01-01", "2029-01-15", "2029-02-19", "2029-03-30", "2029-05-28",
+    "2029-06-19", "2029-07-04", "2029-09-03", "2029-11-22", "2029-12-25",
+    "2030-01-01", "2030-01-21", "2030-02-18", "2030-04-19", "2030-05-27",
+    "2030-06-19", "2030-07-04", "2030-09-02", "2030-11-28", "2030-12-25",
+})
+
+
+def _is_us_trading_day(d: date) -> bool:
+    return d.weekday() < 5 and d.isoformat() not in US_MARKET_HOLIDAYS
+
+
+def us_week_lock_day(d: date) -> date:
+    """Use the final trading session of the ISO week."""
+    fri = d + timedelta(days=4 - d.weekday())
+    cur = fri
+    for _ in range(5):
+        if _is_us_trading_day(cur):
+            return cur
+        cur -= timedelta(days=1)
+    return fri
+
+
+def us_regular_close_time(day):
+    """Return the regular-session close, Eastern time."""
+    if day.weekday() >= 5:
+        return time(16)
+    if day.month == 11 and day.weekday() == 4 and 23 <= day.day <= 29:
+        return time(13)
+    if day.month == 12 and day.day == 24:
+        return time(13)
+    if day.month == 7 and day.day == 3 and day.weekday() <= 3:
+        return time(13)
+    return time(16)
+
+
+def expected_close(now: datetime) -> date:
+    local = now.astimezone(NY)
+    day = local.date()
+    if local < datetime.combine(day, us_regular_close_time(day), NY) + GRACE:
+        day -= timedelta(days=1)
+    while not _is_us_trading_day(day):
+        day -= timedelta(days=1)
+    return day
+
+
+def last_source_close(meta: dict) -> date:
+    """Limit bars by the vendor timestamp, separately from local confirmation time."""
+    stamp = meta.get("regularMarketTime")
+    if not isinstance(stamp, (int, float)):
+        raise ValueError("Missing regular market timestamp")
+    return expected_close(datetime.fromtimestamp(stamp, NY) + GRACE)
+
+
+def next_confirmation(close_day: date) -> datetime:
+    """A cached close expires when the next regular session should be final."""
+    day = close_day + timedelta(days=1)
+    while not _is_us_trading_day(day):
+        day += timedelta(days=1)
+    return datetime.combine(day, us_regular_close_time(day), NY) + GRACE
+
+
+def closing_tick(stamp: datetime) -> bool:
+    local = stamp.astimezone(NY)
+    day = local.date()
+    cutoff = datetime.combine(day, us_regular_close_time(day), NY)
+    return _is_us_trading_day(day) and cutoff <= local <= cutoff + timedelta(seconds=1)

@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>半导体信号灯 · SMH vs SOXX/XLK 与港股 20% 资本利得税深度回测研报</title>
+<style>
+:root {
+  --bg: #f8fafc; --card: #ffffff; --ink: #0f172a; --ink2: #334155; --muted: #64748b;
+  --line: #e2e8f0; --accent: #2563eb; --green: #16a34a; --red: #dc2626; --amber: #d97706;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  line-height: 1.68; -webkit-font-smoothing: antialiased;
+}
+.top-nav {
+  position: sticky; top: 0; z-index: 50; background: rgba(248, 250, 252, 0.9);
+  backdrop-filter: blur(12px); border-bottom: 1px solid var(--line);
+}
+.top-nav-inner {
+  max-width: 1060px; margin: 0 auto; padding: 10px 22px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.back-link { font-size: 13px; font-weight: 650; color: var(--accent); text-decoration: none; }
+.back-link:hover { text-decoration: underline; }
+.nav-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.nav-pills a {
+  font-size: 12px; font-weight: 600; color: var(--ink2); text-decoration: none;
+  padding: 4px 10px; border-radius: 999px; background: #fff; border: 1px solid var(--line);
+}
+.nav-pills a:hover, .nav-pills a.is-cur { border-color: var(--accent); color: var(--accent); background: #eff6ff; }
+.page { max-width: 1060px; margin: 0 auto; padding: 26px 22px 68px; }
+.hero {
+  background: linear-gradient(135deg, #1e1b4b 0%, #312e81 48%, #0f172a 100%);
+  color: #f8fafc; border-radius: 22px; padding: 34px 36px; margin-bottom: 22px;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18);
+}
+.hero-tag {
+  display: inline-block; padding: 4px 11px; border-radius: 999px;
+  background: rgba(251, 146, 60, 0.22); color: #fdba74; font-size: 12px; font-weight: 650; margin-bottom: 12px;
+}
+.hero h1 { margin: 0 0 10px; font-size: 28px; letter-spacing: -0.02em; line-height: 1.25; }
+.hero p { margin: 0; color: #cbd5e1; font-size: 14.5px; max-width: 880px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 22px; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 15px 17px; }
+.kpi small { display: flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); font-weight: 650; }
+.kpi strong { display: block; font-size: 21px; margin: 5px 0 3px; font-variant-numeric: tabular-nums; }
+.kpi span { font-size: 12px; color: var(--ink2); }
+.kpi strong.up { color: var(--green); }
+.kpi strong.down { color: var(--red); }
+.kpi strong.warn { color: var(--amber); }
+.kpi strong.accent { color: var(--accent); }
+.card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  padding: 24px 26px; margin-bottom: 22px; box-shadow: 0 2px 12px rgba(15, 23, 42, 0.03);
+}
+.card h2 { margin: 0 0 6px; font-size: 19px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border-radius: 8px; background: #eff6ff; color: var(--accent);
+  font-size: 13px; font-weight: 750; flex-shrink: 0;
+}
+.sub { margin: 0 0 14px; font-size: 13.5px; color: var(--muted); }
+.callout { border-radius: 11px; padding: 14px 18px; margin: 14px 0; font-size: 13.8px; }
+.callout.green { background: #f0fdf4; border-left: 4px solid var(--green); color: #14532d; }
+.callout.blue { background: #eff6ff; border-left: 4px solid var(--accent); color: #1e3a8a; }
+.callout.amber { background: #fffbeb; border-left: 4px solid var(--amber); color: #78350f; }
+.callout.red { background: #fef2f2; border-left: 4px solid var(--red); color: #7f1d1d; }
+.chart-svg { width: 100%; height: auto; display: block; margin: 10px 0 8px; }
+.grid-line { stroke: #e2e8f0; stroke-width: 1; }
+.grid-zero { stroke: #64748b; stroke-width: 1.3; }
+.axis-txt { font-size: 11px; fill: #64748b; font-variant-numeric: tabular-nums; }
+.axis-txt-bold { font-size: 11.2px; fill: #0f172a; font-weight: 650; }
+.axis-txt-dim { font-size: 10px; fill: #64748b; font-variant-numeric: tabular-nums; }
+.bar-val-bold { font-size: 11px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.zone-lbl { font-size: 11px; font-weight: 700; }
+.tbl-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12.8px; margin-top: 10px; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+th { background: #f8fafc; color: var(--muted); font-weight: 650; font-size: 11.8px; white-space: nowrap; }
+.pos { color: var(--green); font-weight: 650; }
+.neg { color: var(--red); font-weight: 650; }
+.pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700; white-space: nowrap; display: inline-block; }
+.pill.green { background: #dcfce7; color: #166534; }
+.pill.amber { background: #fef3c7; color: #92400e; }
+.pill.red { background: #fee2e2; color: #991b1b; }
+.pill.blue { background: #dbeafe; color: #1e40af; }
+.help-tip {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border-radius: 999px; border: 1px solid #cbd5e1;
+  background: #f8fafc; color: #475569; font-size: 10.5px; font-weight: 700;
+  cursor: help; padding: 0; margin-left: 3px; vertical-align: middle; line-height: 1;
+}
+.help-tip:hover { background: #2563eb; color: #fff; border-color: #2563eb; }
+.wg-tooltip-popover {
+  position: fixed; z-index: 9999; max-width: 310px; padding: 10px 13px; border-radius: 12px;
+  background: #0f172a; color: #f8fafc; font-size: 12.5px; line-height: 1.55;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.35); border: 1px solid rgba(148, 163, 184, 0.25);
+}
+.wg-tip-title { display: block; font-size: 12.5px; color: #7dd3fc; margin-bottom: 3px; }
+.foot { text-align: center; font-size: 12px; color: var(--muted); margin-top: 28px; }
+@media print { .top-nav { display: none; } body { background: #fff; } .page { padding: 8px; } .card { break-inside: avoid; box-shadow: none; } }
+</style>
+
+<style id="wm-subpage-bar-style">
+.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
+.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
+.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html,body{max-width:100vw;overflow-x:hidden}
+table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+</style>
+</head>
+<body>
+<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more">‹ 返回财富工作台</a><span class="wm-back-title">SMH 半导体信号灯研报</span></div>
+<nav class="top-nav" aria-label="研报导航">
+  <div class="top-nav-inner">
+    <a class="back-link" href="财富工具导览.html#semiconductor-lighthouse">← 返回「半导体信号灯」实盘监控台</a>
+    <div class="nav-pills">
+      <a href="SMH半导体信号灯深度回测研报.html" class="is-cur">★ 半导体信号灯</a>
+      <a href="V3.2五大前沿量化课题实证研报.html">五大前沿课题</a>
+      <a href="V3.2超额收益规律与后市展望.html">超额规律与展望</a>
+      <a href="V3.2深层因果架构与全局定位研报.html">深层因果架构</a>
+    </div>
+  </div>
+</nav>
+
+<main class="page">
+  <header class="hero">
+    <span class="hero-tag">SEMICONDUCTOR LIGHTHOUSE V1.1 · TASK-202611-04 · 32.5 年实证 &amp; 港股 20% 盈利税精确清算</span>
+    <h1>半导体信号灯 · SMH 标的选型、物理断崖与港股 20% 资本利得税策略研报</h1>
+    <p>基于 SMH / SOXX / XLK / VGT / QQQ / ^SOX 截至 2026-11-20 的全周期含分红复权日线，专门建模<strong>港股账户盈利 20% 资本利得税（扁平 20% · 自然年度盈亏互抵 · 跨年不结转 · 0 天 Wash Sale）</strong>并与美税 15/32% 交叉对照，定版可嵌入工作台自动监控的「半导体信号灯」与年末税盾/防成本重置陷阱方案。</p>
+  </header>
+
+  <section class="kpi-grid">
+    <div class="kpi"><small>标的选型结论</small><strong class="up">SMH 完胜 SOXX</strong><span>降波动或互抵换仓直接选 XLK / VGT / QQQ</span></div>
+    <div class="kpi"><small>SMH 波动物理断崖 <button type="button" class="help-tip" data-tip-title="SMH 45% 物理断崖" data-tip="纳指 V3.2 的波动断崖是 30%，而高弹性半导体的复利断崖是 45%：25–35% 时几何年化 +36.6%，超过 45% 骤降至 −17%~−25%。" aria-label="SMH 45% 物理断崖说明">?</button></small><strong class="down">45% 红线（现 75.1%）</strong><span>当下亮「橙灯高波冻结」，严禁左侧加仓</span></div>
+    <div class="kpi"><small>港股 20% 高频轮动税损 <button type="button" class="help-tip" data-tip-title="港股 20% 税损（Tax Drag）" data-tip="港股账户按 20% 扁平税率且按自然年度盈亏互抵、跨年亏损不结转：高频轮动既在牛市每次被抽走 20% 盈利，又在熊市年份制造大量跨年作废亏损，年均税损高达 −2.71pp ~ −3.95pp，比美税还惨！" aria-label="港股 20% 税损（Tax Drag）说明">?</button></small><strong class="down">−2.7 ~ −4.0pp/年</strong><span>20% 扁平税 + 跨年作废彻底击穿高频轮动</span></div>
+    <div class="kpi"><small>港股 20% 组合税后第 1</small><strong class="accent">19.46% / SR 0.775</strong><span>右侧走廊收口（跌不割·强势削回15%）仅 4 笔交易</span></div>
+  </section>
+
+  <section class="card">
+    <h2><span class="badge">01</span> 标的基因审计：SMH 要不要换成 SOXX，还是切向非纯半导体 XLK / VGT / QQQ？</h2>
+    <p class="sub">2004–2026（22.8 年）与近 10 年同口径含分红全收益对比，同步结合截至 2026-11-20 实盘跌幅与波动率。</p>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>标的</th><th>最新价</th><th>距前高回撤</th><th>20日波动</th><th>22年年化 / 夏普</th><th>22年最大回撤</th><th>近10年年化 / 夏普</th><th>5年 Beta</th><th>选型结论</th></tr></thead>
+        <tbody><tr><td><strong>SMH</strong></td><td>$400.06</td><td class="neg">-40.19%</td><td class="neg">75.1%</td><td>14.62% / <strong>0.603</strong></td><td>-65.77%</td><td>28.65% / <strong>0.909</strong></td><td>1.45x</td><td><span class="pill green">纯半导体最优核心</span></td></tr><tr><td><strong>SOXX</strong></td><td>$123.40</td><td class="neg">-43.48%</td><td class="neg">85.0%</td><td>14.24% / <strong>0.582</strong></td><td>-66.85%</td><td>26.22% / <strong>0.833</strong></td><td>1.51x</td><td><span class="pill red">全面劣于 SMH，不换</span></td></tr><tr><td><strong>XLK</strong></td><td>$149.01</td><td class="neg">-26.23%</td><td class="neg">50.9%</td><td>13.70% / <strong>0.682</strong></td><td>-53.04%</td><td>21.32% / <strong>0.888</strong></td><td>1.10x</td><td><span class="pill blue">最优非纯半宽科技 / 互抵承接</span></td></tr><tr><td><strong>VGT</strong></td><td>$97.64</td><td class="neg">-24.78%</td><td class="neg">46.7%</td><td>13.80% / <strong>0.681</strong></td><td>-54.63%</td><td>21.51% / <strong>0.897</strong></td><td>1.10x</td><td><span class="pill blue">与 XLK 等价 / 降波承接</span></td></tr><tr><td><strong>QQQ</strong></td><td>$608.45</td><td class="neg">-19.90%</td><td class="">40.5%</td><td>13.91% / <strong>0.713</strong></td><td>-53.40%</td><td>18.58% / <strong>0.862</strong></td><td>1.00x</td><td><span class="pill green">V3.2 主战舰底仓归宿</span></td></tr></tbody>
+      </table>
+    </div>
+    <div class="callout green">
+      <strong>一锤定音的标的铁律：</strong><br>
+      ① <strong>绝不把 SMH 换成 SOXX</strong>：半导体是极度“赢家通吃”的行业（台积电/英伟达/博通），分散买二三线芯片的 SOXX 过去 10 年比 SMH 少赚 <strong>2.43pp/年</strong>，当下本轮跌得反而更深（−43.5% vs −40.2%）、波动反而更大（85.0% vs 75.1%）。<br>
+      ② <strong>需要降波动或做年末互抵换仓时，直接切向非纯半导体宽科技 XLK / VGT 或主仓 QQQ</strong>：XLK/VGT 兼具高夏普（0.68/0.90）、低回撤（少跌 12pp）、低 Beta（1.10x）三大优势。
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="badge">02</span> 半导体专属两大物理断崖：45% 波动黑洞 &amp; +35% MA200 泡沫熔断</h2>
+    <p class="sub">分别按 20 日年化波动率分桶（检验次日真实几何复利）与距 200 日线偏离度分桶（检验后 1 年收益与回撤）。</p>
+    <svg viewBox="0 0 960 270" class="chart-svg" role="img" aria-label="SMH 26年波动率物理断崖图"><rect x="572" y="34" width="358" height="196" fill="#dc2626" opacity="0.06" rx="4"/><line x1="572" x2="572" y1="34" y2="230" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="5 3"/><text x="580" y="50" class="zone-lbl" fill="#dc2626">SMH 45% 物理断崖（当下 75.1% · 复利黑洞）</text><line x1="60" x2="930" y1="231.5" y2="231.5" class="grid-line"/><text x="52" y="231.5" text-anchor="end" dominant-baseline="central" class="axis-txt">-30%</text><line x1="60" x2="930" y1="191.8" y2="191.8" class="grid-line"/><text x="52" y="191.8" text-anchor="end" dominant-baseline="central" class="axis-txt">-15%</text><line x1="60" x2="930" y1="152.0" y2="152.0" class="grid-zero"/><text x="52" y="152.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+0%</text><line x1="60" x2="930" y1="112.2" y2="112.2" class="grid-line"/><text x="52" y="112.2" text-anchor="end" dominant-baseline="central" class="axis-txt">+15%</text><line x1="60" x2="930" y1="72.5" y2="72.5" class="grid-line"/><text x="52" y="72.5" text-anchor="end" dominant-baseline="central" class="axis-txt">+30%</text><line x1="60" x2="930" y1="32.8" y2="32.8" class="grid-line"/><text x="52" y="32.8" text-anchor="end" dominant-baseline="central" class="axis-txt">+45%</text><rect x="112" y="126.3" width="72" height="25.7" rx="5" fill="#16a34a" opacity="0.88"/><text x="148" y="119.3" text-anchor="middle" class="bar-val-bold" fill="#16a34a">+9.7%</text><text x="148" y="246" text-anchor="middle" class="axis-txt-bold">Vol <25%</text><text x="148" y="261" text-anchor="middle" class="axis-txt-dim">SR +0.54 · 占比 45.9%</text><rect x="284" y="55.0" width="72" height="97.0" rx="5" fill="#15803d" opacity="0.88"/><text x="320" y="48.0" text-anchor="middle" class="bar-val-bold" fill="#15803d">+36.6%</text><text x="320" y="246" text-anchor="middle" class="axis-txt-bold">Vol 25-35%</text><text x="320" y="261" text-anchor="middle" class="axis-txt-dim">SR +1.18 · 占比 25.7%</text><rect x="456" y="139.5" width="72" height="12.5" rx="5" fill="#d97706" opacity="0.88"/><text x="492" y="132.5" text-anchor="middle" class="bar-val-bold" fill="#d97706">+4.7%</text><text x="492" y="246" text-anchor="middle" class="axis-txt-bold">Vol 35-45%</text><text x="492" y="261" text-anchor="middle" class="axis-txt-dim">SR +0.31 · 占比 12.4%</text><rect x="628" y="152.0" width="72" height="44.5" rx="5" fill="#ea580c" opacity="0.88"/><text x="664" y="210.5" text-anchor="middle" class="bar-val-bold" fill="#ea580c">-16.8%</text><text x="664" y="246" text-anchor="middle" class="axis-txt-bold">Vol 45-55%</text><text x="664" y="261" text-anchor="middle" class="axis-txt-dim">SR -0.09 · 占比 6.9%</text><rect x="800" y="152.0" width="72" height="64.9" rx="5" fill="#dc2626" opacity="0.88"/><text x="836" y="230.9" text-anchor="middle" class="bar-val-bold" fill="#dc2626">-24.5%</text><text x="836" y="246" text-anchor="middle" class="axis-txt-bold">Vol >=55%</text><text x="836" y="261" text-anchor="middle" class="axis-txt-dim">SR -0.09 · 占比 9.2%</text></svg>
+    <svg viewBox="0 0 960 265" class="chart-svg" role="img" aria-label="SMH 距MA200偏离度后1年收益图"><line x1="60" x2="930" y1="228.0" y2="228.0" class="grid-line"/><text x="52" y="228.0" text-anchor="end" dominant-baseline="central" class="axis-txt">-10%</text><line x1="60" x2="930" y1="190.0" y2="190.0" class="grid-zero"/><text x="52" y="190.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+0%</text><line x1="60" x2="930" y1="152.0" y2="152.0" class="grid-line"/><text x="52" y="152.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+10%</text><line x1="60" x2="930" y1="114.0" y2="114.0" class="grid-line"/><text x="52" y="114.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+20%</text><line x1="60" x2="930" y1="76.0" y2="76.0" class="grid-line"/><text x="52" y="76.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+30%</text><line x1="60" x2="930" y1="38.0" y2="38.0" class="grid-line"/><text x="52" y="38.0" text-anchor="end" dominant-baseline="central" class="axis-txt">+40%</text><rect x="112" y="57.4" width="72" height="132.6" rx="5" fill="#2563eb" opacity="0.88"/><text x="148" y="50.4" text-anchor="middle" class="bar-val-bold" fill="#2563eb">+34.9%</text><text x="148" y="242" text-anchor="middle" class="axis-txt-bold"><-20% (当下-23.8%)</text><text x="148" y="257" text-anchor="middle" class="axis-txt-dim">相对QQQ +7.8pp · MAE -15%</text><rect x="284" y="128.8" width="72" height="61.2" rx="5" fill="#64748b" opacity="0.88"/><text x="320" y="121.8" text-anchor="middle" class="bar-val-bold" fill="#64748b">+16.1%</text><text x="320" y="242" text-anchor="middle" class="axis-txt-bold">-20%~0%</text><text x="320" y="257" text-anchor="middle" class="axis-txt-dim">相对QQQ +5.5pp · MAE -12%</text><rect x="456" y="118.2" width="72" height="71.8" rx="5" fill="#16a34a" opacity="0.88"/><text x="492" y="111.2" text-anchor="middle" class="bar-val-bold" fill="#16a34a">+18.9%</text><text x="492" y="242" text-anchor="middle" class="axis-txt-bold">0%~+20%</text><text x="492" y="257" text-anchor="middle" class="axis-txt-dim">相对QQQ +3.1pp · MAE -11%</text><rect x="628" y="98.0" width="72" height="92.0" rx="5" fill="#0ea5e9" opacity="0.88"/><text x="664" y="91.0" text-anchor="middle" class="bar-val-bold" fill="#0ea5e9">+24.2%</text><text x="664" y="242" text-anchor="middle" class="axis-txt-bold">+20%~+35%</text><text x="664" y="257" text-anchor="middle" class="axis-txt-dim">相对QQQ +5.3pp · MAE -7%</text><rect x="800" y="190.0" width="72" height="4.2" rx="5" fill="#dc2626" opacity="0.88"/><text x="836" y="208.2" text-anchor="middle" class="bar-val-bold" fill="#dc2626">-1.1%</text><text x="836" y="242" text-anchor="middle" class="axis-txt-bold">≥+35% 红灯区</text><text x="836" y="257" text-anchor="middle" class="axis-txt-dim">相对QQQ -10.9pp · MAE -25%</text></svg>
+    <div class="callout blue">
+      <strong>为什么半导体的红绿灯阈值必须独立于纳指？</strong><br>
+      ① <strong>45% 波动率是生死线</strong>：SMH 在 25–35% 波动区几何年化高达 <strong>+36.6%（SR +1.18）</strong>，但一旦突破 45% 瞬间跌入 <strong>−16.8% ~ −24.5% 复利黑洞</strong>，且 1.5x 杠杆方差拖累达 −15~−20pp——因此绝不给 SMH 上两融，且 Vol ≥ 45% 时亮「橙灯高波冻结」。<br>
+      ② <strong>+35% 是真泡沫线，−20% 是黄金赔率区</strong>：不要在高于 MA200 刚 +20% 时就把半导体卖飞（+20~+35% 后 1 年仍均涨 +24.2%）；真正要亮红灯削峰的是 <strong>≥ +35%</strong>（后 1 年转负 −1.1%，跑输纳指 −10.9pp）。当下 SMH 处于 <strong>−23.8% 深跌区</strong>（历史后 1 年均涨 +34.9%），只欠波动率回落至 &lt;45% 的右侧点火。
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="badge">03</span> 港股 20% 盈利税 vs 美税全周期大比武：高频轮动为什么输得更惨？ <button type="button" class="help-tip" data-tip-title="港股 20% 自然年度盈亏互抵仿真" data-tip="回测引擎严格按港股账户内地境外 20% 个税实务建模：不分持有期统一按 20% 征收；同一自然年度内盈利与亏损实时互抵；跨年 1 月 1 日清零当年池子（未抵完亏损作废不结转）；且无美国 30 天 Wash Sale 禁令。" aria-label="港股 20% 自然年度盈亏互抵仿真说明">?</button></h2>
+    <p class="sub">2002-07-17 至 2026-11-20（24.3 年全周期）真实税后回测，对照 0% 税、港股 20%（年度互抵）与美税 15/32%。</p>
+    <svg viewBox="0 0 960 270" class="chart-svg" role="img" aria-label="港股20%盈利税与美税后年化收益对比图"><line x1="56" x2="932" y1="216.0" y2="216.0" class="grid-zero"/><text x="48" y="216.0" text-anchor="end" dominant-baseline="central" class="axis-txt">0%</text><line x1="56" x2="932" y1="169.3" y2="169.3" class="grid-line"/><text x="48" y="169.3" text-anchor="end" dominant-baseline="central" class="axis-txt">5%</text><line x1="56" x2="932" y1="122.7" y2="122.7" class="grid-line"/><text x="48" y="122.7" text-anchor="end" dominant-baseline="central" class="axis-txt">10%</text><line x1="56" x2="932" y1="76.0" y2="76.0" class="grid-line"/><text x="48" y="76.0" text-anchor="end" dominant-baseline="central" class="axis-txt">15%</text><rect x="83" y="72.5" width="26" height="143.5" rx="3" fill="#94a3b8" opacity="0.88"/><text x="96" y="67.5" text-anchor="middle" class="axis-txt-dim">15.4</text><rect x="115" y="72.5" width="26" height="143.5" rx="3" fill="#dc2626" opacity="0.88"/><text x="128" y="67.5" text-anchor="middle" class="axis-txt-dim">15.4</text><rect x="147" y="72.5" width="26" height="143.5" rx="3" fill="#2563eb" opacity="0.88"/><text x="160" y="67.5" text-anchor="middle" class="axis-txt-dim">15.4</text><text x="128" y="236" text-anchor="middle" class="axis-txt-bold">纯持有 SMH</text><text x="128" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 +0.00pp/年</text><rect x="229" y="74.2" width="26" height="141.8" rx="3" fill="#94a3b8" opacity="0.88"/><text x="242" y="69.2" text-anchor="middle" class="axis-txt-dim">15.2</text><rect x="261" y="88.6" width="26" height="127.4" rx="3" fill="#dc2626" opacity="0.88"/><text x="274" y="83.6" text-anchor="middle" class="axis-txt-dim">13.7</text><rect x="293" y="84.7" width="26" height="131.3" rx="3" fill="#2563eb" opacity="0.88"/><text x="306" y="79.7" text-anchor="middle" class="axis-txt-dim">14.1</text><text x="274" y="236" text-anchor="middle" class="axis-txt-bold">信号灯+低换手</text><text x="274" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 -1.54pp/年</text><rect x="375" y="68.3" width="26" height="147.7" rx="3" fill="#94a3b8" opacity="0.88"/><text x="388" y="63.3" text-anchor="middle" class="axis-txt-dim">15.8</text><rect x="407" y="93.6" width="26" height="122.4" rx="3" fill="#dc2626" opacity="0.88"/><text x="420" y="88.6" text-anchor="middle" class="axis-txt-dim">13.1</text><rect x="439" y="94.6" width="26" height="121.4" rx="3" fill="#2563eb" opacity="0.88"/><text x="452" y="89.6" text-anchor="middle" class="axis-txt-dim">13.0</text><text x="420" y="236" text-anchor="middle" class="axis-txt-bold">Vol≥45%切QQQ</text><text x="420" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 -2.71pp/年</text><rect x="521" y="71.4" width="26" height="144.6" rx="3" fill="#94a3b8" opacity="0.88"/><text x="534" y="66.4" text-anchor="middle" class="axis-txt-dim">15.5</text><rect x="553" y="102.7" width="26" height="113.3" rx="3" fill="#dc2626" opacity="0.88"/><text x="566" y="97.7" text-anchor="middle" class="axis-txt-dim">12.1</text><rect x="585" y="95.4" width="26" height="120.6" rx="3" fill="#2563eb" opacity="0.88"/><text x="598" y="90.4" text-anchor="middle" class="axis-txt-dim">12.9</text><text x="566" y="236" text-anchor="middle" class="axis-txt-bold">MA200±3%轮动</text><text x="566" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 -3.35pp/年</text><rect x="667" y="78.9" width="26" height="137.1" rx="3" fill="#94a3b8" opacity="0.88"/><text x="680" y="73.9" text-anchor="middle" class="axis-txt-dim">14.7</text><rect x="699" y="110.6" width="26" height="105.4" rx="3" fill="#dc2626" opacity="0.88"/><text x="712" y="105.6" text-anchor="middle" class="axis-txt-dim">11.3</text><rect x="731" y="103.9" width="26" height="112.1" rx="3" fill="#2563eb" opacity="0.88"/><text x="744" y="98.9" text-anchor="middle" class="axis-txt-dim">12.0</text><text x="712" y="236" text-anchor="middle" class="axis-txt-bold">MA200激进轮动</text><text x="712" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 -3.40pp/年</text><rect x="813" y="61.8" width="26" height="154.2" rx="3" fill="#94a3b8" opacity="0.88"/><text x="826" y="56.8" text-anchor="middle" class="axis-txt-dim">16.5</text><rect x="845" y="98.7" width="26" height="117.3" rx="3" fill="#dc2626" opacity="0.88"/><text x="858" y="93.7" text-anchor="middle" class="axis-txt-dim">12.6</text><rect x="877" y="115.6" width="26" height="100.4" rx="3" fill="#2563eb" opacity="0.88"/><text x="890" y="110.6" text-anchor="middle" class="axis-txt-dim">10.8</text><text x="858" y="236" text-anchor="middle" class="axis-txt-bold">120日动量轮动</text><text x="858" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 -3.95pp/年</text><rect x="56" y="14" width="10" height="10" rx="2" fill="#94a3b8"/><text x="70" y="23" class="axis-txt">0% 税前基准</text><rect x="176" y="14" width="10" height="10" rx="2" fill="#dc2626"/><text x="190" y="23" class="axis-txt">港股账户 20% 盈利税（年度互抵 · 跨年不结转）</text><rect x="506" y="14" width="10" height="10" rx="2" fill="#2563eb"/><text x="520" y="23" class="axis-txt">美税对照 (15% LTCG / 32% STCG)</text></svg>
+    <h3 style="margin:18px 0 6px;font-size:15px;">家庭真实组合对比（28% SMH 现货 + 72% QQQ 跑 V3.2 · 24.3 年港股 20% 税后）</h3>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>组合管理机制</th><th>0% 税年化</th><th>港股 20% 年度</th><th>港股夏普</th><th>美税 15/32%</th><th>近10年年化 / 夏普</th><th>24年交易笔数</th></tr></thead>
+        <tbody><tr style="background:#f0fdf4;"><td><strong>右侧走廊收口（跌不割 · 强势&gt;20%削回15%）</strong></td><td>19.46%</td><td class="pos"><strong>19.46%</strong></td><td><strong>0.775</strong></td><td>19.46%</td><td>26.38% / 0.951</td><td>4</td></tr><tr style=""><td><strong>四态半导体信号灯 + 税务感知（含年度互抵护栏）</strong></td><td>19.56%</td><td class=""><strong>19.33%</strong></td><td><strong>0.771</strong></td><td>19.48%</td><td>26.49% / 0.950</td><td>12</td></tr><tr style=""><td><strong>立即切到 15% SMH + 每年机械再平衡</strong></td><td>19.40%</td><td class=""><strong>19.23%</strong></td><td><strong>0.769</strong></td><td>19.29%</td><td>26.43% / 0.948</td><td>30</td></tr><tr style=""><td><strong>初始 28% SMH + 72% QQQ(V3.2) 死扛不调</strong></td><td>19.21%</td><td class=""><strong>19.21%</strong></td><td><strong>0.768</strong></td><td>19.21%</td><td>26.49% / 0.952</td><td>2</td></tr></tbody>
+      </table>
+    </div>
+    <div class="callout amber">
+      <strong>港股 20% 盈利税账户最硬核的两条复利法则：</strong><br>
+      ① <strong>港股 20% 比美税更怕高频轮动</strong>：MA200 轮动与 120 日动量轮动在港股 20%（年度互抵·跨年不结转）下年均税损高达 <strong>−3.35pp ~ −3.95pp</strong>（因每次卖赢家都被抽 20%，且熊市割出的亏损跨年作废无法结转次年）。<br>
+      ② <strong>家庭组合全场第 1 是「右侧走廊收口（跌不割 · 强势 &gt;20% 削回 15%）」</strong>：24 年港股 20% 税后年化高达 <strong>19.46% / SR 0.775</strong>（仅 4 笔交易，年均税损趋近 0）；若未来蓝灯右侧需回补低配 SMH，请优先使用<strong>新增现金</strong>而非卖出大幅盈利的 QQQ（避免提前兑现 20% 税）。
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="badge">04</span> 当下港股 20% 实盘分叉生死线（浮亏 −35% · 跌前 28% 现约 24% SMH） <button type="button" class="help-tip" data-tip-title="年末盈亏互抵 vs 成本重置陷阱" data-tip="港股 20% 税按自然年度互抵且跨年亏损通常不结转，因此 2026 年 12 月 31 日前是否换仓，完全取决于「你今年同账户里有没有已实现盈利」——有盈利则是立省 20% 的年末黄金窗口；无盈利则是白白浪费高成本免税解套垫的成本重置陷阱！" aria-label="年末盈亏互抵 vs 成本重置陷阱说明">?</button></h2>
+    <p class="sub">以归一化 $100,000 初始组合为例（SMH 成本 $28,000 → 现 $18,200 占 24.0%；超配出 15% 的部分为 $6,819，原成本 $10,491，含浮亏 $3,672）：</p>
+
+    <h3 style="margin:14px 0 6px;font-size:15px;color:#15803d;">分支 A：2026 年同账户【有】已实现盈利（≥ 超配浮亏 $3,672）→ 12 月 31 日前年终互抵黄金窗口</h3>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>未来 18 个月市场情景</th><th>路径 1：死扛 24% SMH</th><th>互抵超配→QQQ（留15% SMH）</th><th>互抵超配→XLK（留15% SMH）</th><th>18M 税后清算优势</th></tr></thead>
+        <tbody><tr><td><strong>A. 强修复主升 (SMH+65%, XLK+42%, QQQ+35%)</strong></td><td>$107,887</td><td>$106,576 <span class="neg">(-1.22%)</span></td><td><strong>$107,053</strong> <span class="neg">(-0.77%)</span></td><td class="neg">-1.16%</td></tr><tr><td><strong>B. 温和震荡修复 (SMH+35%, XLK+25%, QQQ+22%)</strong></td><td>$94,930</td><td>$94,778 <span class="neg">(-0.16%)</span></td><td><strong>$94,982</strong> <span class="pos">(+0.06%)</span></td><td class="neg">-0.30%</td></tr><tr><td><strong>C. W型拉锯滞涨 (SMH+5%, XLK+14%, QQQ+12%)</strong></td><td>$83,703</td><td>$84,914 <span class="pos">(+1.45%)</span></td><td><strong>$85,051</strong> <span class="pos">(+1.61%)</span></td><td class="pos">+1.38%</td></tr><tr><td><strong>D. 衰退深熊二次下杀 (SMH-40%, XLK-22%, QQQ-25%)</strong></td><td>$54,174</td><td>$55,931 <span class="pos">(+3.24%)</span></td><td><strong>$56,136</strong> <span class="pos">(+3.62%)</span></td><td class="pos">+3.62%</td></tr></tbody>
+      </table>
+    </div>
+    <div class="callout green">
+      <strong>分支 A 决策（今年有已实现盈利）：</strong>12 月 31 日前卖出超配 $6,819 SMH 抵扣今年盈利，<strong>当场立省 20% 现金税 $734（等价对换出部分白拿 +10.77% 无风险补贴）</strong>，同一分钟无缝买进 XLK 或 QQQ 保持满仓（且港股账户<strong>无美国 30 天 Wash Sale 禁令</strong>）。即便 SMH 暴涨 +65% 账面仅微差 −0.77%，震荡与深熊情景全面跑赢 +1.61% ~ +3.62%。
+    </div>
+
+    <h3 style="margin:18px 0 6px;font-size:15px;color:#b91c1c;">分支 B：2026 年同账户【无】已实现盈利（当年盈利 = $0 且跨年不结转）→ 警惕「成本重置税负陷阱」</h3>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>未来 18 个月市场情景</th><th>死扛 24% SMH（保住免税解套垫）</th><th>盲目换 XLK（成本永久重置）</th><th>盲目换 QQQ（成本永久重置）</th><th>额外多交重置冤枉税</th></tr></thead>
+        <tbody><tr><td><strong>A. 强修复主升 (SMH+65%, XLK+42%, QQQ+35%)</strong></td><td><strong>$107,735</strong></td><td>$105,746 <span class="neg">(-1.85%)</span></td><td>$105,364 <span class="neg">(-2.20%)</span></td><td class="neg">−$421</td></tr><tr><td><strong>B. 温和震荡修复 (SMH+35%, XLK+25%, QQQ+22%)</strong></td><td><strong>$94,930</strong></td><td>$93,907 <span class="neg">(-1.08%)</span></td><td>$93,743 <span class="neg">(-1.25%)</span></td><td class="neg">−$341</td></tr><tr><td><strong>C. W型拉锯滞涨 (SMH+5%, XLK+14%, QQQ+12%)</strong></td><td><strong>$83,703</strong></td><td>$84,125 <span class="pos">(+0.51%)</span></td><td>$84,016 <span class="pos">(+0.37%)</span></td><td class="neg">−$191</td></tr><tr><td><strong>D. 衰退深熊二次下杀 (SMH-40%, XLK-22%, QQQ-25%)</strong></td><td><strong>$54,174</strong></td><td>$55,401 <span class="pos">(+2.27%)</span></td><td>$55,197 <span class="pos">(+1.89%)</span></td><td class="neg">−$0</td></tr></tbody>
+      </table>
+    </div>
+    <div class="callout red">
+      <strong>分支 B 决策（今年无已实现盈利）：</strong><strong>严禁为了“税损收割”割肉换仓！</strong>因为当年没有盈利可抵且亏损跨年作废（省税 = $0），卖掉 $615 成本的 SMH 换成 $400 成本的新标的，等于亲手烧掉高达 $3,672 的「免税回本垫」——未来哪怕涨回原位解套，换仓标的反而凭空多交 <strong>$341 ~ $421（极端回本清仓最高 $734）的 20% 冤枉税</strong>！正确动作是死守不动，等右侧反弹至成本回本区（$551 ~ $615）再几乎 0 税切回 QQQ。请立刻打开 <a href="财富工具导览.html#semiconductor-lighthouse">「半导体信号灯」本机测算台</a> 填入你的「今年已实现盈利」自动判定分支！
+    </div>
+  </section>
+
+  <footer class="foot">
+    数据来源与可复现资产：<code>导览V2信号/融资策略验证/Task-202611-04_半导体信号灯与税后策略研究/</code> · 截至 2026-11-20 美股收盘
+  </footer>
+</main>
+<script src="导览V2信号/v2-glossary.js" defer></script>
+</body>
+</html>

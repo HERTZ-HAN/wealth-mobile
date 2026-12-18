@@ -1,0 +1,81 @@
+name: 自动采集公开行情并发布手机版 PWA
+
+on:
+  schedule:
+    # UTC 时间：美股常规收盘确认后 + 北京时间工作日 10:30 场内 ETF 补查
+    - cron: "35 21 * * 1-5"   # 北京时间次日 05:35（夏令时收盘后）
+    - cron: "35 22 * * 1-5"   # 北京时间次日 06:35（冬令时收盘后）
+    - cron: "35 2 * * 1-5"    # 北京时间工作日 10:35（A 股开盘一小时 ETF 溢价核验）
+    - cron: "15 7 * * 1-5"    # 北京时间工作日 15:15（A 股收盘后场内溢价核验）
+    - cron: "5 1 * * 6"       # 北京时间周六 09:05（周检锁定兜底复核）
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      force_refresh:
+        description: "是否强制重抓估值与历史拟合"
+        required: false
+        default: "false"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: wealth-mobile-deploy
+  cancel-in-progress: false
+
+jobs:
+  update-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 配置 Python 3.12 与 Node.js 22
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 采集最新公开市场快照（仅定时或手动触发）
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "${{ github.event.inputs.force_refresh }}" = "true" ]; then
+            python3 collector/refresh_public.py --force
+          else
+            python3 collector/refresh_public.py
+          fi
+
+      - name: 铁血隐私零泄露门禁审计（失败立即阻断发布）
+        run: node tools/audit_privacy.mjs
+
+      - name: 提交更新后的公开快照
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          git config user.name "wealth-mobile-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add public/data/snapshot-public.js public/data/analogs-public.js
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: 自动更新公开行情快照 $(date -u +'%Y-%m-%d %H:%M UTC') [skip ci]"
+            git push
+          fi
+
+      - name: 配置 GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: 上传手机版 PWA 静态产物
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "./public"
+
+      - name: 部署上线
+        id: deployment
+        uses: actions/deploy-pages@v4
