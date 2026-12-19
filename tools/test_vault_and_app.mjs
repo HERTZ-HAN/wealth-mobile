@@ -19,7 +19,10 @@ import { fileURLToPath } from "node:url";
 import {
   encryptVaultPayload,
   decryptVaultEnvelope,
+  encryptMultiAccountVault,
+  decryptMultiAccountEnvelope,
   VAULT_FORMAT,
+  VAULT_FORMAT_V2,
   VAULT_ITERATIONS,
 } from "./vault-cli.mjs";
 
@@ -178,9 +181,117 @@ function testPwaAssets() {
   console.log("✓ [PASS] 苹果 & 华为 PWA 清单、多尺寸 PNG 图标与 Service Worker 完整就绪");
 }
 
+async function testMultiAccountIsolationAndInterop() {
+  const config = {
+    updatedAt: "2026-12-19T03:00:00.000Z",
+    accounts: [
+      {
+        accountId: "boss",
+        password: "Boss-Strong-Pass#1",
+        role: "admin",
+        displayName: "管理员总账户",
+        semiProfile: { familyTotalWealth: 500000, totalEquity: 300000, smhValue: 60000, smhAvgCost: 610.77 },
+        qqqmStore: {
+          version: 4,
+          activeBookId: "b_boss_cn",
+          bookOrder: ["b_boss_cn", "b_boss_usd"],
+          books: {
+            b_boss_cn: { id: "b_boss_cn", name: "我的人民币纳指", market: "cn_etf_rmb", etfCode: "513390", amount: 120000, fills: [] },
+            b_boss_usd: { id: "b_boss_usd", name: "我的美元QQQM", market: "qqqm_usd", etfCode: "QQQM", amount: 30000, fills: [] },
+          },
+        },
+      },
+      {
+        accountId: "mom",
+        password: "Mom-Safe-Pass#2",
+        role: "member",
+        displayName: "妈妈的纳指账本",
+        qqqmStore: {
+          version: 4,
+          activeBookId: "b_mom",
+          bookOrder: ["b_mom"],
+          books: {
+            b_mom: { id: "b_mom", name: "妈妈定投513390", market: "cn_etf_rmb", etfCode: "513390", amount: 50000, fills: [] },
+          },
+        },
+      },
+      {
+        accountId: "friend",
+        password: "Friend-Pass#3",
+        role: "member",
+        displayName: "朋友账本",
+        qqqmStore: {
+          version: 4,
+          activeBookId: "b_fr",
+          bookOrder: ["b_fr"],
+          books: {
+            b_fr: { id: "b_fr", name: "朋友试水QQQM", market: "qqqm_usd", etfCode: "QQQM", amount: 10000, fills: [] },
+          },
+        },
+      },
+    ],
+  };
+
+  const bundle = encryptMultiAccountVault(config);
+  assert.equal(bundle.format, VAULT_FORMAT_V2);
+  assert.equal(Object.keys(bundle.envelopes).length, 3);
+
+  // 公开 JSON 绝不可暴露任何明文账号名、人名、角色、金额或键名
+  const serialized = JSON.stringify(bundle);
+  for (const s of ["boss", "mom", "friend", "管理员", "妈妈", "朋友", "500000", "610.77", "513390", "admin", "member", "managedAccounts"]) {
+    assert.equal(serialized.includes(s), false, `多账号密文文件中泄露明文片段: ${s}`);
+  }
+  for (const slotKey of Object.keys(bundle.envelopes)) {
+    assert.match(slotKey, /^[a-f0-9]{64}$/, "信封键必须为匿名 SHA-256 哈希");
+  }
+
+  // 管理员可看自己 + 所有托管成员
+  const adminData = decryptMultiAccountEnvelope(bundle, "boss", "Boss-Strong-Pass#1");
+  assert.equal(adminData.role, "admin");
+  assert.equal(adminData.semiProfile.familyTotalWealth, 500000);
+  assert.equal(Object.keys(adminData.qqqmStore.books).length, 2);
+  assert.equal(adminData.managedAccounts.length, 2);
+  assert.equal(adminData.managedAccounts[0].qqqmStore.books.b_mom.amount, 50000);
+
+  // 成员仅能看到自己，且绝对看不到管理员黑卡或其他成员
+  const momData = decryptMultiAccountEnvelope(bundle, "MOM", "Mom-Safe-Pass#2"); // 大小写不敏感
+  assert.equal(momData.role, "member");
+  assert.equal(momData.semiProfile, null);
+  assert.equal(momData.financingV32, null);
+  assert.equal(momData.managedAccounts.length, 0);
+  assert.equal(momData.qqqmStore.books.b_mom.amount, 50000);
+  assert.throws(() => decryptMultiAccountEnvelope(bundle, "boss", "Mom-Safe-Pass#2"));
+  assert.throws(() => decryptMultiAccountEnvelope(bundle, "friend", "Mom-Safe-Pass#2"));
+  assert.throws(() => decryptMultiAccountEnvelope(bundle, "unknown_user", "Mom-Safe-Pass#2"));
+
+  // Web Crypto API 互通验证（SHA-256 匿名键 + PBKDF2 + AES-GCM）
+  const slotBytes = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(`${bundle.namespace}:mom`));
+  const slotHex = Array.from(new Uint8Array(slotBytes)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const momEnv = bundle.envelopes[slotHex];
+  assert.ok(momEnv, "Web Crypto 计算的匿名槽位必须与 Node CLI 字节级一致");
+  const baseKey = await webcrypto.subtle.importKey("raw", new TextEncoder().encode("Mom-Safe-Pass#2"), { name: "PBKDF2" }, false, ["deriveKey"]);
+  const aesKey = await webcrypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: Buffer.from(momEnv.salt, "base64"), iterations: bundle.iterations, hash: "SHA-256" },
+    baseKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"]
+  );
+  const plainBuf = await webcrypto.subtle.decrypt(
+    { name: "AES-GCM", iv: Buffer.from(momEnv.iv, "base64") },
+    aesKey,
+    Buffer.from(momEnv.ciphertext, "base64")
+  );
+  const webMom = JSON.parse(new TextDecoder().decode(plainBuf));
+  assert.equal(webMom.ownerLabel, "妈妈的纳指账本");
+  assert.equal(webMom.managedAccounts.length, 0);
+  console.log("✓ [PASS] v2 多账号端到端隔离加密（匿名哈希键 / 管理员全景 / 成员严格隔离 / Web Crypto 互通）");
+}
+
 async function main() {
   await testNodeToWebCryptoInterop();
   testTamperAndWrongPasswordRejection();
+  await testMultiAccountIsolationAndInterop();
   testPublicSnapshotIntegrity();
   testPwaAssets();
   console.log("\n🎉 全部自动化安全与完整性测试通过！");

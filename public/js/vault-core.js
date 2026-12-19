@@ -14,12 +14,14 @@
  */
 (() => {
   const VAULT_FORMAT = "wealth-vault-enc-v1";
+  const VAULT_FORMAT_V2 = "wealth-vault-enc-v2";
   const VAULT_KDF = "PBKDF2-SHA256";
   const VAULT_CIPHER = "AES-256-GCM";
   const DEFAULT_ITERATIONS = 310000;
   const MIN_PASSWORD_LEN = 6;
 
   const DEVICE_VAULT_KEY = "wm_vault_device_enc.v1";
+  const DEVICE_VAULT_V2_PREFIX = "wm_vault_device_enc.v2:";
   const AUTOLOCK_PREF_KEY = "wm_vault_autolock_min.v1";
   const REMOTE_VAULT_URL = "./data/vault.enc.json";
 
@@ -36,6 +38,8 @@
   let _sessionKey = null;         // CryptoKey (non-extractable)
   let _sessionSaltB64 = null;
   let _sessionIterations = DEFAULT_ITERATIONS;
+  let _sessionSlotId = null;      // v2 多账号模式下的匿名哈希槽位
+  let _sessionFormat = VAULT_FORMAT;
   let _payload = null;            // 仅在解锁态存于内存
   let _source = "none";           // "remote" | "device" | "imported" | "created"
   let _remoteEnvelope = null;     // 已拉取的远端密文包缓存
@@ -105,22 +109,44 @@
     );
   }
 
+  function normalizeAccountId(accountId) {
+    return String(accountId || "").trim().toLowerCase();
+  }
+
+  async function computeSlotId(namespace, accountId) {
+    const enc = new TextEncoder().encode(`${String(namespace || "")}:${normalizeAccountId(accountId)}`);
+    const digest = await window.crypto.subtle.digest("SHA-256", enc);
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
   function normalizePayload(raw) {
+    const isV2 = raw?.schema === "wealth-mobile-vault.v2";
+    const role = isV2 ? (raw?.role === "admin" ? "admin" : "member") : "admin";
+    const perms = raw?.permissions || {};
+    const isAdmin = role === "admin";
     return {
-      schema: "wealth-mobile-vault.v1",
+      schema: isV2 ? "wealth-mobile-vault.v2" : "wealth-mobile-vault.v1",
+      accountId: typeof raw?.accountId === "string" ? raw.accountId : "",
+      role,
       ownerLabel: typeof raw?.ownerLabel === "string" && raw.ownerLabel.trim()
         ? raw.ownerLabel.trim().slice(0, 24)
-        : "个人完整账户",
+        : (isAdmin ? "个人完整账户" : "专属建仓账本"),
+      permissions: {
+        showPersonalCard: perms.showPersonalCard !== undefined ? Boolean(perms.showPersonalCard) : isAdmin,
+        showV32: perms.showV32 !== undefined ? Boolean(perms.showV32) : isAdmin,
+        showSemi: perms.showSemi !== undefined ? Boolean(perms.showSemi) : isAdmin,
+      },
       updatedAt: raw?.updatedAt || new Date().toISOString(),
       financingV32: raw?.financingV32 && typeof raw.financingV32 === "object" ? raw.financingV32 : null,
       semiProfile: raw?.semiProfile && typeof raw.semiProfile === "object" ? raw.semiProfile : null,
       qqqmStore: raw?.qqqmStore && typeof raw.qqqmStore === "object" ? raw.qqqmStore : null,
       decisionJournal: Array.isArray(raw?.decisionJournal) ? raw.decisionJournal : [],
+      managedAccounts: isAdmin && Array.isArray(raw?.managedAccounts) ? raw.managedAccounts : [],
     };
   }
 
   async function decryptEnvelopeWithPassword(envelope, password) {
-    if (!envelope || envelope.format !== VAULT_FORMAT || !envelope.configured) {
+    if (!envelope || !envelope.ciphertext || !envelope.salt || !envelope.iv) {
       throw new Error("保险箱尚未配置密文数据");
     }
     const salt = base64ToBytes(envelope.salt);
@@ -138,7 +164,7 @@
       const parsed = normalizePayload(JSON.parse(text));
       return { payload: parsed, key, saltB64: envelope.salt, iterations };
     } catch {
-      throw new Error("主密码错误或密文校验未通过");
+      throw new Error("账号或密码错误，或密文校验未通过");
     }
   }
 
@@ -174,20 +200,24 @@
     return { envelope, key, saltB64, iterations: DEFAULT_ITERATIONS };
   }
 
-  function readDeviceEnvelope() {
+  function getDeviceKeyForSlot(slotId) {
+    return slotId ? `${DEVICE_VAULT_V2_PREFIX}${slotId}` : DEVICE_VAULT_KEY;
+  }
+
+  function readDeviceEnvelope(slotId = null) {
     try {
-      const raw = localStorage.getItem(DEVICE_VAULT_KEY);
+      const raw = localStorage.getItem(getDeviceKeyForSlot(slotId));
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      return parsed && parsed.format === VAULT_FORMAT && parsed.configured ? parsed : null;
+      return parsed && parsed.configured && parsed.ciphertext ? parsed : null;
     } catch {
       return null;
     }
   }
 
-  function writeDeviceEnvelope(envelope) {
+  function writeDeviceEnvelope(envelope, slotId = null) {
     try {
-      localStorage.setItem(DEVICE_VAULT_KEY, JSON.stringify(envelope));
+      localStorage.setItem(getDeviceKeyForSlot(slotId), JSON.stringify(envelope));
       return true;
     } catch {
       return false;
@@ -200,7 +230,7 @@
       const res = await fetch(`${REMOTE_VAULT_URL}?t=${Date.now()}`, { cache: "no-store" });
       if (res.ok) {
         const json = await res.json();
-        _remoteEnvelope = json && json.format === VAULT_FORMAT ? json : null;
+        _remoteEnvelope = json && (json.format === VAULT_FORMAT || json.format === VAULT_FORMAT_V2) ? json : null;
       } else {
         _remoteEnvelope = null;
       }
@@ -213,7 +243,10 @@
   }
 
   function isEnvelopeConfigured(env) {
-    return Boolean(env && env.format === VAULT_FORMAT && env.configured === true && env.ciphertext);
+    if (!env || env.configured !== true) return false;
+    if (env.format === VAULT_FORMAT) return Boolean(env.ciphertext);
+    if (env.format === VAULT_FORMAT_V2) return Boolean(env.namespace && env.envelopes && Object.keys(env.envelopes).length > 0);
+    return false;
   }
 
   function emitVaultChanged(reason = "toggle") {
@@ -222,14 +255,15 @@
         detail: {
           unlocked: _unlocked,
           source: _source,
+          role: _unlocked ? (_payload?.role || "admin") : "guest",
           ownerLabel: _unlocked ? (_payload?.ownerLabel || "个人完整账户") : "透明访客版",
+          permissions: _unlocked ? _payload?.permissions : null,
           updatedAt: _unlocked ? (_payload?.updatedAt || null) : null,
           dirtyDeviceSync: _dirtyDeviceSync,
           reason,
         },
       }));
     } catch {}
-    // 同步触发主工作台重绘（确保半导体脉冲、蒙特卡洛、回测与雷达同步切换）
     try {
       window.rerenderWealthWorkbench?.();
     } catch {}
@@ -244,10 +278,11 @@
       const key = _sessionKey;
       const saltB64 = _sessionSaltB64;
       const iters = _sessionIterations;
+      const slotId = _sessionSlotId;
       _persistQueue = _persistQueue.then(async () => {
         try {
           const env = await encryptPayloadWithSessionKey(snapshotPayload, key, saltB64, iters);
-          if (writeDeviceEnvelope(env)) {
+          if (writeDeviceEnvelope(env, slotId)) {
             _dirtyDeviceSync = true;
             window.dispatchEvent(new CustomEvent("wealth-vault-saved", {
               detail: { updatedAt: env.updatedAt },
@@ -264,6 +299,8 @@
     _unlocked = false;
     _sessionKey = null;
     _sessionSaltB64 = null;
+    _sessionSlotId = null;
+    _sessionFormat = VAULT_FORMAT;
     _payload = null;
     _source = "none";
     _dirtyDeviceSync = false;
@@ -271,39 +308,64 @@
     emitVaultChanged(reason);
   }
 
-  async function unlock(password) {
+  async function unlock(password, accountId = "") {
     const now = Date.now();
     if (now < _lockoutUntil) {
       const waitSec = Math.ceil((_lockoutUntil - now) / 1000);
-      throw new Error(`密码尝试过于频繁，请 ${waitSec} 秒后再试`);
+      throw new Error(`尝试过于频繁，请 ${waitSec} 秒后再试`);
     }
     if (typeof password !== "string" || password.length < 1) {
-      throw new Error("请输入主密码");
+      throw new Error("请输入密码");
     }
 
     const remoteEnv = await fetchRemoteEnvelope(true);
-    const deviceEnv = readDeviceEnvelope();
     const hasRemote = isEnvelopeConfigured(remoteEnv);
-    const hasDevice = isEnvelopeConfigured(deviceEnv);
+    const isRemoteV2 = hasRemote && remoteEnv.format === VAULT_FORMAT_V2;
 
-    if (!hasRemote && !hasDevice) {
-      throw new Error("当前尚未配置个人加密保险箱，请先在下方点击「新建个人保险箱」或在电脑端生成 vault.enc.json。");
+    let remoteCandidate = null;
+    let slotId = null;
+
+    if (isRemoteV2) {
+      const normAcct = normalizeAccountId(accountId);
+      if (!normAcct) {
+        throw new Error("请输入你的专属账号和密码");
+      }
+      slotId = await computeSlotId(remoteEnv.namespace, normAcct);
+      const slotEnv = remoteEnv.envelopes?.[slotId];
+      if (slotEnv) {
+        remoteCandidate = { ...slotEnv, format: VAULT_FORMAT, configured: true, iterations: remoteEnv.iterations };
+      }
+    } else if (hasRemote) {
+      remoteCandidate = remoteEnv;
+    }
+
+    const deviceEnv = readDeviceEnvelope(slotId);
+    const legacyDeviceEnv = slotId ? null : readDeviceEnvelope(null);
+    const activeDeviceEnv = deviceEnv || legacyDeviceEnv;
+
+    if (!remoteCandidate && !activeDeviceEnv) {
+      _failedAttempts += 1;
+      if (_failedAttempts >= 3) {
+        const delayMs = Math.min(30_000, Math.pow(2, _failedAttempts - 2) * 1000);
+        _lockoutUntil = Date.now() + delayMs;
+      }
+      throw new Error(isRemoteV2 ? "账号或密码错误" : "当前尚未配置个人加密保险箱");
     }
 
     let remoteRes = null;
     let deviceRes = null;
     let lastErr = null;
 
-    if (hasDevice) {
+    if (activeDeviceEnv) {
       try {
-        deviceRes = await decryptEnvelopeWithPassword(deviceEnv, password);
+        deviceRes = await decryptEnvelopeWithPassword(activeDeviceEnv, password);
       } catch (err) {
         lastErr = err;
       }
     }
-    if (hasRemote) {
+    if (remoteCandidate) {
       try {
-        remoteRes = await decryptEnvelopeWithPassword(remoteEnv, password);
+        remoteRes = await decryptEnvelopeWithPassword(remoteCandidate, password);
       } catch (err) {
         lastErr = err;
       }
@@ -315,10 +377,9 @@
         const delayMs = Math.min(30_000, Math.pow(2, _failedAttempts - 2) * 1000);
         _lockoutUntil = Date.now() + delayMs;
       }
-      throw lastErr || new Error("主密码错误，无法解密个人保险箱");
+      throw lastErr || new Error("账号或密码错误，无法解密");
     }
 
-    // 若云端与本机密文均解密成功，自动选用 updatedAt 更新的一份
     let chosen = remoteRes;
     let chosenSource = "remote";
     if (deviceRes && !remoteRes) {
@@ -339,6 +400,8 @@
     _sessionKey = chosen.key;
     _sessionSaltB64 = chosen.saltB64;
     _sessionIterations = chosen.iterations;
+    _sessionSlotId = slotId;
+    _sessionFormat = isRemoteV2 ? VAULT_FORMAT_V2 : VAULT_FORMAT;
     _payload = chosen.payload;
     _source = chosenSource;
     _dirtyDeviceSync = chosenSource === "device";
@@ -347,6 +410,27 @@
 
     emitVaultChanged("unlock");
     return getStatus();
+  }
+
+  /**
+   * 管理员专用：读取 / 更新被托管成员账本快照（仅 role === "admin" 在内存中可访问）
+   */
+  function getManagedAccounts() {
+    if (!_unlocked || _payload?.role !== "admin") return [];
+    return Array.isArray(_payload.managedAccounts) ? JSON.parse(JSON.stringify(_payload.managedAccounts)) : [];
+  }
+
+  function updateManagedAccountStore(memberId, nextStore) {
+    if (!_unlocked || _payload?.role !== "admin") return false;
+    if (!Array.isArray(_payload.managedAccounts)) _payload.managedAccounts = [];
+    const target = _payload.managedAccounts.find((m) => m.id === memberId);
+    if (!target) return false;
+    target.qqqmStore = JSON.parse(JSON.stringify(nextStore));
+    target.updatedAt = new Date().toISOString();
+    _payload.updatedAt = target.updatedAt;
+    _lastActivityAt = Date.now();
+    scheduleDeviceReEncrypt();
+    return true;
   }
 
   /**
@@ -419,7 +503,7 @@
     }
     _payload.updatedAt = new Date().toISOString();
     const { envelope, key, saltB64, iterations } = await encryptPayloadWithNewPassword(_payload, newPassword);
-    writeDeviceEnvelope(envelope);
+    writeDeviceEnvelope(envelope, _sessionSlotId);
     _sessionKey = key;
     _sessionSaltB64 = saltB64;
     _sessionIterations = iterations;
@@ -432,7 +516,7 @@
    * 清除本机密文覆盖层（回退到云端 vault.enc.json）
    */
   function clearDeviceOverride() {
-    try { localStorage.removeItem(DEVICE_VAULT_KEY); } catch {}
+    try { localStorage.removeItem(getDeviceKeyForSlot(_sessionSlotId)); } catch {}
     if (_unlocked) lock("clear-device");
     else emitVaultChanged("clear-device");
   }
@@ -488,10 +572,18 @@
   }
 
   function getStatus() {
-    const deviceEnv = readDeviceEnvelope();
+    const deviceEnv = readDeviceEnvelope(_sessionSlotId);
+    const isRemoteV2 = _remoteEnvelope?.format === VAULT_FORMAT_V2;
     return {
       unlocked: _unlocked,
       source: _source,
+      format: isRemoteV2 ? VAULT_FORMAT_V2 : VAULT_FORMAT,
+      isMultiAccount: isRemoteV2,
+      accountId: _unlocked ? (_payload?.accountId || "") : "",
+      role: _unlocked ? (_payload?.role || "admin") : "guest",
+      isAdmin: _unlocked && (_payload?.role === "admin"),
+      permissions: _unlocked ? _payload?.permissions : { showPersonalCard: false, showV32: false, showSemi: false },
+      managedCount: _unlocked && _payload?.role === "admin" && Array.isArray(_payload?.managedAccounts) ? _payload.managedAccounts.length : 0,
       ownerLabel: _unlocked ? (_payload?.ownerLabel || "个人完整账户") : "透明访客版",
       updatedAt: _unlocked ? (_payload?.updatedAt || null) : null,
       hasRemoteVault: isEnvelopeConfigured(_remoteEnvelope),
@@ -549,6 +641,8 @@
     setItem,
     unlock,
     lock,
+    getManagedAccounts,
+    updateManagedAccountStore,
     createNewVault,
     importEncryptedEnvelope,
     exportEncryptedEnvelope,
@@ -561,7 +655,9 @@
     _cryptoUtils: {
       encryptPayloadWithNewPassword,
       decryptEnvelopeWithPassword,
+      computeSlotId,
       VAULT_FORMAT,
+      VAULT_FORMAT_V2,
       DEFAULT_ITERATIONS,
     },
   });

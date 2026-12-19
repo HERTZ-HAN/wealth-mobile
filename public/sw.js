@@ -5,8 +5,8 @@
  * - App Shell（1 个 CSS + 3 个核心 JS + 图标）缓存秒开；
  * - 公开行情快照与密文保险箱严格网络优先（Network-First），断网回退缓存。
  */
-const CACHE_NAME = "wealth-mobile-v31-shell-20261219";
-const DATA_CACHE = "wealth-mobile-v31-data-20261219";
+const CACHE_NAME = "wealth-mobile-v32-shell-20261219";
+const DATA_CACHE = "wealth-mobile-v32-data-20261219";
 
 const SHELL_ASSETS = [
   "./",

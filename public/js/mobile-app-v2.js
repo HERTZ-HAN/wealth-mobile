@@ -221,6 +221,7 @@
   const state = {
     tab: "today",            // today | entry | odds | market | more
     entryChannel: readMarketPref(), // cn_etf_rmb | qqqm_usd
+    entryOwnerScope: "self", // all | self | <memberId>（仅管理员可用 all/memberId）
     customRfByMarket: { cn_etf_rmb: null, qqqm_usd: null },
     oddsOptionA: false,
     oddsRbpAsset: "NDX",     // NDX | SMH
@@ -286,6 +287,18 @@
    * 1. 保险箱代理读写（严格隔离透明试算态 vs 解锁完整版）
    * ======================================================================== */
   const isUnlocked = () => Boolean(window.wealthVault?.isUnlocked?.());
+  const getVaultMeta = () => window.wealthVault?.getStatus?.() || { unlocked: false, isAdmin: false, role: "guest", managedCount: 0, ownerLabel: "透明访客版", permissions: { showPersonalCard: false, showV32: false, showSemi: false } };
+  const getManagedMembers = () => (getVaultMeta().isAdmin ? (window.wealthVault?.getManagedAccounts?.() || []) : []);
+  const getActiveEntryOwner = () => {
+    const meta = getVaultMeta();
+    if (!meta.unlocked || !meta.isAdmin) return "self";
+    if (state.entryOwnerScope === "all") return "all";
+    if (state.entryOwnerScope !== "self") {
+      const exists = getManagedMembers().some((m) => m.id === state.entryOwnerScope);
+      if (exists) return state.entryOwnerScope;
+    }
+    return "self";
+  };
 
   function readVaultJson(key, fallback) {
     try {
@@ -331,8 +344,18 @@
     return "513390";
   }
 
-  function ensureQqqmStore() {
-    const raw = readVaultJson(STORAGE_QQQM, null);
+  function readScopedQqqmRaw(scopeId) {
+    if (scopeId && scopeId !== "self" && scopeId !== "all") {
+      const m = getManagedMembers().find((x) => x.id === scopeId);
+      return m?.qqqmStore || null;
+    }
+    return readVaultJson(STORAGE_QQQM, null);
+  }
+
+  function ensureQqqmStore(overrideScope = null) {
+    const owner = overrideScope || getActiveEntryOwner();
+    const effectiveScope = owner === "all" ? "self" : owner;
+    const raw = readScopedQqqmRaw(effectiveScope);
     const unlocked = isUnlocked();
     const store = (raw && typeof raw === "object" && raw.books && typeof raw.books === "object")
       ? {
@@ -412,9 +435,27 @@
     return { store, book };
   }
 
-  function saveQqqmStore(store) {
+  function saveQqqmStore(store, overrideScope = null) {
     store.updatedAt = Date.now();
+    const owner = overrideScope || getActiveEntryOwner();
+    const effectiveScope = owner === "all" ? "self" : owner;
+    if (effectiveScope !== "self" && getVaultMeta().isAdmin) {
+      window.wealthVault?.updateManagedAccountStore?.(effectiveScope, store);
+      return;
+    }
     writeVaultJson(STORAGE_QQQM, store);
+  }
+
+  /**
+   * 汇总指定 store 下的全部账本进度（用于跨通道角标与管理员全景总览）
+   */
+  function summarizeBookMetrics(book) {
+    const isRmb = book.market === "cn_etf_rmb";
+    const fills = Array.isArray(book.fills) ? book.fills : [];
+    const budget = Number(book.amount) || 0;
+    const spent = fills.reduce((s, f) => s + (Number(f.fillPrice) || 0) * (Number(f.shares) || 0), 0);
+    const pct = budget > 0 ? Math.min(100, (spent / budget) * 100) : 0;
+    return { isRmb, budget, spent, pct, fillCount: fills.length };
   }
 
   function getDecisionJournal() {
@@ -1109,17 +1150,20 @@
     const closeDev200 = v32.close?.deviation;
     const showCloseHint = Number.isFinite(closeDev200) && Math.abs(closeDev200 - (dev200 ?? closeDev200)) > 0.3;
 
-    // 仅解锁完整版展示的「个人持仓黑卡」
+    // 仅在拥有 showPersonalCard 权限（管理员/本人完整版）时展示「个人持仓黑卡」，成员绝不可见
+    const vaultMeta = getVaultMeta();
     let ownerCardHtml = "";
-    if (unlocked) {
+    if (unlocked && vaultMeta.permissions?.showPersonalCard) {
       const remSec = window.wealthVault?.getRemainingLockSeconds?.() || 0;
       const remTxt = `${Math.floor(remSec / 60)}:${String(remSec % 60).padStart(2, "0")}`;
       const progressToCost = sm.avgCost > 0 ? Math.max(4, Math.min(100, (sm.close / sm.avgCost) * 100)) : 100;
       const acctAText = v32.pos.status === "held" ? `已融资 ${v32.pos.cap ? Math.round(v32.pos.cap * 100) + "%" : ""}` : "未融资";
+      const allMyBooks = Object.values(ctx.store.books || {});
+      const bookSummaryTxt = allMyBooks.length > 1 ? `已建 ${allMyBooks.length} 本账本` : `建仓预算 ${fmtMoney(ctx.budget, ctx.isRmb)}`;
       ownerCardHtml = `
         <section class="owner-vault-card" aria-label="我的完整持仓总览">
           <div class="owner-vault-head">
-            <span class="owner-vault-title">🔓 我的完整账户 · 个人持仓总览</span>
+            <span class="owner-vault-title">🔓 ${esc(vaultMeta.ownerLabel || "我的完整账户")} · 持仓总览</span>
             <button type="button" class="owner-lock-mini" id="today-lock-btn">锁定 (${remTxt})</button>
           </div>
           <div class="owner-kpis">
@@ -1147,7 +1191,7 @@
             <div class="owner-bar"><i style="width:${progressToCost.toFixed(1)}%"></i></div>
           </div>
           <div class="owner-quick-row">
-            <span>账户 A：${acctAText} · 建仓预算 ${fmtMoney(ctx.budget, ctx.isRmb)}</span>
+            <span>账户 A：${acctAText} · ${esc(bookSummaryTxt)}</span>
             <button type="button" class="owner-quick-link" id="today-edit-semi">调整持仓 ›</button>
           </div>
         </section>
@@ -1302,12 +1346,77 @@
    * 6. 渲染 Tab 2：建仓（P1 人民币场内纳指 ETF PK 榜 + 美元 QQQM 双通道）
    * ======================================================================== */
   function renderEntryTab() {
+    const vaultMeta = getVaultMeta();
+    const unlocked = vaultMeta.unlocked;
+    const isAdmin = vaultMeta.isAdmin;
+    const members = isAdmin ? getManagedMembers() : [];
+    const activeOwner = getActiveEntryOwner();
+    const activeMember = activeOwner !== "self" && activeOwner !== "all" ? members.find((m) => m.id === activeOwner) : null;
+
+    // 管理员多账号视角切换条（仅管理员且存在托管成员时显示）
+    const selfRawCount = Object.keys(readScopedQqqmRaw("self")?.books || {}).length;
+    const totalAllCount = selfRawCount + members.reduce((acc, m) => acc + Object.keys(m.qqqmStore?.books || {}).length, 0);
+    const scopeBarHtml = (isAdmin && members.length > 0) ? `
+      <div class="owner-scope-bar" role="tablist" aria-label="成员视角切换">
+        <button type="button" class="scope-pill ${activeOwner === "all" ? "is-active" : ""}" data-entry-scope="all">全部总览 (${totalAllCount})</button>
+        <button type="button" class="scope-pill ${activeOwner === "self" ? "is-active" : ""}" data-entry-scope="self">我自己 (${selfRawCount})</button>
+        ${members.map((m) => {
+          const mc = Object.keys(m.qqqmStore?.books || {}).length;
+          return `<button type="button" class="scope-pill ${activeOwner === m.id ? "is-active" : ""}" data-entry-scope="${esc(m.id)}">${esc(m.displayName)} (${mc})</button>`;
+        }).join("")}
+      </div>
+    ` : "";
+
+    // 若管理员切到「全部总览」，展示全部成员 + 全部币种账本全景卡片，点击任意一张直达对应详情
+    if (isAdmin && members.length > 0 && activeOwner === "all") {
+      const allEntries = [];
+      const selfStore = readScopedQqqmRaw("self") || { books: {}, bookOrder: [] };
+      const pushStoreEntries = (ownerId, ownerName, st) => {
+        const bks = st?.books || {};
+        const ord = Array.isArray(st?.bookOrder) && st.bookOrder.length ? st.bookOrder : Object.keys(bks);
+        for (const bid of ord) {
+          const b = bks[bid];
+          if (b) allEntries.push({ ownerId, ownerName, book: b, stats: summarizeBookMetrics(b) });
+        }
+      };
+      pushStoreEntries("self", vaultMeta.ownerLabel || "我自己", selfStore);
+      for (const m of members) pushStoreEntries(m.id, m.displayName, m.qqqmStore);
+
+      return `
+        <div class="stack">
+          ${scopeBarHtml}
+          <section class="card">
+            <div class="card-head" style="margin-bottom:8px;">
+              <span class="eyebrow">🔓 全部成员建仓账本全景（${allEntries.length} 本）</span>
+              <span class="pill ok">仅管理员可见</span>
+            </div>
+            <p class="hero-reason" style="font-size:12px;margin-bottom:10px;">点选任意账本即可切入该成员视角查看排期、打卡成交、修改预算或生成微信计划。各成员用自己的账号和密码登录时仅能看到自己的数据。</p>
+            <div class="overview-book-list">
+              ${allEntries.length ? allEntries.map((item) => `
+                <button type="button" class="overview-book-card" data-jump-owner="${esc(item.ownerId)}" data-jump-book="${esc(item.book.id)}" data-jump-market="${esc(item.book.market || "cn_etf_rmb")}">
+                  <div class="overview-book-top">
+                    <span class="overview-book-title">${esc(item.book.name || "未命名账本")}</span>
+                    <span class="pill ${item.stats.isRmb ? "ok" : "plain"}" style="font-size:10px;padding:2px 7px;flex-shrink:0;">${item.stats.isRmb ? "人民币" : "美元"} · ${esc(item.book.etfCode || (item.stats.isRmb ? "513390" : "QQQM"))}</span>
+                  </div>
+                  <div class="overview-book-meta num">
+                    <span>归属：${esc(item.ownerName)}</span>
+                    <span>已投 ${fmtMoney(item.stats.spent, item.stats.isRmb)} / ${fmtMoney(item.stats.budget, item.stats.isRmb)}（${item.stats.fillCount}笔）</span>
+                  </div>
+                  <div class="mini-progress" style="height:4px;margin-top:2px;"><i style="width:${item.stats.pct.toFixed(1)}%"></i></div>
+                </button>
+              `).join("") : `<p style="margin:0;font-size:12.5px;color:var(--muted);">暂无建仓账本，切到「我自己」新建或导入 JSON。</p>`}
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
     const ctx = computeEntryContext();
-    const unlocked = isUnlocked();
     const isRmb = ctx.isRmb;
-    const sameMarketBooks = ctx.store.bookOrder
-      .map((id) => ctx.store.books[id])
-      .filter((b) => b && b.market === ctx.book.market);
+    const allScopeBooks = ctx.store.bookOrder.map((id) => ctx.store.books[id]).filter(Boolean);
+    const cnCount = allScopeBooks.filter((b) => b.market === "cn_etf_rmb").length;
+    const usdCount = allScopeBooks.filter((b) => b.market === "qqqm_usd").length;
+    const sameMarketBooks = allScopeBooks.filter((b) => b.market === ctx.book.market);
 
     const presets = isRmb
       ? [[20000, "¥2万"], [50000, "¥5万"], [100000, "¥10万"], [200000, "¥20万"], [300000, "¥30万"], [500000, "¥50万"]]
@@ -1316,6 +1425,20 @@
     const pauseBanner = ctx.isPaused
       ? `<div class="notice-strip">⚠ 部分宏观双灯或核心读数处于核验中（<code>${esc(ctx.macroState)}</code>），当前展示最近有效收盘与排期供试算，正式下单前请核对实时盘面。</div>`
       : "";
+
+    // 若当前视角名下同时存在人民币和美元账本，渲染简洁的全账本直达胶囊，避免切通道后找不到账本
+    const crossChannelStrip = (cnCount > 0 && usdCount > 0) ? `
+      <div class="all-books-strip" aria-label="全部账本直达">
+        ${allScopeBooks.map((b) => {
+          const isB = b.id === ctx.book.id;
+          return `<button type="button" class="mini-book-chip ${isB ? "is-active" : ""}" data-jump-owner="${esc(activeOwner)}" data-jump-book="${esc(b.id)}" data-jump-market="${esc(b.market)}"><b>${b.market === "cn_etf_rmb" ? "¥" : "$"}</b>${esc(b.name)}</button>`;
+        }).join("")}
+      </div>
+    ` : "";
+
+    const ledgerTitle = activeMember
+      ? `正在代管：${esc(activeMember.displayName)} 的账本`
+      : (unlocked ? `🔓 ${esc(vaultMeta.ownerLabel || "我的独立加密账本")}` : "独立账本试算（解锁后加密保存）");
 
     // 6 只人民币场内纳指 ETF 溢价 PK 榜
     const cnPkHtml = isRmb ? `
@@ -1381,10 +1504,11 @@
 
     return `
       <div class="stack">
-        <!-- 双通道切换 -->
+        ${scopeBarHtml}
+        <!-- 双通道切换（附带当前视角下各通道账本数量） -->
         <div class="seg-bar" role="tablist" aria-label="建仓通道">
-          <button type="button" class="seg-btn ${isRmb ? "is-active" : ""}" data-entry-ch="cn_etf_rmb">🇨🇳 人民币纳指 ETF</button>
-          <button type="button" class="seg-btn ${!isRmb ? "is-active" : ""}" data-entry-ch="qqqm_usd">🇺🇸 美元 QQQM</button>
+          <button type="button" class="seg-btn ${isRmb ? "is-active" : ""}" data-entry-ch="cn_etf_rmb">🇨🇳 人民币 ETF${cnCount ? ` (${cnCount})` : ""}</button>
+          <button type="button" class="seg-btn ${!isRmb ? "is-active" : ""}" data-entry-ch="qqqm_usd">🇺🇸 美元 QQQM${usdCount ? ` (${usdCount})` : ""}</button>
         </div>
 
         ${pauseBanner}
@@ -1392,9 +1516,10 @@
         <!-- 多账本切换与管理 -->
         <section class="card card-compact">
           <div class="card-head" style="margin-bottom:8px;">
-            <span class="eyebrow">${unlocked ? "🔓 我的独立加密账本" : "独立账本试算（解锁后加密保存）"}</span>
+            <span class="eyebrow">${ledgerTitle}</span>
             <span class="pill ${ctx.regimeTone}">${esc(ctx.regimeLabel)}</span>
           </div>
+          ${crossChannelStrip}
           <div class="book-bar">
             ${sameMarketBooks.map((b) =>
               `<button type="button" class="book-tab ${b.id === ctx.book.id ? "is-active" : ""}" data-book-pick="${esc(b.id)}">${esc(b.name)}</button>`
@@ -1402,9 +1527,11 @@
             <button type="button" class="book-tab is-add" id="btn-book-new">＋ 新建账本</button>
           </div>
           <div class="book-actions-row">
-            <button type="button" class="mini-action-btn is-brand" id="btn-entry-share">复制微信计划</button>
+            <button type="button" class="mini-action-btn is-brand" id="btn-entry-share">微信计划</button>
+            <button type="button" class="mini-action-btn" id="btn-book-import">导入</button>
+            <button type="button" class="mini-action-btn" id="btn-book-export">导出</button>
             <button type="button" class="mini-action-btn" id="btn-book-rename">重命名</button>
-            <button type="button" class="mini-action-btn" id="btn-book-clone">复制账本</button>
+            <button type="button" class="mini-action-btn" id="btn-book-clone">复制</button>
             ${sameMarketBooks.length > 1 ? `<button type="button" class="mini-action-btn is-danger" id="btn-book-del">删除</button>` : ""}
           </div>
         </section>
@@ -2215,11 +2342,11 @@
           </div>
         </section>
 
-        <!-- 持仓与税务测算卡 -->
+        <!-- 持仓与税务测算卡（未授权成员仅展示脱敏参考） -->
         <section class="card card-compact">
           <div class="card-head">
-            <span class="eyebrow">${unlocked ? "我的 SMH 真实持仓与税务" : "仓位与税务参考测算（示例）"}</span>
-            <button type="button" class="text-btn" id="btn-open-semi-form">${unlocked ? "修改持仓 ›" : "自定义试算 ›"}</button>
+            <span class="eyebrow">${(unlocked && getVaultMeta().permissions?.showSemi) ? "我的 SMH 真实持仓与税务" : "仓位与税务参考测算（示例）"}</span>
+            <button type="button" class="text-btn" id="btn-open-semi-form">${(unlocked && getVaultMeta().permissions?.showSemi) ? "修改持仓 ›" : "自定义试算 ›"}</button>
           </div>
           <div class="metric-grid-2" style="margin-top:0;">
             <div class="metric-tile">
@@ -2233,9 +2360,9 @@
               <small class="num">$${fmt0(sm.smhValue)} / $${fmt0(sm.totalEquity)}</small>
             </div>
             <div class="metric-tile">
-              <div class="metric-tile-top"><span>${unlocked ? "持仓均价与浮盈" : "演示参考线"}</span></div>
+              <div class="metric-tile-top"><span>${(unlocked && getVaultMeta().permissions?.showSemi) ? "持仓均价与浮盈" : "演示参考线"}</span></div>
               <strong class="num" style="color:${sm.pnlPct < 0 ? "var(--danger)" : "var(--ok)"}">${fmtPct(sm.pnlPct, true, 1)}</strong>
-              <small class="num">${unlocked ? `成本 $${Math.round(sm.avgCost)}${sm.toBreakevenPct > 0 ? ` · 回本 +${sm.toBreakevenPct.toFixed(1)}%` : ""}` : `参考价 $${Math.round(sm.avgCost)}`}</small>
+              <small class="num">${(unlocked && getVaultMeta().permissions?.showSemi) ? `成本 $${Math.round(sm.avgCost)}${sm.toBreakevenPct > 0 ? ` · 回本 +${sm.toBreakevenPct.toFixed(1)}%` : ""}` : `参考价 $${Math.round(sm.avgCost)}`}</small>
             </div>
             <div class="metric-tile">
               <div class="metric-tile-top"><span>税务保护策略</span></div>
@@ -2274,11 +2401,11 @@
         <!-- 紧凑账户与安装快捷条 -->
         <section class="card card-compact">
           <div class="card-head" style="margin-bottom:8px;">
-            <span class="eyebrow">${unlocked ? "🔓 个人完整版已开启" : "版本与安装"}</span>
-            <span class="pill ${unlocked ? "ok" : "plain"}">${unlocked ? "全部持仓可见" : "标准公开版"}</span>
+            <span class="eyebrow">${unlocked ? `🔓 ${esc(getVaultMeta().ownerLabel || "已解锁账户")}` : "版本与安装"}</span>
+            <span class="pill ${unlocked ? "ok" : "plain"}">${unlocked ? (getVaultMeta().isAdmin ? "管理员全景" : "专属加密账本") : "标准公开版"}</span>
           </div>
           <div class="grid-2">
-            <button type="button" class="${unlocked ? "btn-secondary" : "btn-primary"}" id="rep-vault-btn" style="height:40px;font-size:13px;">${unlocked ? "管理完整版 / 锁定" : "输密码看完整版"}</button>
+            <button type="button" class="${unlocked ? "btn-secondary" : "btn-primary"}" id="rep-vault-btn" style="height:40px;font-size:13px;">${unlocked ? "管理账户 / 锁定" : "登录我的账本"}</button>
             <button type="button" class="btn-secondary" id="rep-install-btn" style="height:40px;font-size:13px;">外观与安装桌面</button>
           </div>
         </section>
@@ -2813,30 +2940,179 @@
     });
   }
 
+  function parseAnyImportedBooks(rawText) {
+    const obj = JSON.parse(String(rawText || ""));
+    const list = [];
+    const normOne = (src) => {
+      if (!src || typeof src !== "object") return null;
+      const market = src.market === "cn_etf_rmb" ? "cn_etf_rmb" : "qqqm_usd";
+      const defSym = market === "cn_etf_rmb" ? (CN_ETF_META[String(src.etfCode || "")] ? String(src.etfCode) : getDefaultCnCode()) : "QQQM";
+      const fills = Array.isArray(src.fills) ? src.fills.filter((f) => f && Number(f.fillPrice) > 0 && Number(f.shares) > 0).map((f) => ({
+        id: makeFillId(),
+        date: String(f.date || bjTodayIso()).slice(0, 10),
+        symbol: String(f.symbol || defSym),
+        fillPrice: Number(f.fillPrice),
+        shares: Number(f.shares),
+        updatedAt: Date.now(),
+      })) : [];
+      const amt = Number(src.amount);
+      return {
+        id: makeBookId(),
+        name: String(src.name || "导入账本").trim().slice(0, 24),
+        market,
+        etfCode: defSym,
+        amount: Number.isFinite(amt) && amt >= 0 ? amt : (market === "cn_etf_rmb" ? 100000 : 20000),
+        rfRate: Number.isFinite(Number(src.rfRate)) && src.rfRate !== null ? Number(src.rfRate) : (market === "cn_etf_rmb" ? 1.5 : 3.88),
+        planStartDate: src.planStartDate || null,
+        fills,
+        updatedAt: Date.now(),
+      };
+    };
+
+    if (obj?.book && typeof obj.book === "object") {
+      // 兼容桌面端单本导出格式 wealth-guide-qqqm-book/v2
+      const b = normOne(obj.book);
+      if (b) list.push(b);
+    } else if (obj?.books && typeof obj.books === "object") {
+      // 兼容整份 qqqmStore 批量导入
+      const order = Array.isArray(obj.bookOrder) && obj.bookOrder.length ? obj.bookOrder : Object.keys(obj.books);
+      for (const k of order) {
+        const b = normOne(obj.books[k]);
+        if (b) list.push(b);
+      }
+    } else if (Array.isArray(obj)) {
+      for (const item of obj) {
+        const b = normOne(item?.book || item);
+        if (b) list.push(b);
+      }
+    } else {
+      const b = normOne(obj);
+      if (b) list.push(b);
+    }
+    if (!list.length) throw new Error("未识别到有效的账本 JSON（支持桌面端单本导出或整份多账本）");
+    return list;
+  }
+
+  function openBookIoSheet(mode) {
+    const { store, book } = ensureQqqmStore();
+    if (mode === "export") {
+      const singleJson = JSON.stringify({
+        schema: "wealth-guide-qqqm-book/v2",
+        exportedAt: new Date().toISOString(),
+        book: {
+          name: book.name,
+          market: book.market,
+          etfCode: book.etfCode,
+          amount: book.amount,
+          rfRate: book.rfRate,
+          planStartDate: book.planStartDate || null,
+          fills: book.fills || [],
+        },
+      }, null, 2);
+      const allJson = JSON.stringify({
+        version: 4,
+        activeBookId: store.activeBookId,
+        bookOrder: store.bookOrder,
+        books: store.books,
+      }, null, 2);
+      openSheet(
+        "导出建仓账本 JSON",
+        "与桌面端 QQQM 建仓系统双向兼容，可备份或发给电脑封包",
+        `
+          <textarea id="book-export-ta" class="share-textarea num" rows="9" readonly>${esc(singleJson)}</textarea>
+          <div class="grid-2">
+            <button type="button" class="btn-primary" id="btn-exp-copy" style="height:40px;font-size:13px;">复制当前账本</button>
+            <button type="button" class="btn-secondary" id="btn-exp-dl-all" style="height:40px;font-size:13px;">下载全部(${Object.keys(store.books).length}本)</button>
+          </div>
+        `
+      );
+      $("btn-exp-copy")?.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(singleJson); showToast("✓ 已复制当前账本 JSON"); }
+        catch { $("book-export-ta")?.select(); try { document.execCommand("copy"); showToast("✓ 已复制 JSON"); } catch { showToast("请长按手动复制"); } }
+      });
+      $("btn-exp-dl-all")?.addEventListener("click", () => {
+        const url = URL.createObjectURL(new Blob([allJson], { type: "application/json" }));
+        const a = document.createElement("a");
+        a.href = url; a.download = "qqqm-books-all.json"; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast("✓ 已下载全部账本 JSON");
+      });
+      return;
+    }
+
+    openSheet(
+      "导入桌面端建仓账本",
+      "支持桌面端单本导出的 JSON、多本数组或整份 qqqmStore（绝不覆盖现有记录）",
+      `
+        <div class="field">
+          <label for="book-imp-file">方式一：选择 .json 文件（可选）</label>
+          <input id="book-imp-file" type="file" accept=".json,application/json" class="input" style="padding-top:9px;">
+        </div>
+        <div class="field">
+          <label for="book-imp-ta">方式二：粘贴 JSON 内容</label>
+          <textarea id="book-imp-ta" class="share-textarea num" rows="7" placeholder="粘贴桌面端「📤 导出」获得的 JSON 内容…"></textarea>
+        </div>
+        <p class="form-msg" id="book-imp-msg"></p>
+        <button type="button" class="btn-primary" id="btn-imp-confirm">确认导入账本</button>
+      `
+    );
+    $("book-imp-file")?.addEventListener("change", async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try { $("book-imp-ta").value = await f.text(); } catch {}
+    });
+    $("btn-imp-confirm")?.addEventListener("click", () => {
+      const msg = $("book-imp-msg");
+      try {
+        const imported = parseAnyImportedBooks($("book-imp-ta").value);
+        const cur = ensureQqqmStore();
+        for (const b of imported) {
+          cur.store.books[b.id] = b;
+          cur.store.bookOrder.push(b.id);
+          cur.store.activeBookId = b.id;
+        }
+        state.entryChannel = imported[imported.length - 1].market;
+        saveMarketPref(state.entryChannel);
+        saveQqqmStore(cur.store);
+        closeSheet();
+        renderApp();
+        showToast(`✓ 已导入 ${imported.length} 本建仓账本${isUnlocked() ? "并加密保存" : "（试算沙盒）"}`);
+      } catch (err) {
+        msg.className = "form-msg is-err";
+        msg.textContent = err?.message || "JSON 格式无效";
+      }
+    });
+  }
+
   function openVaultSheet() {
     const st = window.wealthVault?.getStatus?.();
     if (!st) return;
     if (!st.unlocked) {
+      const isMulti = Boolean(st.isMultiAccount);
       openSheet(
-        "切换个人完整版",
-        "输入密码后将在本机内存解锁你的全部持仓、成本与账本",
+        isMulti ? "登录我的加密账本" : "切换个人完整版",
+        isMulti ? "输入专属账号和密码，仅解密属于你自己的数据" : "输入密码解锁全部持仓与账本（支持单密码或专属账号）",
         `
           <form id="v2-unlock-form" autocomplete="on">
-            <input type="text" name="username" value="wealth-mobile-owner" autocomplete="username" style="position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;" tabindex="-1" aria-hidden="true">
             <div class="field">
-              <label for="v2-unlock-pwd">输入个人密码（支持苹果 Face ID / 华为密码保险箱填充）</label>
+              <label for="v2-unlock-acct">${isMulti ? "专属账号" : "账号（当前单密码模式可留空）"}</label>
+              <input id="v2-unlock-acct" name="username" type="text" class="input" autocomplete="username" autocapitalize="none" autocorrect="off" placeholder="${isMulti ? "请输入你的专属账号" : "可留空，直接输密码"}" ${isMulti ? "required" : ""}>
+            </div>
+            <div class="field">
+              <label for="v2-unlock-pwd">密码（支持苹果 Face ID / 华为密码保险箱填充）</label>
               <div class="pwd-box">
                 <input id="v2-unlock-pwd" name="password" type="password" class="input" autocomplete="current-password" placeholder="请输入密码" required>
                 <button type="button" class="pwd-eye" id="v2-pwd-eye">显示</button>
               </div>
             </div>
             <p class="form-msg" id="v2-unlock-msg"></p>
-            <button type="submit" class="btn-primary" id="v2-unlock-btn">解锁个人完整版</button>
+            <button type="submit" class="btn-primary" id="v2-unlock-btn">${isMulti ? "登录解锁" : "解锁个人完整版"}</button>
           </form>
         `
       );
+      const acctInp = $("v2-unlock-acct");
       const inp = $("v2-unlock-pwd");
-      setTimeout(() => inp?.focus(), 200);
+      setTimeout(() => (isMulti ? acctInp : inp)?.focus(), 200);
       $("v2-pwd-eye")?.addEventListener("click", () => {
         const show = inp.type === "password";
         inp.type = show ? "text" : "password";
@@ -2850,29 +3126,32 @@
         msg.className = "form-msg";
         msg.textContent = "本机安全解密中…";
         try {
-          await window.wealthVault.unlock(inp.value);
+          const next = await window.wealthVault.unlock(inp.value, acctInp?.value || "");
           inp.value = "";
+          if (next.isAdmin && next.managedCount > 0) state.entryOwnerScope = "all";
+          else state.entryOwnerScope = "self";
           closeSheet();
-          showToast("🔓 已切换为个人完整版");
+          showToast(next.isAdmin ? "🔓 已登录管理员全景账户" : `🔓 已登录：${next.ownerLabel}`);
         } catch (err) {
           msg.className = "form-msg is-err";
-          msg.textContent = err?.message || "密码不正确";
+          msg.textContent = err?.message || "账号或密码不正确";
           btn.disabled = false;
-          btn.textContent = "解锁个人完整版";
+          btn.textContent = isMulti ? "登录解锁" : "解锁个人完整版";
         }
       });
       return;
     }
 
     const rem = window.wealthVault.getRemainingLockSeconds();
+    const roleLabel = st.isAdmin ? (st.managedCount > 0 ? `管理员全景（托管 ${st.managedCount} 位成员）` : "个人完整版（管理员）") : "专属加密账本（仅本人可见）";
     openSheet(
-      "个人完整版管理",
-      "已解密展示全部持仓信息 · 可随时一键锁定回正常公开版",
+      `${st.ownerLabel || "账户管理"}`,
+      "数据仅在内存解密 · 可随时锁定回标准公开版",
       `
         <div class="meta-box">
-          <div class="meta-row"><span>当前状态</span><strong style="color:var(--ok)">🔓 已解锁（完整版）</strong></div>
+          <div class="meta-row"><span>当前身份</span><strong style="color:var(--ok)">🔓 ${esc(roleLabel)}</strong></div>
           <div class="meta-row"><span>自动锁定</span><strong class="num">${Math.floor(rem / 60)}分${String(rem % 60).padStart(2, "0")}秒后无操作锁定</strong></div>
-          <div class="meta-row"><span>加密级别</span><strong>AES-256-GCM 端到端加密</strong></div>
+          <div class="meta-row"><span>加密级别</span><strong>AES-256-GCM 端到端隔离</strong></div>
         </div>
         <button type="button" class="btn-danger" id="v2-lock-now">🔒 立即锁定（切回公开正常版）</button>
         <div style="margin-top:14px;">
@@ -2883,10 +3162,10 @@
         </div>
         <div class="grid-2" style="margin-top:14px;">
           <button type="button" class="btn-secondary" id="v2-export-enc">导出加密备份</button>
-          <button type="button" class="btn-secondary" id="v2-edit-semi-shortcut">修改持仓数字</button>
+          ${st.permissions?.showSemi ? `<button type="button" class="btn-secondary" id="v2-edit-semi-shortcut">修改持仓数字</button>` : `<button type="button" class="btn-secondary" id="v2-jump-entry-shortcut">管理我的建仓</button>`}
         </div>
         <details class="fold">
-          <summary><span>修改解锁密码</span><span>▾</span></summary>
+          <summary><span>修改登录密码</span><span>▾</span></summary>
           <form id="v2-rekey-form" style="margin-top:10px;">
             <div class="field"><label>新密码（至少 6 位）</label><input id="v2-rk1" type="password" class="input" minlength="6" required></div>
             <div class="field"><label>确认新密码</label><input id="v2-rk2" type="password" class="input" minlength="6" required></div>
@@ -2911,10 +3190,11 @@
         const a = document.createElement("a");
         a.href = url; a.download = "vault.enc.json"; a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showToast("已导出最新加密密文 vault.enc.json");
+        showToast("已导出最新加密密文备份");
       } catch { showToast("导出失败"); }
     });
     $("v2-edit-semi-shortcut")?.addEventListener("click", openSemiEditSheet);
+    $("v2-jump-entry-shortcut")?.addEventListener("click", () => { closeSheet(); state.tab = "entry"; renderApp(); });
     $("v2-rekey-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const p1 = $("v2-rk1").value, p2 = $("v2-rk2").value;
@@ -3055,10 +3335,11 @@
     const stale = Number.isFinite(validUntil) && Date.now() > validUntil + 6 * 3600_000;
     $("appbar-dot")?.classList.toggle("is-warn", stale);
 
-    const unlocked = isUnlocked();
+    const meta = getVaultMeta();
+    const unlocked = meta.unlocked;
     $("btn-lock")?.classList.toggle("is-unlocked", unlocked);
     const lockText = $("btn-lock-text");
-    if (lockText) lockText.textContent = unlocked ? "完整版" : "";
+    if (lockText) lockText.textContent = unlocked ? (meta.isAdmin ? "完整版" : meta.ownerLabel.slice(0, 6)) : "";
 
     document.querySelectorAll(".tab-btn").forEach((b) => {
       const on = b.dataset.tab === state.tab;
@@ -3116,6 +3397,32 @@
     // 今日个人黑卡快捷键
     $("today-lock-btn")?.addEventListener("click", () => { window.wealthVault?.lock("manual"); showToast("🔒 已锁定，切回公开正常版"); });
     $("today-edit-semi")?.addEventListener("click", openSemiEditSheet);
+
+    // 管理员视角切换、全景账本跳转 & 账本导入导出
+    main.querySelectorAll("[data-entry-scope]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.entryOwnerScope = b.dataset.entryScope;
+        renderApp();
+      });
+    });
+    main.querySelectorAll("[data-jump-book]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const ownerId = b.dataset.jumpOwner || "self";
+        const bookId = b.dataset.jumpBook;
+        const market = b.dataset.jumpMarket || "cn_etf_rmb";
+        state.entryOwnerScope = ownerId;
+        state.entryChannel = market;
+        saveMarketPref(market);
+        const { store } = ensureQqqmStore(ownerId);
+        if (store.books[bookId]) {
+          store.activeBookId = bookId;
+          saveQqqmStore(store, ownerId);
+        }
+        renderApp();
+      });
+    });
+    $("btn-book-import")?.addEventListener("click", () => openBookIoSheet("import"));
+    $("btn-book-export")?.addEventListener("click", () => openBookIoSheet("export"));
 
     // 建仓页（双通道 / 多账本 / PK 榜 / 整手预算 / 抽屉打卡 / 微信分享）
     main.querySelectorAll("[data-entry-ch]").forEach((b) => {
@@ -3309,6 +3616,7 @@
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
 
     window.addEventListener("wealth-vault-changed", (ev) => {
+      if (!ev?.detail?.unlocked) state.entryOwnerScope = "self";
       renderApp();
       if (ev?.detail?.reason === "auto-lock-idle" || ev?.detail?.reason === "auto-lock-background") {
         showToast("🔒 超时未操作，已自动锁回公开版");

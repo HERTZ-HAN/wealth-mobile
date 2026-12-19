@@ -1,0 +1,89 @@
+{
+  "_说明": "复制本文件为 tools/accounts-vault.local.json（已加入 .gitignore，绝不上传 Git），填入管理员账号与各成员账号及其建仓账本后，运行 node tools/vault-cli.mjs encrypt-multi 即可生成多账号端到端加密 public/data/vault.enc.json。",
+  "updatedAt": "2026-12-19T03:00:00.000Z",
+  "accounts": [
+    {
+      "accountId": "hertz",
+      "password": "请替换为你的强密码",
+      "role": "admin",
+      "displayName": "我的完整账户",
+      "permissions": {
+        "showPersonalCard": true,
+        "showV32": true,
+        "showSemi": true
+      },
+      "financingV32": {
+        "symbol": "QQQ",
+        "positions": {
+          "QQQ": { "status": "flat", "cap": 0 },
+          "513100": { "status": "flat", "cap": 0 },
+          "159941": { "status": "flat", "cap": 0 },
+          "159696": { "status": "flat", "cap": 0 },
+          "513390": { "status": "flat", "cap": 0 }
+        },
+        "history": []
+      },
+      "semiProfile": {
+        "schemaVersion": 2,
+        "familyTotalWealth": 100000,
+        "totalEquity": 100000,
+        "smhValue": 15000,
+        "smhAvgCost": 500,
+        "targetWeight": 15,
+        "corridorHigh": 25,
+        "taxRegime": "hk_cn_20",
+        "ytdRealizedGain": 0,
+        "lastLossSellDate": "",
+        "useCustom": true
+      },
+      "qqqmStore": {
+        "version": 4,
+        "activeBookId": "b_main_cn",
+        "bookOrder": ["b_main_cn"],
+        "books": {
+          "b_main_cn": {
+            "id": "b_main_cn",
+            "name": "我的人民币纳指",
+            "market": "cn_etf_rmb",
+            "etfCode": "513390",
+            "amount": 100000,
+            "rfRate": 1.5,
+            "planStartDate": null,
+            "fills": [],
+            "updatedAt": 1
+          }
+        }
+      },
+      "decisionJournal": []
+    },
+    {
+      "accountId": "member1",
+      "password": "请替换为成员1专属密码",
+      "role": "member",
+      "displayName": "成员1 · 纳指建仓",
+      "permissions": {
+        "showPersonalCard": false,
+        "showV32": false,
+        "showSemi": false
+      },
+      "qqqmStore": {
+        "version": 4,
+        "activeBookId": "b_m1_cn",
+        "bookOrder": ["b_m1_cn"],
+        "books": {
+          "b_m1_cn": {
+            "id": "b_m1_cn",
+            "name": "纳指 ETF 建仓计划",
+            "market": "cn_etf_rmb",
+            "etfCode": "513390",
+            "amount": 50000,
+            "rfRate": 1.5,
+            "planStartDate": null,
+            "fills": [],
+            "updatedAt": 1
+          }
+        }
+      }
+    }
+  ]
+}

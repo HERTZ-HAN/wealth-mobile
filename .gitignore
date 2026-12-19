@@ -3,6 +3,8 @@
 *.plain.json
 *personal-vault*.json
 !tools/personal-vault.template.json
+*accounts-vault*.json
+!tools/accounts-vault.template.json
 .env
 .env.*
 *.secret

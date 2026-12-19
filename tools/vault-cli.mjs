@@ -26,13 +26,93 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 
 export const VAULT_FORMAT = "wealth-vault-enc-v1";
+export const VAULT_FORMAT_V2 = "wealth-vault-enc-v2";
 export const VAULT_KDF = "PBKDF2-SHA256";
 export const VAULT_ITERATIONS = 310000;
 export const VAULT_CIPHER = "AES-256-GCM";
 export const MIN_PASSWORD_LEN = 6;
 
 const DEFAULT_PLAIN_PATH = path.join(ROOT, "tools", "personal-vault.local.json");
+const DEFAULT_MULTI_PLAIN_PATH = path.join(ROOT, "tools", "accounts-vault.local.json");
 const DEFAULT_ENC_PATH = path.join(ROOT, "public", "data", "vault.enc.json");
+
+export function normalizeAccountId(accountId) {
+  return String(accountId || "").trim().toLowerCase();
+}
+
+export function computeSlotId(namespace, accountId) {
+  const norm = normalizeAccountId(accountId);
+  return crypto.createHash("sha256").update(`${String(namespace || "")}:${norm}`, "utf8").digest("hex");
+}
+
+function normalizePermissions(role, perms) {
+  const isAdmin = role === "admin";
+  return {
+    showPersonalCard: perms?.showPersonalCard !== undefined ? Boolean(perms.showPersonalCard) : isAdmin,
+    showV32: perms?.showV32 !== undefined ? Boolean(perms.showV32) : isAdmin,
+    showSemi: perms?.showSemi !== undefined ? Boolean(perms.showSemi) : isAdmin,
+  };
+}
+
+function normalizeStoreBooks(qqqmStore) {
+  if (!qqqmStore || typeof qqqmStore !== "object" || typeof qqqmStore.books !== "object") {
+    return { version: 4, activeBookId: "", bookOrder: [], books: {}, deletedBookIds: [], ui: {} };
+  }
+  const books = { ...qqqmStore.books };
+  const order = Array.isArray(qqqmStore.bookOrder)
+    ? qqqmStore.bookOrder.filter((id) => books[id])
+    : Object.keys(books);
+  for (const id of Object.keys(books)) {
+    if (!order.includes(id)) order.push(id);
+  }
+  return {
+    version: 4,
+    activeBookId: qqqmStore.activeBookId && books[qqqmStore.activeBookId] ? qqqmStore.activeBookId : (order[0] || ""),
+    bookOrder: order,
+    books,
+    deletedBookIds: Array.isArray(qqqmStore.deletedBookIds) ? qqqmStore.deletedBookIds : [],
+    ui: qqqmStore.ui && typeof qqqmStore.ui === "object" ? qqqmStore.ui : {},
+  };
+}
+
+function encryptRawObject(cleanPayload, password) {
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.pbkdf2Sync(Buffer.from(password, "utf8"), salt, VAULT_ITERATIONS, 32, "sha256");
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const plaintext = Buffer.from(JSON.stringify(cleanPayload), "utf8");
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  const combined = Buffer.concat([encrypted, authTag]);
+  key.fill(0);
+  return {
+    salt: salt.toString("base64"),
+    iv: iv.toString("base64"),
+    ciphertext: combined.toString("base64"),
+    updatedAt: cleanPayload.updatedAt,
+  };
+}
+
+function decryptRawEnvelope(env, password) {
+  const salt = Buffer.from(env.salt, "base64");
+  const iv = Buffer.from(env.iv, "base64");
+  const combined = Buffer.from(env.ciphertext, "base64");
+  if (combined.length <= 16) throw new Error("密文长度损坏");
+  const iterations = Number(env.iterations) || VAULT_ITERATIONS;
+  const key = crypto.pbkdf2Sync(Buffer.from(password, "utf8"), salt, iterations, 32, "sha256");
+  try {
+    const encrypted = combined.subarray(0, combined.length - 16);
+    const authTag = combined.subarray(combined.length - 16);
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(authTag);
+    const plainBuf = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+    return JSON.parse(plainBuf.toString("utf8"));
+  } catch {
+    throw new Error("账号或密码错误，或密文已被篡改");
+  } finally {
+    key.fill(0);
+  }
+}
 
 /**
  * 将明文对象加密为标准密文包（与 Web Crypto AES-GCM 完全互通）
@@ -53,31 +133,127 @@ export function encryptVaultPayload(payloadObj, password) {
     decisionJournal: Array.isArray(payloadObj?.decisionJournal) ? payloadObj.decisionJournal : [],
   };
 
-  const salt = crypto.randomBytes(16);
-  const iv = crypto.randomBytes(12);
-  const key = crypto.pbkdf2Sync(Buffer.from(password, "utf8"), salt, VAULT_ITERATIONS, 32, "sha256");
-
-  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
-  const plaintext = Buffer.from(JSON.stringify(cleanPayload), "utf8");
-  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  const authTag = cipher.getAuthTag();
-  // Web Crypto API 的 AES-GCM 输出将 16 字节 AuthTag 拼接在密文末尾
-  const combined = Buffer.concat([encrypted, authTag]);
-
-  // 主动擦除派生密钥缓冲
-  key.fill(0);
-
+  const enc = encryptRawObject(cleanPayload, password);
   return {
     format: VAULT_FORMAT,
     configured: true,
     kdf: VAULT_KDF,
     iterations: VAULT_ITERATIONS,
     cipher: VAULT_CIPHER,
-    salt: salt.toString("base64"),
-    iv: iv.toString("base64"),
-    ciphertext: combined.toString("base64"),
-    updatedAt: cleanPayload.updatedAt,
+    ...enc,
   };
+}
+
+/**
+ * 将多账号明文配置加密为 wealth-vault-enc-v2（匿名 SHA-256 键 + 每账号独立盐值/密钥）
+ * - admin 账号信封内自动打包所有 member 的 qqqmStore 快照至 managedAccounts（仅 admin 可解密）；
+ * - member 账号信封严格物理隔离，仅包含自己授权的数据，绝不含他人任何字节。
+ */
+export function encryptMultiAccountVault(configObj, passwordResolver = null) {
+  const accounts = Array.isArray(configObj?.accounts) ? configObj.accounts : [];
+  if (!accounts.length) {
+    throw new Error("accounts 数组不能为空");
+  }
+  const namespace = typeof configObj?.namespace === "string" && configObj.namespace.length >= 16
+    ? configObj.namespace
+    : crypto.randomBytes(16).toString("hex");
+  const nowIso = configObj?.updatedAt || new Date().toISOString();
+
+  // 先检查账号唯一性并解析密码
+  const seenSlots = new Set();
+  const normalizedList = accounts.map((acct) => {
+    const id = normalizeAccountId(acct?.accountId || acct?.id);
+    if (!id) throw new Error("存在缺少 accountId 的账号配置");
+    const slotId = computeSlotId(namespace, id);
+    if (seenSlots.has(slotId)) throw new Error(`账号重复：${id}`);
+    seenSlots.add(slotId);
+
+    const role = acct?.role === "admin" ? "admin" : "member";
+    const resolvedPwd = passwordResolver
+      ? passwordResolver(acct)
+      : (acct?.passwordEnv ? process.env[acct.passwordEnv] : acct?.password);
+    if (typeof resolvedPwd !== "string" || resolvedPwd.length < MIN_PASSWORD_LEN) {
+      throw new Error(`账号「${id}」缺少有效密码（至少 ${MIN_PASSWORD_LEN} 位）`);
+    }
+    const displayName = typeof acct?.displayName === "string" && acct.displayName.trim()
+      ? acct.displayName.trim().slice(0, 24)
+      : (role === "admin" ? "管理员完整账户" : "专属建仓账本");
+    const store = normalizeStoreBooks(acct?.qqqmStore);
+    return {
+      raw: acct,
+      id,
+      slotId,
+      role,
+      displayName,
+      password: resolvedPwd,
+      permissions: normalizePermissions(role, acct?.permissions),
+      updatedAt: acct?.updatedAt || nowIso,
+      financingV32: acct?.financingV32 || null,
+      semiProfile: acct?.semiProfile || null,
+      qqqmStore: store,
+      decisionJournal: Array.isArray(acct?.decisionJournal) ? acct.decisionJournal : [],
+    };
+  });
+
+  // 收集所有 member 的快照，仅放入 admin 信封的 managedAccounts
+  const memberSnapshots = normalizedList
+    .filter((a) => a.role === "member")
+    .map((m) => ({
+      id: m.id,
+      displayName: m.displayName,
+      updatedAt: m.updatedAt,
+      qqqmStore: m.qqqmStore,
+    }));
+
+  const envelopes = {};
+  for (const a of normalizedList) {
+    const payload = {
+      schema: "wealth-mobile-vault.v2",
+      accountId: a.id,
+      role: a.role,
+      ownerLabel: a.displayName,
+      permissions: a.permissions,
+      updatedAt: a.updatedAt,
+      financingV32: a.permissions.showV32 ? a.financingV32 : null,
+      semiProfile: a.permissions.showSemi ? a.semiProfile : null,
+      qqqmStore: a.qqqmStore,
+      decisionJournal: a.role === "admin" ? a.decisionJournal : (a.raw.decisionJournal || []),
+      managedAccounts: a.role === "admin" ? memberSnapshots : [],
+    };
+    const enc = encryptRawObject(payload, a.password);
+    envelopes[a.slotId] = {
+      salt: enc.salt,
+      iv: enc.iv,
+      ciphertext: enc.ciphertext,
+      updatedAt: enc.updatedAt,
+    };
+  }
+
+  return {
+    format: VAULT_FORMAT_V2,
+    configured: true,
+    kdf: VAULT_KDF,
+    iterations: VAULT_ITERATIONS,
+    cipher: VAULT_CIPHER,
+    namespace,
+    envelopes,
+    updatedAt: nowIso,
+  };
+}
+
+/**
+ * 解密 v2 多账号密文中的指定账号信封
+ */
+export function decryptMultiAccountEnvelope(bundle, accountId, password) {
+  if (!bundle || bundle.format !== VAULT_FORMAT_V2 || !bundle.configured || !bundle.envelopes) {
+    throw new Error("多账号密文格式无效或尚未配置");
+  }
+  const slotId = computeSlotId(bundle.namespace, accountId);
+  const env = bundle.envelopes[slotId];
+  if (!env) {
+    throw new Error("账号或密码错误");
+  }
+  return decryptRawEnvelope({ ...env, iterations: bundle.iterations }, password);
 }
 
 /**
@@ -177,12 +353,55 @@ async function getPassword(confirm = false) {
 
 async function main() {
   const [cmd, arg1, arg2] = process.argv.slice(2);
-  if (!cmd || !["encrypt", "decrypt", "verify"].includes(cmd)) {
+  if (!cmd || !["encrypt", "decrypt", "verify", "encrypt-multi", "verify-multi"].includes(cmd)) {
     console.log(`用法：
-  node tools/vault-cli.mjs encrypt [明文路径，默认 tools/personal-vault.local.json] [密文输出路径，默认 public/data/vault.enc.json]
-  node tools/vault-cli.mjs verify  [密文路径，默认 public/data/vault.enc.json]
-  node tools/vault-cli.mjs decrypt [密文路径，默认 public/data/vault.enc.json] [输出明文路径]`);
+  node tools/vault-cli.mjs encrypt       [单账号明文JSON] [密文输出路径]
+  node tools/vault-cli.mjs encrypt-multi [多账号明文JSON，默认 tools/accounts-vault.local.json] [密文输出路径]
+  node tools/vault-cli.mjs verify        [密文路径，默认 public/data/vault.enc.json]
+  node tools/vault-cli.mjs verify-multi  [密文路径]（配合 WEALTH_VAULT_ACCOUNT 与 WEALTH_VAULT_PASSWORD）
+  node tools/vault-cli.mjs decrypt       [密文路径，默认 public/data/vault.enc.json] [输出明文路径]`);
     process.exit(cmd ? 1 : 0);
+  }
+
+  if (cmd === "encrypt-multi") {
+    const inputPath = path.resolve(arg1 || DEFAULT_MULTI_PLAIN_PATH);
+    const outputPath = path.resolve(arg2 || DEFAULT_ENC_PATH);
+    if (!fs.existsSync(inputPath)) {
+      console.error(`❌ 找不到多账号明文配置文件：${inputPath}`);
+      console.error(`请先复制模板：cp tools/accounts-vault.template.json tools/accounts-vault.local.json`);
+      process.exit(1);
+    }
+    const rawObj = JSON.parse(fs.readFileSync(inputPath, "utf8"));
+    const bundle = encryptMultiAccountVault(rawObj);
+    // 逐信封解密自检
+    for (const acct of rawObj.accounts || []) {
+      const id = normalizeAccountId(acct.accountId || acct.id);
+      const pwd = acct.passwordEnv ? process.env[acct.passwordEnv] : acct.password;
+      const decoded = decryptMultiAccountEnvelope(bundle, id, pwd);
+      if (decoded.schema !== "wealth-mobile-vault.v2" || decoded.accountId !== id) {
+        throw new Error(`账号「${id}」加密自检失败`);
+      }
+    }
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    fs.writeFileSync(outputPath, JSON.stringify(bundle, null, 2) + "\n", "utf8");
+    console.log(`✅ 多账号端到端 AES-256-GCM 加密成功并逐个自检通过！（共 ${Object.keys(bundle.envelopes).length} 个匿名隔离信封）`);
+    console.log(`   输出密文：${outputPath}`);
+    console.log(`   提醒：请切勿将明文文件 ${path.basename(inputPath)} 上传到任何云端仓库。`);
+    return;
+  }
+
+  if (cmd === "verify-multi") {
+    const inputPath = path.resolve(arg1 || DEFAULT_ENC_PATH);
+    const bundle = JSON.parse(fs.readFileSync(inputPath, "utf8"));
+    const acctId = process.env.WEALTH_VAULT_ACCOUNT || "";
+    if (!acctId) throw new Error("请通过 WEALTH_VAULT_ACCOUNT 传入待核验账号名");
+    const pwd = await getPassword(false);
+    const data = decryptMultiAccountEnvelope(bundle, acctId, pwd);
+    const bookCount = Object.keys(data.qqqmStore?.books || {}).length;
+    const managedCount = Array.isArray(data.managedAccounts) ? data.managedAccounts.length : 0;
+    console.log(`✅ 账号核验通过：${data.ownerLabel}（role=${data.role}）`);
+    console.log(`   自己账本：${bookCount} 个 · 托管成员视角：${managedCount} 个`);
+    return;
   }
 
   if (cmd === "encrypt") {

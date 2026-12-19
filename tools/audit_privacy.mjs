@@ -63,10 +63,25 @@ function main() {
 
     if (rel === path.join("data", "vault.enc.json")) {
       const obj = JSON.parse(content);
-      const forbiddenPlainKeys = ["financingV32", "semiProfile", "qqqmStore", "decisionJournal", "smhAvgCost", "familyTotalWealth"];
+      const forbiddenPlainKeys = [
+        "financingV32", "semiProfile", "qqqmStore", "decisionJournal",
+        "smhAvgCost", "familyTotalWealth", "managedAccounts", "accountId",
+        "displayName", "permissions", "password", "admin", "member",
+      ];
       for (const k of forbiddenPlainKeys) {
         if (Object.hasOwn(obj, k) || content.includes(`"${k}"`)) {
           violations.push({ rel, rule: "VAULT_MUST_BE_ENCRYPTED", detail: `密文文件中发现未加密明文字段 ${k}` });
+        }
+      }
+      if (obj.format === "wealth-vault-enc-v2") {
+        if (!obj.envelopes || typeof obj.envelopes !== "object" || !obj.namespace) {
+          violations.push({ rel, rule: "VAULT_V2_MALFORMED", detail: "v2 多账号密文缺少 namespace 或 envelopes" });
+        } else {
+          for (const slotKey of Object.keys(obj.envelopes)) {
+            if (!/^[a-f0-9]{64}$/.test(slotKey)) {
+              violations.push({ rel, rule: "VAULT_SLOT_MUST_BE_HASH", detail: `v2 信封键名必须为匿名 SHA-256 哈希，禁止明文账号名：${slotKey}` });
+            }
+          }
         }
       }
       continue;
