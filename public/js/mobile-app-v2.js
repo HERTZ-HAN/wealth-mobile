@@ -1426,12 +1426,13 @@
       ? `<div class="notice-strip">⚠ 部分宏观双灯或核心读数处于核验中（<code>${esc(ctx.macroState)}</code>），当前展示最近有效收盘与排期供试算，正式下单前请核对实时盘面。</div>`
       : "";
 
-    // 若当前视角名下同时存在人民币和美元账本，渲染简洁的全账本直达胶囊，避免切通道后找不到账本
+    // 跨通道全账本直达胶囊（附带成交笔数角标，杜绝切通道后找不到已买账本）
     const crossChannelStrip = (cnCount > 0 && usdCount > 0) ? `
       <div class="all-books-strip" aria-label="全部账本直达">
         ${allScopeBooks.map((b) => {
           const isB = b.id === ctx.book.id;
-          return `<button type="button" class="mini-book-chip ${isB ? "is-active" : ""}" data-jump-owner="${esc(activeOwner)}" data-jump-book="${esc(b.id)}" data-jump-market="${esc(b.market)}"><b>${b.market === "cn_etf_rmb" ? "¥" : "$"}</b>${esc(b.name)}</button>`;
+          const fc = Array.isArray(b.fills) ? b.fills.length : 0;
+          return `<button type="button" class="mini-book-chip ${isB ? "is-active" : ""}" data-jump-owner="${esc(activeOwner)}" data-jump-book="${esc(b.id)}" data-jump-market="${esc(b.market)}"><b>${b.market === "cn_etf_rmb" ? "¥" : "$"}</b>${esc(b.name)}${fc > 0 ? `<em style="font-style:normal;color:${isB ? "var(--brand)" : "var(--ok)"};font-weight:700;">·${fc}笔</em>` : ""}</button>`;
         }).join("")}
       </div>
     ` : "";
@@ -1554,13 +1555,17 @@
               <input id="entry-rf-inp" type="number" class="input num" min="0" max="15" step="0.1" value="${ctx.rfPct.toFixed(2)}">
             </div>
           </div>
+          <div class="field" style="margin-top:8px;margin-bottom:0;">
+            <label for="entry-start-inp">启动锚点日期（留空自动从首笔成交/下个交易日排期）</label>
+            <input id="entry-start-inp" type="date" class="input num" value="${esc(ctx.book.planStartDate || "")}">
+          </div>
           <div class="preset-grid">
             ${presets.map(([amt, lbl]) =>
               `<button type="button" class="preset-btn num ${Math.round(ctx.budget) === amt ? "is-active" : ""}" data-entry-preset="${amt}">${lbl}</button>`
             ).join("")}
           </div>
           <div style="display:flex;gap:8px;margin-top:10px;">
-            <button type="button" class="btn-secondary" id="entry-params-save" style="height:38px;font-size:13px;">更新预算与利率</button>
+            <button type="button" class="btn-secondary" id="entry-params-save" style="height:38px;font-size:13px;">更新参数与锚点</button>
             <button type="button" class="btn-primary" id="entry-manual-fill" style="height:38px;font-size:13px;">＋ 记一笔成交</button>
           </div>
 
@@ -1584,6 +1589,53 @@
         </section>
 
         ${cnPkHtml}
+
+        <!-- 与电脑端对齐：4 道防守护栏最新距离 -->
+        ${(() => {
+          const f = ctx.qm.factors || {};
+          const dev = Number(ctx.core.dev200_pct);
+          const baaPct = Number(f.baa10y_pct);
+          const baaChg = Number(f.baa_chg20_pp);
+          const nfciV = Number(f.nfci);
+          const nfciChg = Number(f.nfci_chg);
+          const fwdPe = Number(f.fwd_pe);
+          const pePrem = Number(f.pe_prem_vs_spx);
+          const g1Ok = Number.isFinite(dev) ? dev > -2.0 : null;
+          const g2Red = (Number.isFinite(baaChg) && baaChg >= 0.30) || (Number.isFinite(nfciChg) && nfciChg >= 0.15);
+          const g2Stale = f.macro_state === "stale";
+          const g3Red = (Number.isFinite(baaPct) && baaPct >= 3.00) || (Number.isFinite(nfciV) && nfciV >= 0.25);
+          const g4Red = (Number.isFinite(fwdPe) && fwdPe >= 32) || (Number.isFinite(pePrem) && pePrem >= 1.65);
+          return `
+            <section class="card card-compact">
+              <div class="card-head" style="margin-bottom:8px;">
+                <span class="eyebrow">4 道防守护栏距离（周五锁档）</span>
+                <span class="pill ${g2Stale ? "warn" : (g1Ok && !g2Red && !g3Red && !g4Red ? "ok" : "danger")}">${g2Stale ? "双灯核验中" : (g1Ok && !g2Red && !g3Red && !g4Red ? "全绿顺风" : "触发防守")}</span>
+              </div>
+              <div class="metric-grid-2" style="margin-top:0;">
+                <div class="metric-tile">
+                  <div class="metric-tile-top"><span>年线 −2%</span><span style="color:${g1Ok === false ? "var(--danger)" : "var(--ok)"};font-weight:700;">${g1Ok === false ? "已跌破" : "站上"}</span></div>
+                  <strong class="num" style="font-size:15.5px;">${fmtPct(dev, true, 2)}</strong>
+                  <small class="num">MA200 $${fmt2(ctx.core.ma200)}</small>
+                </div>
+                <div class="metric-tile">
+                  <div class="metric-tile-top"><span>双灯变化</span><span style="color:${g2Stale ? "var(--warn)" : (g2Red ? "var(--danger)" : "var(--ok)")};font-weight:700;">${g2Stale ? "暂用旧值" : (g2Red ? "转紧" : "温和")}</span></div>
+                  <strong class="num" style="font-size:14.5px;">${Number.isFinite(baaChg) ? (baaChg > 0 ? "+" : "") + baaChg.toFixed(2) + "pp" : "—"}</strong>
+                  <small class="num">红线 +0.30 / NFCI ${Number.isFinite(nfciChg) ? (nfciChg > 0 ? "+" : "") + nfciChg.toFixed(3) : "—"}</small>
+                </div>
+                <div class="metric-tile">
+                  <div class="metric-tile-top"><span>绝对信用</span><span style="color:${g3Red ? "var(--danger)" : "var(--ok)"};font-weight:700;">${g3Red ? "冻结" : "安全"}</span></div>
+                  <strong class="num" style="font-size:15.5px;">${Number.isFinite(baaPct) ? baaPct.toFixed(2) + "%" : "—"}</strong>
+                  <small class="num">红线 ≥3.00% / NFCI ${Number.isFinite(nfciV) ? nfciV.toFixed(3) : "—"}</small>
+                </div>
+                <div class="metric-tile">
+                  <div class="metric-tile-top"><span>极端估值</span><span style="color:${g4Red ? "var(--danger)" : "var(--ok)"};font-weight:700;">${g4Red ? "泡沫" : "安全"}</span></div>
+                  <strong class="num" style="font-size:15.5px;">${Number.isFinite(fwdPe) ? fwdPe.toFixed(1) + "x" : "—"}</strong>
+                  <small class="num">&lt;32x · 相对标普 ${Number.isFinite(pePrem) ? pePrem.toFixed(2) + "x" : "—"}</small>
+                </div>
+              </div>
+            </section>
+          `;
+        })()}
 
         <!-- 剩余动态分批排期 -->
         <section class="card card-compact">
@@ -3130,6 +3182,15 @@
           inp.value = "";
           if (next.isAdmin && next.managedCount > 0) state.entryOwnerScope = "all";
           else state.entryOwnerScope = "self";
+          // 解锁后优先对齐到用户自己的 activeBookId（或有成交的主账本）所在通道，避免默认停在空通道看不到已买记录
+          const rawMy = readVaultJson(STORAGE_QQQM, null);
+          if (rawMy?.books) {
+            const prefBk = rawMy.books[rawMy.activeBookId] || Object.values(rawMy.books).find((b) => Array.isArray(b?.fills) && b.fills.length > 0);
+            if (prefBk?.market) {
+              state.entryChannel = prefBk.market;
+              saveMarketPref(prefBk.market);
+            }
+          }
           closeSheet();
           showToast(next.isAdmin ? "🔓 已登录管理员全景账户" : `🔓 已登录：${next.ownerLabel}`);
         } catch (err) {
@@ -3483,14 +3544,16 @@
     $("entry-params-save")?.addEventListener("click", () => {
       const amt = Number($("entry-budget-inp")?.value);
       const rf = Number($("entry-rf-inp")?.value);
+      const startVal = ($("entry-start-inp")?.value || "").trim();
       if (!Number.isFinite(amt) || amt < 0) { showToast("请输入有效的预算金额"); return; }
       const { store, book } = ensureQqqmStore();
       book.amount = amt;
       if (Number.isFinite(rf) && rf >= 0 && rf <= 20) book.rfRate = rf;
+      book.planStartDate = /^\d{4}-\d{2}-\d{2}$/.test(startVal) ? startVal : null;
       book.updatedAt = Date.now();
       store.books[book.id] = book;
       saveQqqmStore(store); renderApp();
-      showToast(isUnlocked() ? "✓ 预算与利率已加密保存" : "✓ 已更新试算参数");
+      showToast(isUnlocked() ? "✓ 预算、利率与启动锚点已加密保存" : "✓ 已更新试算参数与锚点");
     });
     $("entry-manual-fill")?.addEventListener("click", () => openFillSheet({ mode: "create" }));
     main.querySelectorAll("[data-tranche-fill]").forEach((b) => {
