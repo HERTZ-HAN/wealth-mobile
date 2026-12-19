@@ -688,7 +688,8 @@
 
     // 默认短债利率（优先用户自定义 > 账本记录 > 系统默认）
     const sysDefRf = isRmb ? (Number(cn.default_rf_pct) || 1.5) : (Number(qm.factors?.rf_rate_pct) || 3.88);
-    const rfPct = Number.isFinite(Number(book.rfRate)) && Number(book.rfRate) >= 0 ? Number(book.rfRate) : sysDefRf;
+    const rfRaw = book.rfRate;
+    const rfPct = (rfRaw !== null && rfRaw !== undefined && rfRaw !== "" && Number.isFinite(Number(rfRaw)) && Number(rfRaw) >= 0) ? Number(rfRaw) : sysDefRf;
     const rfDec = rfPct / 100;
 
     // 使用与桌面端 100% 同构公式动态重算剩余排期
@@ -1528,12 +1529,12 @@
             <button type="button" class="book-tab is-add" id="btn-book-new">＋ 新建账本</button>
           </div>
           <div class="book-actions-row">
-            <button type="button" class="mini-action-btn is-brand" id="btn-entry-share">微信计划</button>
+            <button type="button" class="mini-action-btn is-brand" id="btn-entry-share">微信</button>
             <button type="button" class="mini-action-btn" id="btn-book-import">导入</button>
             <button type="button" class="mini-action-btn" id="btn-book-export">导出</button>
-            <button type="button" class="mini-action-btn" id="btn-book-rename">重命名</button>
+            <button type="button" class="mini-action-btn" id="btn-book-rename">改名</button>
             <button type="button" class="mini-action-btn" id="btn-book-clone">复制</button>
-            ${sameMarketBooks.length > 1 ? `<button type="button" class="mini-action-btn is-danger" id="btn-book-del">删除</button>` : ""}
+            ${sameMarketBooks.length > 1 ? `<button type="button" class="mini-action-btn is-danger" id="btn-book-del">删</button>` : ""}
           </div>
         </section>
 
