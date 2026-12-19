@@ -7,13 +7,26 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from http.client import HTTPException
+import json
 from math import isfinite
+import os
 from pathlib import Path
-from urllib.request import urlopen
+import ssl
+import sys
+import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 
 FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv?id="
+FRED_API_OBS = "https://api.stlouisfed.org/fred/series/observations"
 STALE_DAYS = 14
+_SSL_CTX = ssl.create_default_context()
+_SSL_CTX.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0x80)
+_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 
 @dataclass(frozen=True)
@@ -39,6 +52,7 @@ class FredSeries:
 class FredFeed:
     series: FredSeries | None
     fetched: bool
+    error: str | None = None
 
 
 def parse_fred(data, symbol):
@@ -67,19 +81,57 @@ def parse_fred(data, symbol):
     return FredSeries(days, tuple(observed[day] for day in days))
 
 
+def _fetch_fred_via_api(symbol: str, api_key: str, timeout: int = 15) -> bytes:
+    url = (
+        f"{FRED_API_OBS}?series_id={symbol}"
+        f"&api_key={api_key}&file_type=json&sort_order=asc"
+    )
+    req = Request(url, headers={"User-Agent": _USER_AGENT, "Accept": "application/json"})
+    with urlopen(req, timeout=timeout, context=_SSL_CTX) as response:
+        payload = json.load(response)
+    observations = payload.get("observations") or []
+    lines = [f"observation_date,{symbol}"]
+    for row in observations:
+        d_s = str(row.get("date") or "").strip()
+        v_s = str(row.get("value") or "").strip()
+        if d_s:
+            lines.append(f"{d_s},{v_s}")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 def fetch_fred(symbol):
+    api_key = (os.environ.get("FRED_API_KEY") or "").strip()
+    if api_key:
+        try:
+            return _fetch_fred_via_api(symbol, api_key)
+        except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
+            print(f"[FRED] 官方 API 获取 {symbol} 失败，尝试回退公开 CSV: {error}", file=sys.stderr)
+
     limit = 2_000_000
     last_error = None
-    for _ in range(3):
+    headers = {
+        "User-Agent": _USER_AGENT,
+        "Accept": "text/csv,text/plain,*/*",
+    }
+    for attempt in range(3):
         try:
-            with urlopen(FRED_CSV + symbol, timeout=30) as response:
+            req = Request(FRED_CSV + symbol, headers=headers)
+            with urlopen(req, timeout=15, context=_SSL_CTX) as response:
                 data = response.read(limit + 1)
             if len(data) > limit:
                 raise ValueError(f"{symbol} CSV exceeded the expected size")
             return data
+        except HTTPError as error:
+            last_error = error
+            # 403/404 属于明确拦截或迁址，快速失败避免拖慢云端构建
+            if error.code in (401, 403, 404):
+                break
+            time.sleep(0.8 * (attempt + 1))
         except (OSError, HTTPException) as error:
             last_error = error
-    raise OSError(f"Unable to refresh {symbol}") from last_error
+            if attempt < 2:
+                time.sleep(0.8 * (attempt + 1))
+    raise OSError(f"Unable to refresh {symbol}: {last_error}") from last_error
 
 
 def collect_fred(cache_dir: Path, as_of: date):
@@ -97,15 +149,22 @@ def collect_fred(cache_dir: Path, as_of: date):
             data = fetch_fred(symbol)
             series = parse_fred(data, symbol)
             if len(series.days) <= SPECS[symbol].lookback or series.days[-1] > as_of:
-                raise ValueError(f"Incomplete or future-dated {symbol} series")
+                raise ValueError(f"Incomplete or future-dated {symbol} series (last={series.days[-1]}, as_of={as_of})")
             if cached and (series.days[-1] < cached.days[-1] or series.days[0] > cached.days[0]):
                 raise ValueError(f"{symbol} response truncated known history")
             temporary = path.with_suffix(".tmp")
             temporary.write_bytes(data)
             temporary.replace(path)
-            return FredFeed(series, True)
-        except (OSError, ValueError, csv.Error):
-            return FredFeed(cached, False)
+            return FredFeed(series, True, None)
+        except (OSError, ValueError, csv.Error) as error:
+            err_msg = str(error)
+            fallback_note = (
+                f"回退上次有效观测 {cached.days[-1].isoformat()}={cached.values[-1]}"
+                if cached is not None
+                else "无本地有效缓存"
+            )
+            print(f"[FRED] {symbol} 抓取失败（{err_msg}），{fallback_note}", file=sys.stderr)
+            return FredFeed(cached, False, err_msg)
 
     with ThreadPoolExecutor(max_workers=len(SPECS)) as pool:
         return dict(zip(SPECS, pool.map(fetch, SPECS), strict=True))
@@ -141,6 +200,10 @@ def series_light(week, spec, feed, as_of):
                     result["reason"] = None
     if as_of is not None and not feed.fetched:
         result.update(state="stale", reason="fetch_failed")
+        if getattr(feed, "error", None):
+            result["error_detail"] = str(feed.error)[:180]
+        if result["date"] is not None:
+            result["fallback_from_cache"] = True
     return result
 
 

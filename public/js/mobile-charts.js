@@ -543,6 +543,267 @@
   }
 
   /* ========================================================================
+   * 图表 5：两融几何复利 g(L) 与半凯利安全仪曲线
+   * ======================================================================== */
+  function renderKellyChart(stageEl, hudEl, kellyModel, opts = {}) {
+    const isFs = Boolean(opts.fullscreen);
+    const isRotatedFn = opts.isRotatedFn || (() => false);
+    const curve = Array.isArray(kellyModel?.curve) ? kellyModel.curve : [];
+    if (!stageEl || curve.length < 2) {
+      if (stageEl) stageEl.innerHTML = `<div style="display:grid;place-items:center;height:100%;color:var(--muted);font-size:13px;">暂无凯利曲线数据</div>`;
+      return;
+    }
+    const W = isFs ? 860 : 400;
+    const H = isFs ? 300 : 210;
+    const pad = { top: 18, right: 16, bottom: 32, left: 46 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    const gVals = curve.map((p) => p.g);
+    const minY = Math.min(-2, Math.floor(Math.min(...gVals) - 2));
+    const maxY = Math.max(10, Math.ceil(Math.max(...gVals) + 2));
+    const minX = curve[0].marginPct;
+    const maxX = curve[curve.length - 1].marginPct;
+
+    const xAt = (mp) => pad.left + ((mp - minX) / Math.max(1, maxX - minX)) * plotW;
+    const yAt = (v) => pad.top + (1 - (v - minY) / Math.max(1e-6, maxY - minY)) * plotH;
+
+    const gPath = curve.map((p, i) => `${i === 0 ? "M" : "L"}${xAt(p.marginPct).toFixed(1)},${yAt(p.g).toFixed(1)}`).join(" ");
+    const baseG = curve[0].g;
+    const zeroY = yAt(0);
+    const baseY = yAt(baseG);
+    const halfK = Math.max(0, Math.min(maxX, Number(kellyModel.halfKellyMarginPct) || 0));
+
+    let yGrid = "";
+    for (let k = 0; k <= 4; k += 1) {
+      const v = minY + ((maxY - minY) * k) / 4;
+      const y = yAt(v);
+      yGrid += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="currentColor" stroke-opacity="0.09" stroke-dasharray="3 3"/>`;
+      yGrid += `<text x="${pad.left - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="currentColor" fill-opacity="0.58" font-size="${isFs ? 11 : 10}">${v > 0 ? "+" : ""}${Math.round(v)}%</text>`;
+    }
+
+    const xTicks = [0, 35, 75, 110, 150].filter((x) => x >= minX && x <= maxX).map((x) => {
+      const anchor = x === 0 ? "start" : x === 150 ? "end" : "middle";
+      return `<text x="${xAt(x).toFixed(1)}" y="${H - 6}" text-anchor="${anchor}" fill="currentColor" fill-opacity="0.58" font-size="${isFs ? 11 : 10}">${x}%</text>`;
+    }).join("");
+
+    // 半凯利安全带阴影
+    const safeBand = halfK > 0
+      ? `<rect x="${pad.left}" y="${pad.top}" width="${Math.max(0, xAt(halfK) - pad.left).toFixed(1)}" height="${plotH}" fill="#0d9488" opacity="0.1"/>`
+      : "";
+
+    // 标出 0 / 35 / 65 / 75 四个实盘档位圆点
+    const markers = [0, 35, 65, 75].map((mp) => {
+      const pt = curve.find((c) => c.marginPct === mp);
+      if (!pt) return "";
+      const col = pt.g >= baseG ? "#0d9488" : "#dc2626";
+      return `<circle cx="${xAt(mp).toFixed(1)}" cy="${yAt(pt.g).toFixed(1)}" r="${isFs ? 4.5 : 3.5}" fill="${col}" stroke="var(--surface)" stroke-width="1.6"/>`;
+    }).join("");
+
+    stageEl.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="两融几何复利与半凯利安全仪曲线图">
+        ${safeBand}
+        ${yGrid}
+        ${minY < 0 && maxY > 0 ? `<line x1="${pad.left}" y1="${zeroY.toFixed(1)}" x2="${W - pad.right}" y2="${zeroY.toFixed(1)}" stroke="currentColor" stroke-opacity="0.28"/>` : ""}
+        <line x1="${pad.left}" y1="${baseY.toFixed(1)}" x2="${W - pad.right}" y2="${baseY.toFixed(1)}" stroke="#d97706" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.8"/>
+        ${halfK > 0 ? `<line x1="${xAt(halfK).toFixed(1)}" y1="${pad.top}" x2="${xAt(halfK).toFixed(1)}" y2="${pad.top + plotH}" stroke="#0d9488" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.8"/>` : ""}
+        <path d="${gPath}" fill="none" stroke="#0d9488" stroke-width="${isFs ? 2.6 : 2.2}" stroke-linejoin="round"/>
+        ${markers}
+        ${xTicks}
+        <line class="ch-vline" x1="0" y1="${pad.top}" x2="0" y2="${pad.top + plotH}" stroke="currentColor" stroke-opacity="0.35" stroke-dasharray="3 3" visibility="hidden"/>
+        <circle class="ch-dot" cx="0" cy="0" r="${isFs ? 5.5 : 4.5}" fill="#0c5f63" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>
+      </svg>
+    `;
+
+    const vline = stageEl.querySelector(".ch-vline");
+    const dot = stageEl.querySelector(".ch-dot");
+    const updateCursor = (idx) => {
+      const p = curve[idx];
+      if (!p) return;
+      const cx = xAt(p.marginPct).toFixed(1);
+      const cy = yAt(p.g).toFixed(1);
+      vline?.setAttribute("x1", cx);
+      vline?.setAttribute("x2", cx);
+      vline?.setAttribute("visibility", "visible");
+      dot?.setAttribute("cx", cx);
+      dot?.setAttribute("cy", cy);
+      dot?.setAttribute("visibility", "visible");
+      if (hudEl) {
+        const diff = p.g - baseG;
+        const col = diff >= 0 ? "var(--ok)" : "var(--danger)";
+        hudEl.innerHTML = `
+          <span>融资 <strong>${p.marginPct}%</strong> (${p.L.toFixed(2)}x) · 净复利 <strong style="color:${col}">${fmtPct(p.g)}/年</strong></span>
+          <span>方差税 <b>−${p.drag.toFixed(1)}%</b> · 较底仓 <b style="color:${col}">${diff > 0 ? "+" : ""}${diff.toFixed(1)}pp</b></span>
+        `;
+      }
+    };
+    const initIdx = curve.findIndex((c) => c.marginPct === 65);
+    updateCursor(initIdx >= 0 ? initIdx : 0);
+    bindInteractiveScrub(stageEl, curve.length, pad.left / W, pad.right / W, updateCursor, isRotatedFn);
+  }
+
+  /* ========================================================================
+   * 图表 6：V3.2 40年 71 轮 Babe Ruth 右尾瀑布图
+   * ======================================================================== */
+  function renderWaterfallChart(stageEl, hudEl, sortedRounds, avgEv, opts = {}) {
+    const isFs = Boolean(opts.fullscreen);
+    const isRotatedFn = opts.isRotatedFn || (() => false);
+    const rows = Array.isArray(sortedRounds) ? sortedRounds : [];
+    if (!stageEl || !rows.length) {
+      if (stageEl) stageEl.innerHTML = `<div style="display:grid;place-items:center;height:100%;color:var(--muted);font-size:13px;">暂无 71 轮明细数据</div>`;
+      return;
+    }
+
+    const W = isFs ? 860 : 400;
+    const H = isFs ? 290 : 196;
+    const pad = { top: 20, right: 12, bottom: 26, left: 42 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    const maxPos = Math.max(15, ...rows.map((r) => r.excess));
+    const minNeg = Math.min(-6, ...rows.map((r) => r.excess));
+    const yAt = (v) => pad.top + ((maxPos - v) / Math.max(1e-6, maxPos - minNeg)) * plotH;
+    const yZero = yAt(0);
+    const step = plotW / rows.length;
+    const barW = Math.max(2, step * 0.72);
+    const topStartIdx = rows.findIndex((r) => r.isTopTail);
+
+    let grid = "";
+    const ticks = [Math.round(maxPos / 10) * 10, Math.round(maxPos / 20) * 10, 0, -10].filter((v, i, a) => v <= maxPos + 2 && v >= minNeg - 2 && a.indexOf(v) === i);
+    for (const tv of ticks) {
+      const y = yAt(tv);
+      grid += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${W - pad.right}" y2="${y.toFixed(1)}" stroke="currentColor" stroke-opacity="${tv === 0 ? 0.3 : 0.08}" stroke-dasharray="${tv === 0 ? "" : "3 3"}"/>`;
+      grid += `<text x="${pad.left - 5}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="currentColor" fill-opacity="0.58" font-size="${isFs ? 11 : 10}">${tv > 0 ? "+" : ""}${tv}%</text>`;
+    }
+
+    const topBg = topStartIdx >= 0
+      ? `<rect x="${(pad.left + topStartIdx * step - 1).toFixed(1)}" y="${pad.top - 4}" width="${(W - pad.right - (pad.left + topStartIdx * step) + 2).toFixed(1)}" height="${plotH + 6}" fill="#d97706" opacity="0.1" rx="4"/>`
+      : "";
+
+    const bars = rows.map((r, i) => {
+      const bx = pad.left + i * step + (step - barW) / 2;
+      const yv = yAt(r.excess);
+      const by = Math.min(yv, yZero);
+      const bh = Math.max(2, Math.abs(yZero - yv));
+      const fill = r.excess <= 0 ? "#dc2626" : (r.isTopTail ? "#d97706" : "#0d9488");
+      return `<rect class="wf-bar" data-idx="${i}" x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${fill}" opacity="0.88" rx="1"/>`;
+    }).join("");
+
+    const evLine = Number.isFinite(avgEv)
+      ? `<line x1="${pad.left}" y1="${yAt(avgEv).toFixed(1)}" x2="${W - pad.right}" y2="${yAt(avgEv).toFixed(1)}" stroke="#0284c7" stroke-width="1.3" stroke-dasharray="4 3"/>`
+      : "";
+
+    stageEl.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="V3.2 40年71轮超额瀑布图">
+        ${topBg}
+        ${grid}
+        ${bars}
+        ${evLine}
+        <text x="${pad.left}" y="${H - 6}" text-anchor="start" fill="#dc2626" font-size="${isFs ? 11 : 10}" font-weight="600">最差试错保费</text>
+        <text x="${W - pad.right}" y="${H - 6}" text-anchor="end" fill="#d97706" font-size="${isFs ? 11 : 10}" font-weight="700">前10轮大牛右尾 →</text>
+        <line class="ch-vline" x1="0" y1="${pad.top}" x2="0" y2="${pad.top + plotH}" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="2 2" visibility="hidden"/>
+      </svg>
+    `;
+
+    const vline = stageEl.querySelector(".ch-vline");
+    const barEls = stageEl.querySelectorAll(".wf-bar");
+    const updateCursor = (idx) => {
+      const r = rows[idx];
+      if (!r) return;
+      const cx = (pad.left + (idx + 0.5) * step).toFixed(1);
+      vline?.setAttribute("x1", cx);
+      vline?.setAttribute("x2", cx);
+      vline?.setAttribute("visibility", "visible");
+      barEls.forEach((b, i) => b.setAttribute("opacity", i === idx ? "1" : "0.62"));
+      if (hudEl) {
+        const rank = rows.length - idx;
+        const col = r.excess <= 0 ? "var(--danger)" : (r.isTopTail ? "var(--gold)" : "var(--ok)");
+        hudEl.innerHTML = `
+          <span>第 <strong>${rank}/${rows.length}</strong> 轮 · <strong>${esc(r.start_date)} → ${esc(r.end_date)}</strong></span>
+          <span>超额 <b style="color:${col}">${r.excess > 0 ? "+" : ""}${r.excess.toFixed(2)}pp</b>${r.days != null ? ` · 持仓 <b>${r.days}天</b>` : ""}</span>
+        `;
+      }
+    };
+    updateCursor(rows.length - 1);
+    bindInteractiveScrub(stageEl, rows.length, pad.left / W, pad.right / W, updateCursor, isRotatedFn);
+  }
+
+  /* ========================================================================
+   * 图表 7：历史同深度回撤修复路径对照图（V / W / L）
+   * ======================================================================== */
+  function renderRecoveryChart(stageEl, hudEl, ddRec, selectedKey, opts = {}) {
+    const isFs = Boolean(opts.fullscreen);
+    const eps = Array.isArray(ddRec?.episodes) ? ddRec.episodes : [];
+    const offsets = Array.isArray(ddRec?.path_offsets) ? ddRec.path_offsets : [];
+    if (!stageEl || !eps.length || !offsets.length) {
+      if (stageEl) stageEl.innerHTML = `<div style="display:grid;place-items:center;height:100%;color:var(--muted);font-size:13px;">暂无回撤修复路径</div>`;
+      return;
+    }
+
+    const activeEp = eps.find((e) => e.key === selectedKey) || eps[eps.length - 1];
+    const medPath = Array.isArray(ddRec.median_path) ? ddRec.median_path : [];
+    const W = isFs ? 860 : 400;
+    const H = isFs ? 290 : 210;
+    const pad = { top: 16, right: 14, bottom: 28, left: 44 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    const minX = 0;
+    const maxX = offsets[offsets.length - 1] || 250;
+    let minY = -45;
+    for (const e of eps) {
+      for (const v of (e.dd_path || [])) {
+        if (Number.isFinite(v) && v < minY) minY = v;
+      }
+    }
+    minY = Math.max(-90, Math.floor((minY - 5) / 10) * 10);
+    const maxY = 5;
+    const xAt = (x) => pad.left + ((x - minX) / Math.max(1, maxX - minX)) * plotW;
+    const yAt = (y) => pad.top + ((maxY - y) / Math.max(1e-6, maxY - minY)) * plotH;
+    const buildPath = (ys) => offsets.map((x, i) => (Number.isFinite(ys[i]) ? `${i === 0 ? "M" : "L"}${xAt(x).toFixed(1)},${yAt(ys[i]).toFixed(1)}` : "")).filter(Boolean).join(" ");
+
+    const colOf = (tone) => (tone === "ok" ? "#0d9488" : tone === "danger" ? "#dc2626" : "#d97706");
+    let grid = "";
+    const step = minY <= -70 ? 20 : 15;
+    for (let y = 0; y >= minY; y -= step) {
+      const py = yAt(y).toFixed(1);
+      grid += `<line x1="${pad.left}" y1="${py}" x2="${W - pad.right}" y2="${py}" stroke="${y === 0 ? "#0d9488" : "currentColor"}" stroke-opacity="${y === 0 ? 0.65 : 0.08}" stroke-dasharray="${y === 0 ? "5 3" : "3 3"}"/>`;
+      grid += `<text x="${pad.left - 5}" y="${(Number(py) + 3.5).toFixed(1)}" text-anchor="end" fill="${y === 0 ? "#0d9488" : "currentColor"}" fill-opacity="${y === 0 ? 0.95 : 0.58}" font-size="${isFs ? 11 : 10}" font-weight="${y === 0 ? 700 : 400}">${y === 0 ? "0%回本" : y + "%"}</text>`;
+    }
+
+    const xTicks = [0, 60, 120, 180, 250].map((x, i, a) => {
+      const anchor = i === 0 ? "start" : i === a.length - 1 ? "end" : "middle";
+      return `<text x="${xAt(x).toFixed(1)}" y="${H - 6}" text-anchor="${anchor}" fill="currentColor" fill-opacity="0.58" font-size="${isFs ? 11 : 10}">${x === 0 ? "T=0触及" : "+" + x + "日"}</text>`;
+    }).join("");
+
+    const ordered = [...eps.filter((e) => e.key !== activeEp.key), activeEp];
+    const paths = ordered.map((e) => {
+      const isAct = e.key === activeEp.key;
+      return `<path d="${buildPath(e.dd_path || [])}" fill="none" stroke="${colOf(e.tone)}" stroke-width="${isAct ? (isFs ? 3.2 : 2.8) : 1.25}" stroke-opacity="${isAct ? 0.98 : 0.3}" stroke-linejoin="round"/>`;
+    }).join("");
+
+    const medSvg = medPath.length
+      ? `<path d="${buildPath(medPath)}" fill="none" stroke="var(--ink)" stroke-width="${isFs ? 2.3 : 1.9}" stroke-dasharray="5 4" opacity="0.88"/>`
+      : "";
+
+    stageEl.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="历史同深度回撤修复路径图">
+        ${grid}
+        ${paths}
+        ${medSvg}
+        ${xTicks}
+      </svg>
+    `;
+
+    if (hudEl && activeEp) {
+      hudEl.innerHTML = `
+        <span>高亮 <strong>${esc(activeEp.label)}</strong> · ${esc(activeEp.regime)}</span>
+        <span>续跌 <b style="color:var(--danger)">${fmtPct(activeEp.further_dd)}</b> · 回本 <b>${activeEp.days_to_recovery ? activeEp.days_to_recovery + "日" : "未修复"}</b></span>
+      `;
+    }
+  }
+
+  /* ========================================================================
    * 智能横屏全屏看图器控制器
    * ======================================================================== */
   let _fsOpen = false;
@@ -618,6 +879,9 @@
     renderSmhChart,
     renderBacktestChart,
     renderAnalogsChart,
+    renderKellyChart,
+    renderWaterfallChart,
+    renderRecoveryChart,
     openFullscreenChart,
     closeFullscreenChart,
   });

@@ -619,9 +619,10 @@ def refresh_locked(*, force=False):
             pass
     now = datetime.now(timezone.utc)
     with ThreadPoolExecutor(max_workers=3) as pool:
+        fred_cache_dir = DATA / "fred"
         etfs = pool.submit(collect_etfs, snapshot.get("etfs"), now)
         premiums = pool.submit(collect_premiums, snapshot.get("premiums"), now, force=force)
-        feeds = pool.submit(collect_fred, SNAPSHOT.parent / "fred", now.astimezone(NY).date())
+        feeds = pool.submit(collect_fred, fred_cache_dir, now.astimezone(NY).date())
         try:
             snapshot["etfs"] = etfs.result()
         except (OSError, HTTPException, ValueError, KeyError, TypeError):
@@ -638,6 +639,7 @@ def refresh_locked(*, force=False):
             print(f"V3.2 FRED cache refresh failed: {error}", file=sys.stderr)
             fred_feeds = {}
     snapshot["premiums"] = premium_readings
+    deadline = None
     try:
         readings = collect(fred_feeds, premium_readings)
         deadline = next_confirmation(date.fromisoformat(readings["QQQ"]["close"]["date"]))
@@ -660,8 +662,8 @@ def refresh_locked(*, force=False):
         snapshot["vol_stress"] = dict(snapshot.get("vol_stress") or {}, error=True, state="stale", ratio=None)
         print(f"V2 vol_stress refresh failed: {error}", file=sys.stderr)
     try:
-        semi = collect_semiconductor(snapshot.get("semiconductor"), snapshot, fred_feeds, now, cache_dir=SNAPSHOT.parent / "fred", force=force)
-        if not snapshot.get("error") and datetime.now(timezone.utc) >= deadline:
+        semi = collect_semiconductor(snapshot.get("semiconductor"), snapshot, fred_feeds, now, cache_dir=DATA / "fred", force=force)
+        if not snapshot.get("error") and deadline is not None and datetime.now(timezone.utc) >= deadline:
             snapshot["error"] = True
         if snapshot.get("error") or semi is None or semi.get("error"):
             snapshot["semiconductor"] = dict(semi or snapshot.get("semiconductor") or {}, error=True)
@@ -675,16 +677,21 @@ def refresh_locked(*, force=False):
         if snapshot.get("error"):
             raise ValueError("Core readings unavailable")
         snapshot["qqqm_system"] = collect_qqqm_system(
-            snapshot.get("qqqm_system"), snapshot, fred_feeds, now, cache_dir=SNAPSHOT.parent / "fred"
+            snapshot.get("qqqm_system"), snapshot, fred_feeds, now, cache_dir=DATA / "fred"
         )
     except (HTTPException, OSError, ValueError, KeyError, TypeError, IndexError, OverflowError) as error:
         print(f"V2 qqqm_system refresh failed: {error}", file=sys.stderr)
         if isinstance(snapshot.get("qqqm_system"), dict):
             import v2_qqqm as _v2q
-            snapshot["qqqm_system"] = _v2q.mark_qqqm_system_stale(snapshot["qqqm_system"], now, str(error))
+            cur_macro = ((snapshot.get("readings") or {}).get("QQQ") or {}).get("financing_plan", {}).get("macro") or {}
+            snapshot["qqqm_system"] = _v2q.mark_qqqm_system_stale(
+                snapshot["qqqm_system"], now, str(error),
+                macro_state=cur_macro.get("state"),
+                macro_stale=cur_macro.get("state") not in ("green", "red"),
+            )
     if not snapshot.get("error"):
         refresh_analogs_if_due(snapshot, now, force=force)
-    if not snapshot.get("error") and datetime.now(timezone.utc) >= deadline:
+    if not snapshot.get("error") and deadline is not None and datetime.now(timezone.utc) >= deadline:
         snapshot["error"] = True
     publish_snapshot(snapshot)
     semi = snapshot.get("semiconductor") or {}

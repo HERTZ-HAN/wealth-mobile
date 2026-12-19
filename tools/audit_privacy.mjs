@@ -45,6 +45,11 @@ function walk(dir, out = []) {
 }
 
 function main() {
+  const forbiddenFredDir = path.join(PUBLIC_DIR, "data", "fred");
+  if (fs.existsSync(forbiddenFredDir)) {
+    console.error("❌ 隐私与目录卫生门禁失败：public/data/fred 不应存在于公开静态目录中，请将其移至 collector/.cache/fred！");
+    process.exit(1);
+  }
   const files = walk(PUBLIC_DIR);
   const violations = [];
   let scanned = 0;

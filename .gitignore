@@ -13,6 +13,7 @@ __pycache__/
 *.pyc
 collector/.cache/
 collector/fred_cache/
+collector/v2-analogs-data.js
 collector/refresh.lock
 *.bak
 node_modules/

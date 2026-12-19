@@ -166,7 +166,14 @@ def _is_cn_trading_session(d_iso: str) -> bool:
     return True
 
 
-def mark_qqqm_system_stale(previous: dict | None, now: datetime, reason: str = "行情或核心序列断流") -> dict:
+def mark_qqqm_system_stale(
+    previous: dict | None,
+    now: datetime,
+    reason: str = "行情或核心序列断流",
+    *,
+    macro_state: str | None = None,
+    macro_stale: bool | None = None,
+) -> dict:
     """统一断流降级函数：顶层标 stale 的同时强制将 data_health.ok 与自动建议切为暂停态（Fail-Closed）。"""
     base = dict(previous) if isinstance(previous, dict) else {}
     prev_dh = dict(base.get("data_health") or {})
@@ -176,10 +183,17 @@ def mark_qqqm_system_stale(previous: dict | None, now: datetime, reason: str = "
         "price_stale": True,
         "reason": reason,
     })
+    if macro_state is not None:
+        prev_dh["macro_state"] = macro_state
+    if macro_stale is not None:
+        prev_dh["macro_stale"] = bool(macro_stale)
     prev_towers = dict(base.get("towers") or {})
     prev_towers["regime"] = classify_regime("stale", data_missing=True)
     prev_cn = dict(base.get("cn_etfs") or {}) if isinstance(base.get("cn_etfs"), dict) else None
     if prev_cn is not None:
+        if "own_healthy" not in prev_cn:
+            prev_cn["own_healthy"] = bool(prev_cn.get("healthy"))
+        prev_cn["parent_stale"] = True
         prev_cn["healthy"] = False
     return {
         **base,
@@ -241,10 +255,11 @@ def _fetch_yahoo_json(url: str, timeout: int = 10) -> dict:
 
 
 def fetch_qqqm_and_vxn() -> dict:
-    """并发拉取 QQQM 日线/盘前盘后、^VXN、近3月 ^VIX/^VIX3M/CNY=X，以及人民币场内6只纳指ETF现价与官方净值。"""
+    """并发拉取 QQQM 日线/盘前盘后、^VXN、近3月 ^VIX/^VIX3M/CNY=X，以及人民币场内6只纳指ETF现价、近90日K线与官方净值历史。"""
     out: dict = {
         "qqqm_daily": {}, "qqqm_meta": {}, "qqqm_ext": None, "vxn": None,
-        "vix_recent": {}, "vix3m_recent": {}, "fx_recent": {}, "cn_quotes": {}, "cn_navs": {}, "cn_recent_bars": {},
+        "vix_recent": {}, "vix3m_recent": {}, "fx_recent": {},
+        "cn_quotes": {}, "cn_navs": {}, "cn_recent_bars": {}, "cn_nav_hist": {},
     }
 
     def _get_daily():
@@ -390,7 +405,53 @@ def fetch_qqqm_and_vxn() -> dict:
                 continue
         return recent
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    def _get_cn_nav_hist() -> dict[str, dict[str, float]]:
+        cache_dir = Path(__file__).resolve().parent / ".cache" / "etf"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        hists: dict[str, dict[str, float]] = {}
+        today_iso = datetime.now(BJ).date().isoformat()
+        for it in CN_NASDAQ_ETFS:
+            code = it["code"]
+            raw_text = ""
+            try:
+                req = Request(
+                    f"https://fund.eastmoney.com/pingzhongdata/{code}.js",
+                    headers={"User-Agent": "Mozilla/5.0", "Referer": "https://fund.eastmoney.com/"},
+                )
+                with urlopen(req, timeout=8) as resp:
+                    raw_text = resp.read().decode("utf-8", errors="ignore")
+                if "Data_netWorthTrend" in raw_text:
+                    tmp = cache_dir / f"{code}.js.tmp"
+                    tmp.write_text(raw_text, encoding="utf-8")
+                    tmp.replace(cache_dir / f"{code}.js")
+            except Exception:
+                cached = cache_dir / f"{code}.js"
+                if cached.is_file():
+                    try:
+                        raw_text = cached.read_text(encoding="utf-8", errors="ignore")
+                    except Exception:
+                        raw_text = ""
+            if not raw_text:
+                continue
+            try:
+                m = re.search(r"Data_netWorthTrend\s*=\s*(\[.*?\]);", raw_text, re.S)
+                if not m:
+                    continue
+                mp: dict[str, float] = {}
+                for row in json.loads(m.group(1))[-180:]:
+                    y_val = row.get("y")
+                    x_val = row.get("x")
+                    if y_val and x_val and float(y_val) > 0:
+                        ds = datetime.fromtimestamp(float(x_val) / 1000.0, BJ).date().isoformat()
+                        if ds <= today_iso:
+                            mp[ds] = float(y_val)
+                if mp:
+                    hists[code] = mp
+            except Exception:
+                continue
+        return hists
+
+    with ThreadPoolExecutor(max_workers=9) as pool:
         f_d = pool.submit(_get_daily)
         f_i = pool.submit(_get_intraday)
         f_v = pool.submit(_get_vxn)
@@ -399,7 +460,8 @@ def fetch_qqqm_and_vxn() -> dict:
         f_fx = pool.submit(_get_symbol_recent, "CNY=X", timezone.utc)
         f_cn = pool.submit(_get_cn_tencent)
         f_cnb = pool.submit(_get_cn_recent_bars)
-        for key, fut in (("daily", f_d), ("ext", f_i), ("vxn", f_v), ("vix", f_vix), ("vix3m", f_vix3m), ("fx", f_fx), ("cn", f_cn), ("cnb", f_cnb)):
+        f_cnh = pool.submit(_get_cn_nav_hist)
+        for key, fut in (("daily", f_d), ("ext", f_i), ("vxn", f_v), ("vix", f_vix), ("vix3m", f_vix3m), ("fx", f_fx), ("cn", f_cn), ("cnb", f_cnb), ("cnh", f_cnh)):
             try:
                 val = fut.result()
                 if key == "daily":
@@ -418,6 +480,8 @@ def fetch_qqqm_and_vxn() -> dict:
                     out["cn_quotes"], out["cn_navs"] = val
                 elif key == "cnb":
                     out["cn_recent_bars"] = val
+                elif key == "cnh":
+                    out["cn_nav_hist"] = val
             except Exception:
                 pass
     return out
@@ -431,7 +495,8 @@ def _load_local_archive_series(data_dir: Path) -> tuple[dict[str, float], dict[s
     dff_map: dict[str, float] = {}
     research_market_dir = _resolve_research_market_dir(data_dir)
 
-    for candidate in (data_dir / "ndx_full.json", research_market_dir / "ndx_full.json"):
+    seed_dir = Path(__file__).resolve().parent / "seed"
+    for candidate in (Path(__file__).resolve().parent / "ndx_full.json", data_dir / "ndx_full.json", research_market_dir / "ndx_full.json"):
         if candidate.is_file():
             try:
                 res = json.loads(candidate.read_text(encoding="utf-8"))["chart"]["result"][0]
@@ -442,27 +507,30 @@ def _load_local_archive_series(data_dir: Path) -> tuple[dict[str, float], dict[s
             except Exception:
                 pass
 
-    vix_json = research_market_dir / "VIX.json"
-    if vix_json.is_file():
-        try:
-            res = json.loads(vix_json.read_text(encoding="utf-8"))["chart"]["result"][0]
-            for t, c in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]):
-                if isinstance(c, (int, float)) and math.isfinite(c) and c > 0:
-                    vix_map[datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d")] = float(c)
-        except Exception:
-            pass
-
-    for fname, col, target in (("baa10y.csv", "BAA10Y", baa_map), ("dff.csv", "DFF", dff_map)):
-        p = research_market_dir / fname
-        if p.is_file():
+    for vix_json in (research_market_dir / "VIX.json", seed_dir / "VIX.json"):
+        if vix_json.is_file():
             try:
-                with p.open(encoding="utf-8") as f:
-                    for row in csv.DictReader(f):
-                        v = (row.get(col) or "").strip()
-                        if v and v != ".":
-                            target[row["observation_date"].strip()] = float(v)
+                res = json.loads(vix_json.read_text(encoding="utf-8"))["chart"]["result"][0]
+                for t, c in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]):
+                    if isinstance(c, (int, float)) and math.isfinite(c) and c > 0:
+                        vix_map[datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d")] = float(c)
+                break
             except Exception:
                 pass
+
+    for fname, col, target in (("baa10y.csv", "BAA10Y", baa_map), ("dff.csv", "DFF", dff_map)):
+        for p in (research_market_dir / fname, seed_dir / "fred" / f"{col}.csv", seed_dir / fname):
+            if p.is_file():
+                try:
+                    with p.open(encoding="utf-8-sig") as f:
+                        for row in csv.DictReader(f):
+                            v = (row.get(col) or "").strip()
+                            ds = (row.get("observation_date") or row.get("DATE") or "").strip()
+                            if ds and v and v != ".":
+                                target[ds] = float(v)
+                    break
+                except Exception:
+                    pass
 
     fred_baa = data_dir / "fred/BAA10Y.csv"
     if fred_baa.is_file():
@@ -485,7 +553,8 @@ def _load_structural_archive_series(data_dir: Path) -> tuple[dict[str, float], d
     nfci_map: dict[str, float] = {}
     research_market_dir = _resolve_research_market_dir(data_dir)
 
-    for cand in (research_market_dir / "GSPC.json", data_dir / "GSPC.json"):
+    seed_dir = Path(__file__).resolve().parent / "seed"
+    for cand in (research_market_dir / "GSPC.json", seed_dir / "GSPC.json", data_dir / "GSPC.json"):
         if cand.is_file():
             try:
                 res = json.loads(cand.read_text(encoding="utf-8"))["chart"]["result"][0]
@@ -496,7 +565,7 @@ def _load_structural_archive_series(data_dir: Path) -> tuple[dict[str, float], d
             except Exception:
                 pass
 
-    for cand in (data_dir / "fred/NFCI.csv", research_market_dir / "nfci.csv"):
+    for cand in (data_dir / "fred/NFCI.csv", seed_dir / "fred/NFCI.csv", research_market_dir / "nfci.csv"):
         if cand.is_file():
             try:
                 with cand.open(encoding="utf-8") as f:
@@ -1017,6 +1086,7 @@ def _collect_cn_etf_board(
     cn_quotes = live_bundle.get("cn_quotes") or {}
     cn_navs = live_bundle.get("cn_navs") or {}
     cn_recent_bars = live_bundle.get("cn_recent_bars") or {}
+    cn_nav_hist = live_bundle.get("cn_nav_hist") or {}
     prev_items = {it["code"]: it for it in ((previous or {}).get("cn_etfs") or {}).get("items") or [] if isinstance(it, dict) and it.get("code")}
 
     def _split_adj(code: str, d_iso: str, kind: str) -> float:
@@ -1072,7 +1142,8 @@ def _collect_cn_etf_board(
                 bar_map[d_r] = float(c_r)
 
         nav_hist: dict[str, float] = {}
-        for ddir in (etf_data_dir, etf_live_dir):
+        etf_cache_dir = Path(__file__).resolve().parent / ".cache" / "etf"
+        for ddir in (etf_data_dir, etf_live_dir, etf_cache_dir):
             np_file = ddir / f"{code}.js"
             if np_file.is_file():
                 try:
@@ -1085,6 +1156,9 @@ def _collect_cn_etf_board(
                                     nav_hist[ds] = float(row["y"])
                 except Exception:
                     pass
+        for ds_l, y_l in (cn_nav_hist.get(code) or {}).items():
+            if _is_valid_iso_date(ds_l) and ds_l <= today_bj_iso and isinstance(y_l, (int, float)) and y_l > 0:
+                nav_hist[ds_l] = float(y_l)
 
         # 择源前置有效性检验：必须为有效沪深交易日、非未来时间戳、0<=age<=7，按(最新交易日, 源优先级)择优，严禁旧源挡新源！
         q_live = cn_quotes.get(code)
@@ -1304,6 +1378,8 @@ def _collect_cn_etf_board(
     return {
         "expected_day": expected_day.isoformat(),
         "healthy": len(low_valid) > 0,
+        "own_healthy": len(low_valid) > 0,
+        "parent_stale": False,
         "usdcny": latest_fx,
         "usdcny_date": latest_fx_date,
         "us_ref_date": latest_ndx_date,

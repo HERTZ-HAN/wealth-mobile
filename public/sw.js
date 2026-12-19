@@ -1,12 +1,12 @@
 "use strict";
 
 /**
- * 财富手机APP V2 · 极速轻量 Service Worker
+ * 财富手机APP V3 · 极速轻量 Service Worker
  * - App Shell（1 个 CSS + 3 个核心 JS + 图标）缓存秒开；
  * - 公开行情快照与密文保险箱严格网络优先（Network-First），断网回退缓存。
  */
-const CACHE_NAME = "wealth-mobile-v2-shell-20261218";
-const DATA_CACHE = "wealth-mobile-v2-data-20261218";
+const CACHE_NAME = "wealth-mobile-v31-shell-20261219";
+const DATA_CACHE = "wealth-mobile-v31-data-20261219";
 
 const SHELL_ASSETS = [
   "./",

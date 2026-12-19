@@ -19,6 +19,7 @@ COLLECTOR_DIR = Path(__file__).resolve().parent
 APP_ROOT = COLLECTOR_DIR.parent
 PUBLIC_DATA_DIR = APP_ROOT / "public" / "data"
 CACHE_DIR = COLLECTOR_DIR / ".cache"
+SEED_FRED_DIR = COLLECTOR_DIR / "seed" / "fred"
 
 sys.path.insert(0, str(COLLECTOR_DIR))
 import refresh_v2_public as engine  # noqa: E402
@@ -26,8 +27,19 @@ import refresh_v2_public as engine  # noqa: E402
 
 def configure_paths() -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    (CACHE_DIR / "fred").mkdir(parents=True, exist_ok=True)
+    cache_fred = CACHE_DIR / "fred"
+    cache_fred.mkdir(parents=True, exist_ok=True)
     PUBLIC_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    # 清理历史遗留被误写入公开目录的 fred 缓存
+    legacy_public_fred = PUBLIC_DATA_DIR / "fred"
+    if legacy_public_fred.exists():
+        shutil.rmtree(legacy_public_fred, ignore_errors=True)
+    # 若云端冷启动缓存为空，从公开历史基座种子预热（绝不覆盖更新的缓存）
+    if SEED_FRED_DIR.is_dir():
+        for src in SEED_FRED_DIR.glob("*.csv"):
+            dst = cache_fred / src.name
+            if not dst.is_file() or dst.stat().st_size == 0:
+                shutil.copy2(src, dst)
     engine.DATA = CACHE_DIR
     engine.SNAPSHOT = PUBLIC_DATA_DIR / "snapshot-public.js"
     engine.ARCHIVED_INDEX = COLLECTOR_DIR / "ndx_full.json"
@@ -48,6 +60,41 @@ def sanitize_public_snapshot(snapshot_path: Path) -> None:
         engine.PREFIX + json.dumps(data, ensure_ascii=False, allow_nan=False) + ";\n",
         encoding="utf-8",
     )
+    snapshot_path.chmod(0o644)
+
+
+def print_health_summary(snapshot_path: Path, ok: bool) -> None:
+    try:
+        raw = snapshot_path.read_text(encoding="utf-8")
+        idx = raw.find("{")
+        end = raw.rfind("}")
+        data = json.loads(raw[idx : end + 1])
+    except (OSError, ValueError) as exc:
+        print(f"[健康度摘要] 无法读取快照: {exc}", file=sys.stderr)
+        return
+    qqq = (data.get("readings") or {}).get("QQQ") or {}
+    spx = (data.get("readings") or {}).get("^GSPC") or {}
+    macro = ((qqq.get("financing_plan") or {}).get("macro") or {})
+    m_series = macro.get("series") or {}
+    baa = m_series.get("BAA10Y") or {}
+    nfci = m_series.get("NFCI") or {}
+    vs = data.get("vol_stress") or {}
+    semi = data.get("semiconductor") or {}
+    qm = data.get("qqqm_system") or {}
+    dh = qm.get("data_health") or {}
+    cn = qm.get("cn_etfs") or {}
+    print("========== 子模块健康度摘要 ==========")
+    print(f"总体 ok={ok} | snapshot.error={bool(data.get('error'))}")
+    print(f"核心 QQQ  : date={(qqq.get('close') or {}).get('date')} | price={(qqq.get('close') or {}).get('price')} | dev={((qqq.get('close') or {}).get('deviation'))}% | repair={((qqq.get('close') or {}).get('repair'))}")
+    print(f"核心 SPX  : date={(spx.get('close') or {}).get('date')} | price={(spx.get('close') or {}).get('price')}")
+    print(f"宏观双灯  : state={macro.get('state')} | BAA10Y={baa.get('value')} ({baa.get('date')}, {baa.get('state')}, reason={baa.get('reason')}) | NFCI={nfci.get('value')} ({nfci.get('date')}, {nfci.get('state')}, reason={nfci.get('reason')})")
+    if baa.get("error_detail") or nfci.get("error_detail"):
+        print(f"FRED 诊断 : BAA={baa.get('error_detail')} | NFCI={nfci.get('error_detail')}")
+    print(f"期权波动  : state={vs.get('state')} | VIX={(vs.get('series') or {}).get('vix', {}).get('value')} | VIX3M={(vs.get('series') or {}).get('vix3m', {}).get('value')} | VVIX={(vs.get('series') or {}).get('vvix', {}).get('value')} | ratio={vs.get('ratio')}")
+    print(f"半导体SMH : as_of={semi.get('as_of')} | error={bool(semi.get('error'))} | state={(semi.get('signal') or {}).get('state')} | macro={(semi.get('credit_ladder') or {}).get('macro_state')}")
+    print(f"QQQM 建仓 : as_of={qm.get('as_of')} | data_health.ok={dh.get('ok')} | macro={dh.get('macro_state')} | price_stale={dh.get('price_stale')} | reason={dh.get('reason')}")
+    print(f"国内纳指  : expected={cn.get('expected_day')} | quote_day={cn.get('quote_day')} | healthy={cn.get('healthy')} | own_healthy={cn.get('own_healthy')} | items={len(cn.get('items') or [])} | cheapest={cn.get('cheapest_code')}")
+    print("======================================")
 
 
 def main() -> int:
@@ -63,6 +110,13 @@ def main() -> int:
     generated_analogs = COLLECTOR_DIR / "v2-analogs-data.js"
     if generated_analogs.is_file():
         shutil.copyfile(generated_analogs, PUBLIC_DATA_DIR / "analogs-public.js")
+        print(f"已同步历史拟合数据 -> {PUBLIC_DATA_DIR / 'analogs-public.js'}")
+    # 再次确认 public/data/fred 不存在
+    legacy_public_fred = PUBLIC_DATA_DIR / "fred"
+    if legacy_public_fred.exists():
+        shutil.rmtree(legacy_public_fred, ignore_errors=True)
+    if engine.SNAPSHOT.is_file():
+        print_health_summary(engine.SNAPSHOT, bool(ok))
     print(f"公开行情采集完成（ok={ok}） -> {engine.SNAPSHOT}")
     return 0
 

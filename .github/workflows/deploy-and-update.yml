@@ -42,8 +42,19 @@ jobs:
         with:
           node-version: "22"
 
+      - name: 缓存公开历史与 FRED 序列（避免冷启动丢失上次有效观测）
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/cache@v4
+        with:
+          path: collector/.cache
+          key: wealth-collector-cache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            wealth-collector-cache-${{ runner.os }}-
+
       - name: 采集最新公开市场快照（仅定时或手动触发）
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: |
           if [ "${{ github.event.inputs.force_refresh }}" = "true" ]; then
             python3 collector/refresh_public.py --force

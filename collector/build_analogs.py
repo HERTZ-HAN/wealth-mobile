@@ -27,19 +27,29 @@ from typing import Any
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-ROOT = Path(__file__).resolve().parent.parent
-NDX_PATH = ROOT / "两融策略研究" / "data" / "market" / "ndx_full.json"
+COLLECTOR_DIR = Path(__file__).resolve().parent
+ROOT = COLLECTOR_DIR.parent
+NDX_PATHS = [
+    COLLECTOR_DIR / "ndx_full.json",
+    ROOT / "两融策略研究" / "data" / "market" / "ndx_full.json",
+]
 SMH_PATHS = [
+    COLLECTOR_DIR / "seed" / "smh.json",
     ROOT / "美股大跌复盘" / "_src" / "data" / "smh.json",
     ROOT / "两融策略研究" / "data" / "market" / "smh.json",
 ]
 SOX_PATHS = [
+    COLLECTOR_DIR / "seed" / "sox.json",
     ROOT / "美股大跌复盘" / "_src" / "data" / "sox.json",
     ROOT / "两融策略研究" / "data" / "market" / "sox.json",
 ]
-MACRO_DIR = ROOT / "v3_redteam_audit_20261119" / "v32_optimization_study" / "macro_breadth_data"
-OUT_PATH = Path(__file__).resolve().parent / "v2-analogs-data.js"
-LIVE_CACHE_PATH = Path(__file__).resolve().parent / ".analogs_live_cache.json"
+MACRO_DIRS = [
+    COLLECTOR_DIR / "seed" / "fred",
+    ROOT / "v3_redteam_audit_20261119" / "v32_optimization_study" / "macro_breadth_data",
+    COLLECTOR_DIR / ".cache" / "fred",
+]
+OUT_PATH = COLLECTOR_DIR / "v2-analogs-data.js"
+LIVE_CACHE_PATH = COLLECTOR_DIR / ".cache" / "analogs_live_cache.json"
 YAHOO_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
 FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id="
 
@@ -1064,9 +1074,18 @@ def fetch_yahoo_daily(symbol: str, range_str: str = "6mo", timeout: int = 8) -> 
     return {}
 
 
-def fetch_fred_live(symbol: str, timeout: int = 8) -> dict[str, float]:
+def fetch_fred_live(symbol: str, timeout: int = 10) -> dict[str, float]:
     """Fetch recent FRED CSV observations for DGS10 / BAA10Y / NFCI."""
-    req = Request(FRED_CSV_URL + quote(symbol, safe=""), headers={"User-Agent": "Mozilla/5.0"})
+    req = Request(
+        FRED_CSV_URL + quote(symbol, safe=""),
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept": "text/csv,text/plain,*/*",
+        },
+    )
     try:
         with urlopen(req, timeout=timeout) as resp:
             text = resp.read(2_500_000).decode("utf-8-sig")
@@ -1083,7 +1102,8 @@ def fetch_fred_live(symbol: str, timeout: int = 8) -> dict[str, float]:
             except ValueError:
                 continue
         return out
-    except (OSError, ValueError, HTTPException):
+    except (OSError, ValueError, HTTPException) as error:
+        print(f"build_analogs FRED live fetch skipped ({symbol}): {error}", file=sys.stderr)
         return {}
 
 
@@ -1100,6 +1120,7 @@ def load_live_cache(cache_path: Path = LIVE_CACHE_PATH) -> dict[str, dict[str, f
 
 def save_live_cache(cache: dict[str, dict[str, float]], cache_path: Path = LIVE_CACHE_PATH) -> None:
     try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
         tmp.replace(cache_path)
@@ -1136,7 +1157,12 @@ def collect_live_updates(cache_path: Path = LIVE_CACHE_PATH, *, offline: bool = 
 
 
 def load_ndx(live_cache: dict[str, dict[str, float]] | None = None) -> list[dict[str, Any]]:
-    by_date = load_yahoo_closes(NDX_PATH)
+    ndx_path = next((p for p in NDX_PATHS if p.exists()), None)
+    if ndx_path is None:
+        raise FileNotFoundError(
+            "Missing ndx_full.json in candidate paths: " + ", ".join(str(p) for p in NDX_PATHS)
+        )
+    by_date = load_yahoo_closes(ndx_path)
     for d, c in RECENT_NDX_PATCH:
         by_date[d] = float(c)
     if live_cache and live_cache.get("NDX"):
@@ -1212,19 +1238,29 @@ def load_fred_csv(
     extra: list[tuple[str, float]] | None = None,
     live_map: dict[str, float] | None = None,
 ) -> list[tuple[str, float]]:
-    path = MACRO_DIR / filename
+    # 支持同时检索 seed/fred、桌面历史目录和 collector/.cache/fred（兼容 BAA10Y.csv 与 BAA10Y_fresh.csv）
+    candidates = [filename]
+    if filename.endswith("_fresh.csv"):
+        candidates.append(filename.replace("_fresh.csv", ".csv"))
     by_date: dict[str, float] = {}
-    if path.exists():
-        with path.open("r", encoding="utf-8") as f:
-            reader = csv.reader(f)
-            next(reader, None)
-            for row in reader:
-                if len(row) < 2 or not row[1] or row[1] == ".":
-                    continue
-                try:
-                    by_date[row[0].strip()] = float(row[1])
-                except ValueError:
-                    continue
+    for base_dir in MACRO_DIRS:
+        for cand_name in candidates:
+            path = base_dir / cand_name
+            if not path.exists():
+                continue
+            try:
+                with path.open("r", encoding="utf-8-sig") as f:
+                    reader = csv.reader(f)
+                    next(reader, None)
+                    for row in reader:
+                        if len(row) < 2 or not row[1] or row[1] == ".":
+                            continue
+                        try:
+                            by_date[row[0].strip()] = float(row[1])
+                        except ValueError:
+                            continue
+            except OSError:
+                continue
     if extra:
         for d, v in extra:
             by_date[d] = float(v)

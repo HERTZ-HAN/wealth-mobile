@@ -510,9 +510,22 @@ a {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  font-size: 11.5px;
+  gap: 4px;
+  font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
+}
+
+.metric-tile-top .inline-title {
+  gap: 3px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.metric-tile-top > span:last-child:not(:first-child) {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 10.5px;
 }
 
 .metric-tile strong {
@@ -734,15 +747,48 @@ a {
 
 .chip-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  padding-bottom: 2px;
+}
+
+.chip-row.is-scroll {
+  flex-wrap: nowrap;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  padding-bottom: 2px;
   scrollbar-width: none;
 }
 
-.chip-row::-webkit-scrollbar {
+.chip-row.is-scroll::-webkit-scrollbar {
   display: none;
+}
+
+.chip-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.chip-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chip-line-lbl {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+  min-width: 30px;
+  flex-shrink: 0;
+}
+
+.chip-btn.is-sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11.5px;
 }
 
 .chip-btn {
@@ -1165,6 +1211,10 @@ a {
   grid-template-columns: repeat(4, 1fr);
 }
 
+.tabbar-inner.tabbar-5 {
+  grid-template-columns: repeat(5, 1fr);
+}
+
 .tab-btn {
   position: relative;
   border: 0;
@@ -1490,4 +1540,661 @@ a {
 .toast.is-show {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
+}
+
+/* ==========================================================================
+ * 7. V3 新增组件样式：白话小课堂、ETF PK 榜、多账本、EV 雷达、前视镜、生态雷达、折叠研报
+ * ========================================================================== */
+
+/* 行内白话提示小问号（触控热区友好） */
+.tip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  margin-left: 4px;
+  padding: 0;
+  border-radius: 99px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 750;
+  line-height: 1;
+  cursor: pointer;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.tip-btn:active {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.inline-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+/* 数据核验温和提醒条 */
+.notice-strip {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  line-height: 1.5;
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  background: var(--warn-soft);
+  color: var(--ink);
+}
+
+.notice-strip.is-danger {
+  border-color: rgba(220, 38, 38, 0.32);
+  background: var(--danger-soft);
+}
+
+.notice-strip.is-ok {
+  border-color: rgba(13, 148, 136, 0.3);
+  background: var(--ok-soft);
+}
+
+/* 多账本横滑标签条 */
+.book-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.book-bar::-webkit-scrollbar { display: none; }
+
+.book-tab {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.book-tab.is-active {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.book-tab.is-add {
+  background: var(--brand-soft);
+  border-color: rgba(13, 148, 136, 0.38);
+  color: var(--brand);
+}
+
+.book-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.mini-action-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-soft);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mini-action-btn.is-brand {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.mini-action-btn.is-danger {
+  border-color: rgba(220, 38, 38, 0.32);
+  color: var(--danger);
+}
+
+/* 6 只国内纳指 ETF PK 榜 */
+.pk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pk-card {
+  position: relative;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.pk-card.is-picked {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.pk-card.is-best {
+  box-shadow: inset 3px 0 0 var(--ok);
+}
+
+.pk-card.is-suspended {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.pk-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pk-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.pk-name strong {
+  font-size: 14px;
+  font-weight: 750;
+  color: var(--ink);
+}
+
+.pk-name span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.pk-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.pk-meta b {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.pk-sub {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 8px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 快捷金额按钮组 */
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.preset-btn {
+  height: 30px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.preset-btn.is-active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+/* 打卡明细操作按钮 */
+.fill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+}
+
+.fill-row-info {
+  min-width: 0;
+}
+
+.fill-row-info strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.fill-row-info small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.fill-row-ops {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+/* EV 动态期望卡片 */
+.ev-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.ev-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--brand);
+}
+
+.ev-card[data-tone="ok"]::before     { background: var(--ok); }
+.ev-card[data-tone="warn"]::before   { background: var(--warn); }
+.ev-card[data-tone="danger"]::before { background: var(--danger); }
+
+.ev-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ev-mini-kpi {
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+}
+
+.ev-mini-kpi small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.ev-mini-kpi strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.ev-dist-wrap {
+  margin-top: 10px;
+  padding: 8px 10px 6px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+}
+
+.ev-dist-wrap svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.conf-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+  margin-right: 4px;
+}
+
+.conf-bars i {
+  width: 3px;
+  border-radius: 1px;
+  background: var(--line-strong);
+}
+
+.conf-bars i:nth-child(1) { height: 5px; }
+.conf-bars i:nth-child(2) { height: 7px; }
+.conf-bars i:nth-child(3) { height: 9.5px; }
+.conf-bars i:nth-child(4) { height: 12px; }
+.conf-bars i.is-on { background: var(--brand); }
+
+.ev-ruler {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  font-size: 11.5px;
+}
+
+.ev-ruler-track {
+  position: relative;
+  height: 6px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, rgba(13, 148, 136, 0.38), rgba(217, 119, 6, 0.32), rgba(220, 38, 38, 0.38));
+  margin: 8px 2px 6px;
+}
+
+.ev-ruler-dot {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  border-radius: 99px;
+  background: var(--brand);
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+
+.ev-ruler-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.ev-advice {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+/* 马氏 RBP 多周期条形表 */
+.rbp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.rbp-col {
+  padding: 10px 8px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  text-align: center;
+}
+
+.rbp-col.is-main {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.rbp-col small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.rbp-col strong {
+  display: block;
+  margin-top: 3px;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.rbp-col .rbp-sub {
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--ink-2);
+  line-height: 1.35;
+}
+
+/* 凯利四档紧凑对比表 */
+.compact-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin-top: 10px;
+}
+
+.compact-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.compact-table th,
+.compact-table td {
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.compact-table th {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.compact-table tr.is-hi {
+  background: var(--brand-soft);
+}
+
+.compact-table tr.is-bad {
+  background: var(--danger-soft);
+}
+
+/* 4 支柱生态雷达 */
+.pillar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pillar-row {
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+}
+
+.pillar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.pillar-head strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.pillar-sub {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 折叠研报中心卡片 */
+.fold-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 13px 14px;
+  box-shadow: var(--shadow-card);
+}
+
+.fold-card summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.fold-card summary::-webkit-details-marker { display: none; }
+
+.fold-card summary strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 750;
+  color: var(--ink);
+}
+
+.fold-card summary span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.fold-card[open] .fold-chevron {
+  transform: rotate(180deg);
+}
+
+.fold-chevron {
+  font-size: 14px;
+  color: var(--muted);
+  transition: transform 0.16s ease;
+  flex-shrink: 0;
+}
+
+.fold-inner {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 白话小课堂底部抽屉内容 */
+.glossary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.glossary-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+}
+
+.glossary-item-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 750;
+  margin-bottom: 4px;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.glossary-item-tag.is-warn { background: var(--warn-soft); color: var(--warn); }
+.glossary-item-tag.is-ok { background: var(--ok-soft); color: var(--ok); }
+.glossary-item-tag.is-plain { background: var(--surface); color: var(--muted); }
+
+.glossary-item p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+/* 微信分享预览框 */
+.share-textarea {
+  width: 100%;
+  min-height: 220px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.6;
+  resize: vertical;
+  margin-bottom: 10px;
+}
+
+/* 回撤修复路径历史胶囊行 */
+.dd-ep-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.dd-ep-chip {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 99px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-soft);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dd-ep-chip.is-active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 700;
+}
+
+/* 顶部横屏看图栏在小横屏下自动不挤压 */
+.fs-chart-bar-left {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fs-chart-bar-left::-webkit-scrollbar { display: none; }
+
+@media (max-width: 375px) {
+  .ev-metrics-row { gap: 4px; }
+  .ev-mini-kpi strong { font-size: 14.5px; }
+  .owner-kpi strong { font-size: 17.5px; }
+  .hero-value { font-size: 32px; }
 }
