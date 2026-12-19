@@ -1,6 +1,12 @@
 name = "wealth-mobile-sync"
 main = "src/worker.js"
-compatibility_date = "2026-12-01"
+compatibility_date = "2026-12-19"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
 
 [vars]
 ALLOWED_ORIGINS = "https://hertz-han.github.io"
