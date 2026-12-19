@@ -206,7 +206,7 @@
   }
 
   const lamps = {
-    "可开": ["可新开", "ok"], "持有不新开": ["仅持有", "warn"], "关": ["关闭", "danger"],
+    "可开": ["可新开", "ok"], "持有不新开": ["仅持有", "warn"], "关": ["融资关闭", "danger"],
     green: ["绿灯巡航", "ok"], orange: ["橙灯高波", "warn"], blue: ["蓝灯修复", "brand"], red: ["红灯过热", "danger"],
   };
   const lamp = key => lamps[key] || ["待核", "muted"];
@@ -325,7 +325,7 @@
       read(i) {
         const [d, v, historical, median] = samples[i];
         if (!d) return pair(`<span>对比 <b>${esc(analog.short_label || analog.title)}</b></span><span>${esc(analog.end_date)}</span>`,
-          `<span>+120 日中位 <b>${signed(summary.median_120)}</b></span><span>样例正比 <b>${fmt(summary.win_rate_120, 0)}%</b></span>`);
+          `<span>+120 日中位 <b>${signed(summary.median_120)}</b></span><span>样本上涨占比 <b>${fmt(summary.win_rate_120, 0)}%</b></span>`);
         return pair(`<span>${offsetLabel(d)}</span><b>${d > 0 ? "历史中位" : "当前"} ${signed(d > 0 ? median : v)}</b>`,
           `<span>${esc(analog.short_label || analog.end_date)}</span><span>相似期 <b>${signed(historical)}</b></span>`);
       },

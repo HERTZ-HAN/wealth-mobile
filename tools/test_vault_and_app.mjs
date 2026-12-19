@@ -165,6 +165,29 @@ function testPublicSnapshotIntegrity() {
   assert.ok(data.semiconductor?.metrics?.close > 0, "SMH 公开行情必须完整");
   assert.equal(data.semiconductor.alerts, undefined, "公开快照严禁包含 semiconductor.alerts 个人预警");
   assert.ok(data.qqqm_system?.qqqm?.close > 0, "QQQM 公开行情必须完整");
+  for (const part of ["core", "replay"]) {
+    vm.runInNewContext(fs.readFileSync(path.join(PUBLIC_DIR, "data", `snapshot-${part}.js`), "utf8"), sandbox);
+  }
+  const { wealthGuideV2Core: core, wealthGuideV2Replay: replay } = sandbox.window;
+  for (const pack of [core, replay]) {
+    assert.equal(pack.public_mode, true);
+    assert.equal(pack.updated, data.updated, "Snapshot generations must match");
+  }
+  assert.equal(core.semiconductor.alerts, undefined);
+  assert.equal(core.qqqm_system.qqqm.close, data.qqqm_system.qqqm.close);
+  for (const symbol of ["QQQ", "^GSPC"]) {
+    const { weekly, history } = core.readings[symbol];
+    assert.equal(weekly.length, data.readings[symbol].weekly.length);
+    assert.ok(history.length >= 252 && history.length < 300);
+    assert.equal(history.at(-1).date, data.readings[symbol].history.at(-1).date);
+  }
+  const summary = core.readings.QQQ.margin.extended_replay;
+  const full = data.readings.QQQ.margin.extended_replay;
+  assert.equal(summary.series, undefined);
+  assert.equal(summary.rounds.length, full.rounds.length);
+  assert.equal(replay.extended_replay.series.length, full.series.length);
+  assert.ok(full.series.length > 10000);
+  console.log("✓ [PASS] Core snapshot, deferred replay and full snapshot agree");
   console.log("✓ [PASS] 公开行情快照结构完整且个人告警节点彻底清空");
 }
 
@@ -187,6 +210,10 @@ function testPageLinksAndVersions() {
   const sw = fs.readFileSync(path.join(PUBLIC_DIR, "sw.js"), "utf8");
   const version = sw.match(/const VERSION = "([^"]+)"/)?.[1];
   assert.ok(version, "Missing service worker asset version");
+  const [, day, release] = version.match(/^(\d{8})-v([\d.]+)$/);
+  for (const kind of ["shell", "data"]) {
+    assert.ok(sw.includes(`wealth-mobile-v${release.replaceAll(".", "")}-${kind}-${day}`), "Stale cache name");
+  }
   let links = 0;
   for (const name of files) {
     const source = fs.readFileSync(path.join(PUBLIC_DIR, name), "utf8");

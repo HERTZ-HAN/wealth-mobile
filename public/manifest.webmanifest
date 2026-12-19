@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "财富研究 · 纳指与半导体决策工作台",
+  "name": "财富研究 · 纳指与半导体",
   "short_name": "财富研究",
-  "description": "机械纪律驱动的跨市场投资决策终端：纳指 V3.2 融资周检、QQQM 纯时间建仓、SMH 半导体信号灯与端到端加密个人账户保险箱。",
+  "description": "查看融资周检、分批建仓计划、市场行情与研究报告，个人账本加密保存。",
   "start_url": "./?source=pwa",
   "scope": "./",
   "display": "standalone",

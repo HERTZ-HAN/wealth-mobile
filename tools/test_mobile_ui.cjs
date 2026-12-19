@@ -76,7 +76,8 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     scrubs = 0,
     auth = 0,
     guestPosts = 0,
-    checks = 0;
+    checks = 0,
+    replayRequests = 0;
   let issues = [],
     lastAction = "";
   const p = await ctx.newPage();
@@ -121,6 +122,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
         await holdGlossary;
         glossaryPaused = false;
       }
+      if (path === "/data/snapshot-replay.js") replayRequests++;
       if (path === "/data/vault.enc.json") return r.fulfill({ json: envelope });
       const file = path === "/" ? "index.html" : path.slice(1);
       if (!/^[a-zA-Z0-9_/-]+\.[a-z0-9]+$/.test(file)) return r.fulfill({ status: 404 });
@@ -156,6 +158,15 @@ const testOne = async (browser, width, height, theme, privateMode) => {
   };
   const settled = async () =>
     p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  const aboveTabBar = async selector => {
+    await settled();
+    const visible = await loc(selector).evaluate(node => {
+      const r = node.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.top >= document.querySelector(".appbar").getBoundingClientRect().bottom - 1
+        && r.bottom <= document.querySelector(".tabbar").getBoundingClientRect().top;
+    });
+    check(visible, selector + " outside the first viewport");
+  };
   const layout = async (label) => {
     step = "layout " + label;
     checks++;
@@ -358,10 +369,10 @@ const testOne = async (browser, width, height, theme, privateMode) => {
   };
   try {
     await p.goto(base);
-    await ensure(".hero-decision");
+    await ensure(".week-card");
     // Fix the regime transition in memory so later daily snapshots cannot shift the calendar fixture.
     await p.evaluate(() => {
-      const qm = window.wealthGuideV2.qqqm_system;
+      const qm = window.wealthGuideV2Core.qqqm_system;
       qm.stale = false;
       qm.data_health.ok = true;
       qm.weekly_lock.locked_regime_code = "G";
@@ -371,13 +382,34 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     check(auth === 0, "unintended admin auth");
     await tab("today");
     check((await p.locator(".owner-vault-card").count()) === +privateMode, "card visibility");
-    check((await p.locator(".risk-line").count()) >= 3, "missing gauges");
-    await tap('[data-tip-key="vol20"]');
+    await aboveTabBar(".day-focus");
+    if (privateMode && width < height) await aboveTabBar(".owner-vault-card");
+    check(!(await text(".day-focus")).includes("待核 12-18"), "spurious deadline");
+    if (privateMode) {
+      check((await text("#today-plan")).includes("切灯触发"), "personal schedule missing");
+      await tap("#today-mask-btn");
+      check(!(await text(".owner-vault-card")).includes("520.00") && (await text(".owner-vault-card")).includes("••••"), "amount visibility");
+      await tap("#today-mask-btn");
+    }
+    for (const signal of ["credit", "trend"]) {
+      await tap("[data-signal=" + signal + "]");
+      await layout(signal);
+      await sheetClose();
+    }
+    await tap("#brief-info");
+    await layout("weekly comparisons");
+    await tap('#sheet-body [data-tip-key="vol20"]');
     await layout("glossary");
     await sheetClose();
-    await tap("#brief-info");
-    await sheetClose();
-    await tab("entry");
+    await tap("#today-plan");
+    await ensure(".ledger");
+    await aboveTabBar("#entry-manual-fill");
+    if (privateMode) check((await text("#btn-book-picker")).includes(names[0]), "wrong plan opened");
+    else {
+      check((await text(".schedule-card h2")).includes("试算") && (await text(".tranche-head")).includes("预计首笔"), "trial deadline");
+      check(!(await p.locator(".tranche-row.due, .tranche-row.current").count()), "false trial reminder");
+    }
+    await tab("exec");
     if (privateMode) {
       for (const i of [0, 1, 2]) {
         await choose(i);
@@ -386,7 +418,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
         if (i === 0) {
           check(dates.slice(0, 3).join() === "2026-12-21,2027-01-06,2027-01-21", "switch dates");
           check(
-            (await text(".tranche-head")).includes("切灯触发") && (await text(".switch-note")).includes("16≥10"),
+            (await text(".tranche-head")).includes("切灯触发") && /16 个交易日.*10 日间隔/.test(await text(".switch-note")),
             "switch reason",
           );
           await tap("#toggle-params");
@@ -423,6 +455,14 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       await sheetClose();
     }
     await usd();
+    await tab("market");
+    await tap("#market-compare");
+    check((await text("#sheet-title")).includes("比价明细"), "market comparison missing");
+    check((await p.locator("#sheet-body h3").count()) === 6, "market comparison coverage");
+    await layout("cross-market comparison");
+    await sheetClose();
+    await tab("exec");
+    check((await loc("[data-entry-ch=qqqm_usd]").getAttribute("aria-pressed")) === "true", "market changed book");
     await cn();
     check((await p.locator(".pk-card:visible").count()) === 3, "top three");
     await tap("#toggle-pk");
@@ -523,11 +563,15 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await tap("#fill-sheet-form button");
     await ensure(".fills");
     check((await text(".fills")).includes("1.25 股"), "fractional");
-    await tab("odds");
+    await tab("research");
     check((await p.locator(".ev-card").count()) === 3, "EV cards");
     await tap(".ev-detail summary");
     await layout("EV detail");
+    const halted = await p.evaluate(() => wealthGuideV2Core.readings.QQQ.weekly.at(-1).volatility >= 30);
+    if (halted) check((await text(".ev-focus .hero-value")) === "0% 禁开", "misleading finance headline");
     await tap("#btn-toggle-opt-a");
+    check((await text(".scenario-note")).includes("模拟"), "scenario not labelled");
+    check((await text(".ev-card")).includes("盈利占比估计"), "adjusted estimate labelled as a raw sample");
     await tap("#btn-toggle-opt-a");
     await tap("[data-rbp-asset=SMH]");
     await layout("RBP SMH");
@@ -540,13 +584,19 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       check(sc === "live" || live !== (await text("#kelly-hud")), "Kelly curve");
       await layout("Kelly " + sc);
     }
+    await fsChart("kelly", '[data-fs-ks="option"]');
+    check(!replayRequests, "early replay download");
+    await tap("[data-res-sub=history]");
+    await ensure("#bt-stage svg");
+    await aboveTabBar("#bt-stage");
+    check(replayRequests === 1, "replay loading");
     check((await p.locator(".wf-bar").count()) === 71, "71 rounds");
     await tap("[data-recov-key]");
-    await fsChart("kelly", '[data-fs-ks="option"]');
     await fsChart("wf");
     await fsChart("recov");
     await tab("market");
     await ensure("#trend-stage svg");
+    await aboveTabBar("#trend-stage");
     for (const sym of ["QQQ", "^GSPC", "SMH"]) {
       await tap('[data-trend-sym="' + sym + '"]');
       for (const range of ["3m", "1y", "3y", "all"]) {
@@ -556,7 +606,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
         check(!!(await p.locator(".ref-cost").count()) === (privateMode && sym === "SMH"), "cost privacy");
         const expected = await p.evaluate(
           ({ sym, range }) => {
-            const snap = window.wealthGuideV2,
+            const snap = window.wealthGuideV2Core,
               w = range === "3y" || range === "all";
             let arr =
               sym === "SMH"
@@ -584,38 +634,74 @@ const testOne = async (browser, width, height, theme, privateMode) => {
         }
       }
     }
-    await tap("[data-mkt-sub=backtest]");
+    await tab("research");
+    await ensure("#bt-stage svg");
+    check(replayRequests === 1, "duplicate replay request");
     await tap("[data-bt-rng=all]");
     await ensure("#bt-stage svg");
     await layout("40 years");
     await fsChart("bt", '[data-fs-bt="1y"]');
-    await tap("[data-mkt-sub=analogs]");
     await tap("[data-an-asset=SMH]");
     await tap('[data-an-win="250"]');
     await tap('[data-an-pick="1"]');
     await ensure("#an-stage svg");
     await layout("analogs");
+    check(!(await text("#an-hud")).includes("胜率") && (await text(".caution-note")).includes("少量"), "sample label");
     await fsChart("analogs", "[data-fs-aa=NDX]");
-    await tab("more");
+    await tap("[data-res-sub=library]");
     await tap("#more-glossary");
     await tap("#sheet-body [data-tip-key]");
     await layout("terms");
-    await tap("#glossary-ok-btn");
+    await sheetClose();
+    await tab("today");
     for (const sub of ["semi", "v32", "journal"]) {
-      await tap("[data-more-sub=" + sub + "]");
+      await tap("button[data-detail=" + sub + "]");
+      await ensure('#app-content[data-detail="' + sub + '"]');
       await layout(sub);
       await tap("#more-back");
     }
-    await tap("#quick-theme");
+    if (width === 390 && !privateMode) {
+      // Change a public quote only in this disposable browser context.
+      await p.evaluate(() => {
+        const q = wealthGuideV2Core.readings.QQQ;
+        Object.assign(q.weekly.at(-1), { state: "持有不新开", vol_ok: true, volatility: 24, repair: false });
+        Object.assign(q.financing_plan, { start: false, keep: true });
+      });
+      await tap('button[data-detail="v32"]');
+      await tap('[data-v32-set="held"]');
+      await tap("#more-back");
+      check((await text("#brief-info")).includes("维持现有融资"), "hold-only action");
+      await tap("#brief-info");
+      check((await text("#sheet-body")).includes("现有融资记录"), "historic exposure labelled as new limit");
+      await sheetClose();
+      await p.evaluate(() => {
+        const q = wealthGuideV2Core.readings.QQQ;
+        Object.assign(q.weekly.at(-1), { state: "关", vol_ok: false, volatility: 30 });
+        Object.assign(q.financing_plan, { keep: false, start: false });
+      });
+      await tab("today");
+      check((await text("#brief-info")).includes("结清融资"), "repayment when held");
+      await tap('button[data-detail="v32"]');
+      await tap('[data-v32-set="flat"]');
+      await tap("#more-back");
+      check((await text("#brief-info")).includes("保留现货"), "no spot sale instruction");
+      await tab("research");
+      await tap("[data-res-sub=odds]");
+      check((await text(".ev-focus .hero-value")) === "0% 禁开", "volatility threshold inclusive");
+      await tap("[data-res-sub=library]");
+      await tap('button[data-detail="journal"]');
+      await tap("#more-back");
+      await ensure("#more-glossary");
+    }
+    await tap("#btn-prefs");
+    await tap("#set-theme-btn");
     check((await p.evaluate(() => document.documentElement.dataset.theme)) !== theme, "theme change");
-    await tap("#quick-theme");
+    await tap("#set-theme-btn");
     check((await p.evaluate(() => document.documentElement.dataset.theme)) === theme, "theme restored");
-    await tap("#rep-install-btn");
     await layout("settings");
     await sheetClose();
     if (privateMode) {
       await tab("market");
-      await tap("[data-mkt-sub=trend]");
       await tap("[data-trend-sym=SMH]");
       await tap("#btn-fs-trend");
       await ensure("#fs-chart-stage .ref-cost");
@@ -633,10 +719,9 @@ const testOne = async (browser, width, height, theme, privateMode) => {
         ),
         "plaintext",
       );
-      await tab("more");
     } else await p.waitForFunction(() => wealthCloudSync.getStatus().syncState === "synced");
+    await tab("research");
     for (const file of ["v32-causal-architecture", "qqqm-model"]) {
-      await tap("#research-library summary");
       // The directory must work even while the optional glossary is still downloading.
       let releaseGlossary;
       if (file === "v32-causal-architecture") {
@@ -656,7 +741,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       await p.waitForLoadState("domcontentloaded");
       await tap(".wm-index .wm-done");
       await tap(".wm-back-btn");
-      await ensure("#research-library");
+      await ensure("#more-glossary");
     }
     check(privateMode ? auth === 1 && !guestPosts : !auth && guestPosts > 0, "outbound boundary");
     check(!issues.length, issues.join(";"));
