@@ -22,10 +22,14 @@ CACHE_DIR = COLLECTOR_DIR / ".cache"
 SEED_FRED_DIR = COLLECTOR_DIR / "seed" / "fred"
 
 sys.path.insert(0, str(COLLECTOR_DIR))
-import refresh_v2_public as engine  # noqa: E402
 
 
-def configure_paths() -> None:
+def load_engine():
+    import refresh_v2_public as engine  # noqa: E402
+    return engine
+
+
+def configure_paths(engine=None) -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_fred = CACHE_DIR / "fred"
     cache_fred.mkdir(parents=True, exist_ok=True)
@@ -40,12 +44,13 @@ def configure_paths() -> None:
             dst = cache_fred / src.name
             if not dst.is_file() or dst.stat().st_size == 0:
                 shutil.copy2(src, dst)
-    engine.DATA = CACHE_DIR
-    engine.SNAPSHOT = PUBLIC_DATA_DIR / "snapshot-public.js"
-    engine.ARCHIVED_INDEX = COLLECTOR_DIR / "ndx_full.json"
+    if engine is not None:
+        engine.DATA = CACHE_DIR
+        engine.SNAPSHOT = PUBLIC_DATA_DIR / "snapshot-public.js"
+        engine.ARCHIVED_INDEX = COLLECTOR_DIR / "ndx_full.json"
 
 
-def sanitize_public_snapshot(snapshot_path: Path) -> None:
+def sanitize_public_snapshot(snapshot_path: Path, prefix: str = "window.wealthGuideV2 = ") -> None:
     raw = snapshot_path.read_text(encoding="utf-8")
     idx = raw.find("{")
     end = raw.rfind("}")
@@ -57,10 +62,68 @@ def sanitize_public_snapshot(snapshot_path: Path) -> None:
     data["public_mode"] = True
     data["sanitized_at"] = datetime.now(timezone.utc).isoformat()
     snapshot_path.write_text(
-        engine.PREFIX + json.dumps(data, ensure_ascii=False, allow_nan=False) + ";\n",
+        prefix + json.dumps(data, ensure_ascii=False, allow_nan=False) + ";\n",
         encoding="utf-8",
     )
     snapshot_path.chmod(0o644)
+
+
+def build_split_snapshots(snapshot_path: Path) -> tuple[Path, Path]:
+    """从脱敏全量快照派生冷热分包，显著降低首屏冷启动载荷：
+    - snapshot-core.js：剔除 3.6MB 级日频回测序列（replay/full_replay/extended_replay.series），
+      保留首页、执行、行情与赔率所需的全部核心指标与 71 轮摘要；
+    - snapshot-replay.js：仅包含 40 年日频回测净值序列，由「研究 → 历史回测」按需懒加载。
+    """
+    raw = snapshot_path.read_text(encoding="utf-8")
+    idx = raw.find("{")
+    end = raw.rfind("}")
+    if idx < 0 or end <= idx:
+        raise ValueError("公开快照 JSON 结构无效")
+    full_data = json.loads(raw[idx : end + 1])
+
+    qqq_margin = ((full_data.get("readings") or {}).get("QQQ") or {}).get("margin") or {}
+    ext_replay = qqq_margin.get("extended_replay")
+    full_replay = qqq_margin.get("full_replay")
+    replay_payload = {
+        "updated": full_data.get("updated"),
+        "checked": full_data.get("checked"),
+        "public_mode": True,
+        "extended_replay": ext_replay if isinstance(ext_replay, dict) else None,
+        "full_replay": None if isinstance(ext_replay, dict) and ext_replay.get("series") else full_replay,
+    }
+
+    # 构造核心首屏包（浅复制 + 剥离超重回测序列与超出 1 年日线的冗余日频点）
+    core_data = json.loads(json.dumps(full_data))
+    core_readings = core_data.get("readings") or {}
+    for sym in ("QQQ", "^GSPC"):
+        mkt = core_readings.get(sym)
+        if isinstance(mkt, dict) and isinstance(mkt.get("history"), list) and len(mkt["history"]) > 265:
+            mkt["history"] = mkt["history"][-265:]
+    core_margin = (core_readings.get("QQQ") or {}).get("margin")
+    if isinstance(core_margin, dict):
+        core_margin.pop("replay", None)
+        core_margin.pop("full_replay", None)
+        if isinstance(core_margin.get("extended_replay"), dict):
+            core_margin["extended_replay"] = {
+                "summary": core_margin["extended_replay"].get("summary"),
+                "rounds": core_margin["extended_replay"].get("rounds"),
+                "series_deferred": True,
+            }
+    core_data["split_mode"] = "core"
+
+    core_path = PUBLIC_DATA_DIR / "snapshot-core.js"
+    replay_path = PUBLIC_DATA_DIR / "snapshot-replay.js"
+    core_path.write_text(
+        "window.wealthGuideV2Core = " + json.dumps(core_data, ensure_ascii=False, allow_nan=False) + ";\n",
+        encoding="utf-8",
+    )
+    replay_path.write_text(
+        "window.wealthGuideV2Replay = " + json.dumps(replay_payload, ensure_ascii=False, allow_nan=False) + ";\n",
+        encoding="utf-8",
+    )
+    core_path.chmod(0o644)
+    replay_path.chmod(0o644)
+    return core_path, replay_path
 
 
 def print_health_summary(snapshot_path: Path, ok: bool) -> None:
@@ -100,12 +163,30 @@ def print_health_summary(snapshot_path: Path, ok: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="采集并发布严格脱敏的公开市场快照")
     parser.add_argument("--force", action="store_true", help="忽略冷却期强制重抓估值与历史拟合")
+    parser.add_argument("--split-only", action="store_true", help="仅基于现有 snapshot-public.js 派生冷热分包，不发起网络采集")
     args = parser.parse_args()
 
-    configure_paths()
+    if args.split_only:
+        configure_paths()
+        snap_path = PUBLIC_DATA_DIR / "snapshot-public.js"
+        if not snap_path.is_file():
+            raise FileNotFoundError(f"未找到现有快照: {snap_path}")
+        core_path, replay_path = build_split_snapshots(snap_path)
+        print(
+            f"已派生冷热分包 -> core={core_path.stat().st_size / 1024:.1f} KB, "
+            f"replay={replay_path.stat().st_size / 1024:.1f} KB"
+        )
+        return 0
+    engine = load_engine()
+    configure_paths(engine)
     ok = engine.refresh_locked(force=args.force)
     if engine.SNAPSHOT.is_file():
-        sanitize_public_snapshot(engine.SNAPSHOT)
+        sanitize_public_snapshot(engine.SNAPSHOT, getattr(engine, "PREFIX", "window.wealthGuideV2 = "))
+        core_path, replay_path = build_split_snapshots(engine.SNAPSHOT)
+        print(
+            f"已派生冷热分包 -> core={core_path.stat().st_size / 1024:.1f} KB, "
+            f"replay={replay_path.stat().st_size / 1024:.1f} KB"
+        )
     # 同步历史拟合公开数据（如本次重建有更新）
     generated_analogs = COLLECTOR_DIR / "v2-analogs-data.js"
     if generated_analogs.is_file():

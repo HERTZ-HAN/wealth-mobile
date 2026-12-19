@@ -57,10 +57,10 @@ export function injectMobileBackBar(html, backHref, titleLabel) {
     out = out.replace(/<\/head><body>\s*(<title>[\s\S]*?)(?=<div class="wrap">)/, "$1</head>\n<body>\n");
   }
   out = addChartResize(out);
-  const bar = `<div class="wm-back-bar"><a class="wm-back-btn" href="${backHref}" aria-label="返回更多"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>更多</a><span class="wm-back-title">${titleLabel}</span><button class="wm-contents" type="button" aria-haspopup="dialog">目录</button></div>`;
+  const bar = `<div class="wm-back-bar"><a class="wm-back-btn" href="${backHref}" aria-label="返回研究"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>研究</a><span class="wm-back-title">${titleLabel}</span><button class="wm-contents" type="button" aria-haspopup="dialog">目录</button></div>`;
   const assets = `<link rel="icon" type="image/png" href="${prefix}icons/icon-192.png">
-<link rel="stylesheet" href="${prefix}css/reader.css?v=20261219-v4.0.1">
-<script src="${prefix}js/reader.js?v=20261219-v4.0.1"></script>`;
+<link rel="stylesheet" href="${prefix}css/reader.css?v=20261219-v4.1.0">
+<script src="${prefix}js/reader.js?v=20261219-v4.1.0"></script>`;
   return out.replace(/<\/head>/i, `${assets}\n</head>`)
     .replace(/<body([^>]*)>/i, `<body$1 data-reader="${kind}">\n${bar}`);
 }

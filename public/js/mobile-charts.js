@@ -55,11 +55,23 @@
     return ticks;
   }
 
+  function deferIfUnmeasured(stage, fn, retries = 4) {
+    if (!stage) return true;
+    if (stage.clientWidth >= 80 && stage.clientHeight >= 60) return false;
+    if (retries > 0 && stage.isConnected) {
+      requestAnimationFrame(() => {
+        if (stage.isConnected && !deferIfUnmeasured(stage, fn, retries - 1)) fn();
+      });
+    }
+    return true;
+  }
+
   function layout(stage, domainX, values, { band = false, log = false, right = 43, format = compactNumber } = {}) {
-    const W = Math.max(1, stage.clientWidth);
-    const H = Math.max(1, stage.clientHeight);
-    const left = 5, top = 11, end = W - right, bottom = H - (band ? 38 : 26);
-    const width = end - left, height = bottom - top;
+    if (!stage || stage.clientWidth < 80 || stage.clientHeight < 60) return null;
+    const W = stage.clientWidth;
+    const H = stage.clientHeight;
+    const left = 5, top = 11, end = Math.max(left + 20, W - right), bottom = Math.max(top + 20, H - (band ? 38 : 26));
+    const width = Math.max(1, end - left), height = Math.max(1, bottom - top);
     const t = log ? v => Math.log10(Math.max(1, v)) : v => v;
     const ys = values.filter(finite).map(t);
     const low = Math.min(...ys), high = Math.max(...ys), pad = Math.max(.01, (high - low) * .073);
@@ -204,6 +216,7 @@
     const smh = opts.symbol === "SMH";
     const rows = (rawRows || []).filter(row => finite(row?.price));
     if (rows.length < 2) return empty(stage, hud);
+    if (deferIfUnmeasured(stage, () => renderTrendChart(stage, hud, rawRows, opts))) return;
     const refs = [];
     if (smh && finite(opts.sell1) && opts.sell1 > 0) refs.push(["sell", "卖点 1", opts.sell1, "danger"]);
     if (smh && opts.showCost && finite(opts.avgCost) && opts.avgCost > 0) refs.push(["cost", "成本", opts.avgCost, "gold"]);
@@ -211,6 +224,7 @@
     const unit = opts.symbol === "^GSPC" ? "" : "$";
     const values = rows.flatMap(r => [r.price, r.ma200, r.ma20]).concat(refs.map(r => r[2]));
     const plot = layout(stage, [0, n - 1], values, { band: true, right: unit ? 36 : 43 });
+    if (!plot) return;
     const { grid, x, y, left, end, bottom, series, dates } = plot;
     const id = stage.id + "-area";
     const close = series(rows, r => r.price);
@@ -254,15 +268,17 @@
   function renderBacktestChart(stage, hud, data, opts = {}) {
     if (!stage) return;
     if (data?.length < 2 || !data?.[0]?.[1] || !data[0][2]) return empty(stage, hud);
+    if (deferIfUnmeasured(stage, () => renderBacktestChart(stage, hud, data, opts))) return;
     const rows = data.map(([date, financing, underlying, state]) => ({
       date, v2: financing / data[0][1] * 100, base: underlying / data[0][2] * 100, state,
     }));
     const values = rows.flatMap(r => [r.v2, r.base]).filter(v => v > 0);
     const log = Math.max(...values) / Math.max(1, Math.min(...values)) > 6;
     const plot = layout(stage, [0, rows.length - 1], values, { log, right: 46 });
+    if (!plot) return;
     const { grid, series, dates, top, height } = plot;
     const periods = stateBands(plot, rows, r => r.state !== "flat", (on, a, b) =>
-      on ? `<rect x="${a}" y="${top}" width="${b - a}" height="${height}" fill="var(--ok)" opacity=".075"/>` : "");
+      on && b > a ? `<rect x="${px(a)}" y="${px(top)}" width="${px(Math.max(0, b - a))}" height="${px(Math.max(0, height))}" fill="var(--ok)" opacity=".075"/>` : "");
     const svg = periods + grid + path(series(rows, r => r.base), "#94a3b8", 1.5)
       + path(series(rows, r => r.v2), primary, 1.65) + dates(rows);
     mount(stage, hud, opts, plot, {
@@ -279,10 +295,12 @@
     if (!stage) return;
     const analog = data?.analogs?.[index] || data?.analogs?.[0];
     if (!analog || !data.past_offsets?.length || !data.fwd_offsets?.length) return empty(stage, hud);
+    if (deferIfUnmeasured(stage, () => renderAnalogsChart(stage, hud, data, index, opts))) return;
     const { past_offsets: past, fwd_offsets: fwd, current_past: cur, envelope: env = {}, summary = {} } = data;
     const { p25 = [], p50 = [], p75 = [] } = env;
     const values = [-10, 10, ...cur, ...analog.past, ...analog.fwd, ...p25, ...p50, ...p75];
     const plot = layout(stage, [past[0], fwd.at(-1)], values, { format: v => fmt(v, 0) + "%" });
+    if (!plot) return;
     const { x, y, grid, series, labels, left, end, top, bottom } = plot;
     const trace = (offsets, arr) => series(offsets, (_, i) => arr[i], d => d);
     const band = fwd.map((d, i) => [d, p25[i], p75[i]]).filter(row => row.every(finite));
@@ -307,7 +325,7 @@
       read(i) {
         const [d, v, historical, median] = samples[i];
         if (!d) return pair(`<span>对比 <b>${esc(analog.short_label || analog.title)}</b></span><span>${esc(analog.end_date)}</span>`,
-          `<span>+120 日中位 <b>${signed(summary.median_120)}</b></span><span>胜率 <b>${fmt(summary.win_rate_120, 1)}%</b></span>`);
+          `<span>+120 日中位 <b>${signed(summary.median_120)}</b></span><span>样例正比 <b>${fmt(summary.win_rate_120, 0)}%</b></span>`);
         return pair(`<span>${offsetLabel(d)}</span><b>${d > 0 ? "历史中位" : "当前"} ${signed(d > 0 ? median : v)}</b>`,
           `<span>${esc(analog.short_label || analog.end_date)}</span><span>相似期 <b>${signed(historical)}</b></span>`);
       },
@@ -319,12 +337,15 @@
     if (!stage) return;
     const curve = model?.curve;
     if (!curve?.length) return empty(stage, hud);
+    if (deferIfUnmeasured(stage, () => renderKellyChart(stage, hud, model, opts))) return;
     const base = curve[0].g, max = curve.at(-1).marginPct;
     const plot = layout(stage, [0, max], [-2, 10, ...curve.map(p => p.g)], { format: v => fmt(v, 0) + "%" });
+    if (!plot) return;
     const { x, y, grid, series, labels, left, end, top, height, bottom } = plot;
     const safe = clamp(model.safeCapPct, 0, max);
     const half = model.halfKellyMarginPct;
-    const highlight = `<rect x="${left}" y="${top}" width="${x(safe)-left}" height="${height}" fill="var(--ok)" opacity=".085" rx="5"/>`;
+    const safeW = Math.max(0, x(safe) - left);
+    const highlight = safeW > 0 ? `<rect x="${px(left)}" y="${px(top)}" width="${px(safeW)}" height="${px(Math.max(0, height))}" fill="var(--ok)" opacity=".085" rx="5"/>` : "";
     const markers = curve.filter(p => [0,35,65,75].includes(p.marginPct))
       .map(p => dot(x(p.marginPct), y(p.g), p.g >= base ? "var(--ok)" : "var(--danger)")).join("");
     const svg = highlight + grid + line(left, y(0), end, y(0), "var(--warn)", .9)
@@ -346,10 +367,12 @@
   function renderWaterfallChart(stage, hud, rows, mean, opts = {}) {
     if (!stage) return;
     if (!rows?.length) return empty(stage, hud);
+    if (deferIfUnmeasured(stage, () => renderWaterfallChart(stage, hud, rows, mean, opts))) return;
     const plot = layout(stage, [0, rows.length], [0, ...rows.map(r => r.excess)], { format: v => fmt(v, 0) + "pp" });
+    if (!plot) return;
     const { x, y, grid, left, end, top, height, W, H, width } = plot;
     const tail = rows.findIndex(r => r.isTopTail);
-    const barWidth = width / rows.length * .75;
+    const barWidth = Math.max(1, width / rows.length * .75);
     const zero = y(0);
     const bars = rows.map((r, i) => {
       const pos = y(r.excess);
@@ -357,7 +380,8 @@
       return `<rect class="wf-bar" x="${px(x(i + .5) - barWidth / 2)}" width="${px(barWidth)}" y="${px(Math.min(zero, pos))}"
         height="${px(Math.max(.8, Math.abs(zero - pos)))}" rx="1" fill="var(--${color})"/>`;
     }).join("");
-    const svg = grid + (tail < 0 ? "" : `<rect x="${x(tail)}" y="${top}" width="${end - x(tail)}" height="${height}" fill="var(--warn)" opacity=".07"/>`)
+    const tailW = tail < 0 ? 0 : Math.max(0, end - x(tail));
+    const svg = grid + (tailW > 0 ? `<rect x="${px(x(tail))}" y="${px(top)}" width="${px(tailW)}" height="${px(Math.max(0, height))}" fill="var(--warn)" opacity=".07"/>` : "")
       + line(left, zero, end, zero, "var(--line-strong)") + bars
       + (finite(mean) ? line(left, y(mean), end, y(mean), muted, .95, 'stroke-dasharray="3 3"') : "")
       + text(left, H - 5, "最低超额", "start") + text((W - 36) / 2, H - 5, "均值 " + signed(mean, "pp"))
@@ -375,16 +399,19 @@
   function renderRecoveryChart(stage, hud, data, selected, opts = {}) {
     if (!stage) return;
     if (!data?.episodes?.length || !data.path_offsets?.length) return empty(stage, hud);
+    if (deferIfUnmeasured(stage, () => renderRecoveryChart(stage, hud, data, selected, opts))) return;
     const { episodes, path_offsets: offsets, median_path: median = [] } = data;
     const active = episodes.find(e => e.key === selected) || episodes.at(-1);
     const values = [0, ...median, ...episodes.flatMap(e => e.dd_path)];
     const plot = layout(stage, [0, offsets.at(-1)], values, { format: v => fmt(v, 0) + "%" });
+    if (!plot) return;
     const { y, grid, labels, series, left, end, top } = plot;
     const trace = ys => series(offsets, (_, i) => ys[i], d => d);
     const palette = { ok: primary, warn: "var(--warn)", danger: "var(--danger)" };
     const other = episodes.filter(e => e !== active).map(e =>
       path(trace(e.dd_path), palette[e.tone] || muted, 1.2, 'stroke-opacity=".24"')).join("");
-    const svg = grid + `<rect x="${left}" y="${top}" width="${end-left}" height="${y(0)-top}" fill="var(--ok)" opacity=".08"/>`
+    const recovW = Math.max(0, end - left), recovH = Math.max(0, y(0) - top);
+    const svg = grid + (recovW > 0 && recovH > 0 ? `<rect x="${px(left)}" y="${px(top)}" width="${px(recovW)}" height="${px(recovH)}" fill="var(--ok)" opacity=".08"/>` : "")
       + line(left, y(0), end, y(0), "var(--ok)", 1, 'opacity=".55"')
       + other + path(trace(median), muted, 1.4, 'stroke-dasharray="4 4"')
       + path(trace(active.dd_path), palette[active.tone] || primary, 2.4)

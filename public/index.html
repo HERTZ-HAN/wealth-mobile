@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>财富研究 · 移动决策工作台</title>
-<meta name="description" content="专为手机打造的投资决策工作台：国内人民币纳指 ETF 建仓、胜率×赔率 EV 雷达、两融 V3.2、半导体 SMH 与一键横屏全屏看图。">
+<meta name="description" content="结论先行的手机端投资纪律决策工作台：本周决策与折叠证据链、纳指建仓/两融V3.2/半导体SMH执行、纯净行情全屏看图与量化研究库。">
 
 <!-- 苹果 iOS & 华为 HarmonyOS / Android PWA 全屏应用配置 -->
 <meta name="theme-color" content="#f5f5f7">
@@ -27,30 +27,42 @@
   } catch {}
 })();
 </script>
-<link rel="stylesheet" href="./css/mobile-v2.css?v=20261219-v4.0.1">
-<script src="./js/vault-core.js?v=20261219-v4.0.1" defer></script>
-<script src="./js/cloud-sync.js?v=20261219-v4.0.1" defer></script>
-<script src="./js/mobile-charts.js?v=20261219-v4.0.1" defer></script>
-<script src="./js/mobile-app-v2.js?v=20261219-v4.0.1" defer></script>
+<link rel="stylesheet" href="./css/mobile-v2.css?v=20261219-v4.1.0">
+<script src="./js/vault-core.js?v=20261219-v4.1.0" defer></script>
+<script src="./js/cloud-sync.js?v=20261219-v4.1.0" defer></script>
+<script src="./js/mobile-charts.js?v=20261219-v4.1.0" defer></script>
+<script src="./js/mobile-app-v2.js?v=20261219-v4.1.0" defer></script>
 </head>
 <body>
 
 <header class="appbar">
   <div class="appbar-inner">
-    <button type="button" class="back-btn" id="more-back" aria-label="返回更多" hidden>
+    <button type="button" class="back-btn" id="more-back" aria-label="返回上一级" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
     </button>
     <div class="appbar-left">
       <h1 id="appbar-title">今日</h1>
-      <span class="appbar-sub"><i id="appbar-dot" aria-hidden="true"></i><span id="appbar-sub-text">更新中</span></span>
+      <button type="button" class="appbar-sub" id="btn-refresh-bar" aria-label="查看数据时间并刷新">
+        <i id="appbar-dot" aria-hidden="true"></i>
+        <span id="appbar-sub-text">更新中</span>
+      </button>
     </div>
-    <button type="button" class="lock-btn" id="btn-lock" aria-label="解锁个人完整版" aria-haspopup="dialog">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="5" y="10" width="14" height="11" rx="3"/>
-        <path class="shackle" d="M8 10V7a4 4 0 0 1 8 0v3"/>
-        <path d="M12 14.5v2"/>
-      </svg>
-    </button>
+    <div class="appbar-actions">
+      <button type="button" class="prefs-btn" id="btn-prefs" aria-label="外观、更新与偏好设置" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7h9m4 0h3M4 17h3m4 0h9"/>
+          <circle cx="15" cy="7" r="2.2"/>
+          <circle cx="9" cy="17" r="2.2"/>
+        </svg>
+      </button>
+      <button type="button" class="lock-btn" id="btn-lock" aria-label="解锁个人完整版" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="10" width="14" height="11" rx="3"/>
+          <path class="shackle" d="M8 10V7a4 4 0 0 1 8 0v3"/>
+          <path d="M12 14.5v2"/>
+        </svg>
+      </button>
+    </div>
   </div>
 </header>
 <main class="app-main">
@@ -58,26 +70,22 @@
 </main>
 
 <nav class="tabbar" aria-label="主导航">
-  <div class="tabbar-inner">
+  <div class="tabbar-inner" style="--items:4;">
     <button type="button" class="tab-btn is-active" data-tab="today" aria-current="page">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M3 5.8A2.8 2.8 0 0 1 5.8 3h12.4A2.8 2.8 0 0 1 21 5.8v12.4a2.8 2.8 0 0 1-2.8 2.8H5.8A2.8 2.8 0 0 1 3 18.2Z"/><path class="cut" d="M7 8h10M7 12h6m-6 4h4"/></svg>
       <span>今日</span>
     </button>
-    <button type="button" class="tab-btn" data-tab="entry">
+    <button type="button" class="tab-btn" data-tab="exec">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7 16 2.8A2 2 0 0 1 18.5 5v2"/><rect class="solid" x="2.5" y="6.5" width="19" height="14" rx="3.6"/><path class="cut" d="M21 11h-4.5a2.5 2.5 0 1 0 0 5H21"/></svg>
-      <span>建仓</span>
-    </button>
-    <button type="button" class="tab-btn" data-tab="odds">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M10.4 3A9 9 0 1 0 21 13.6H12a1.6 1.6 0 0 1-1.6-1.6Z"/><path d="M14 2.5v7.6h7.6A8.8 8.8 0 0 0 14 2.5Z"/></svg>
-      <span>赔率</span>
+      <span>执行</span>
     </button>
     <button type="button" class="tab-btn" data-tab="market">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 16.5 8 10l4 4 8-9m-6 0h6v6" stroke-width="2.2"/><path class="solid" d="M3 20h18"/></svg>
       <span>行情</span>
     </button>
-    <button type="button" class="tab-btn" data-tab="more">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle class="solid" cx="12" cy="12" r="9.5"/><path class="cut" d="M7.7 12h.1m4.15 0h.1m4.15 0h.1" stroke-width="2.6"/></svg>
-      <span>更多</span>
+    <button type="button" class="tab-btn" data-tab="research">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M10.4 3A9 9 0 1 0 21 13.6H12a1.6 1.6 0 0 1-1.6-1.6Z"/><path d="M14 2.5v7.6h7.6A8.8 8.8 0 0 0 14 2.5Z"/></svg>
+      <span>研究</span>
     </button>
   </div>
 </nav>
@@ -100,7 +108,7 @@
   </div>
 </div>
 
-<!-- 通用底部抽屉（密码解锁 / 建仓打卡 / 白话小课堂 / 微信分享 / 持仓调整 / 外观设置） -->
+<!-- 通用底部抽屉（密码解锁 / 建仓打卡 / 证据详情 / 白话小课堂 / 微信分享 / 持仓调整 / 偏好与刷新） -->
 <div class="sheet-backdrop" id="sheet-backdrop" aria-hidden="true" inert>
   <div class="sheet" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
     <div class="sheet-handle" aria-hidden="true"></div>
