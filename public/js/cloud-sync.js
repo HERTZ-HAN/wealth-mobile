@@ -12,7 +12,7 @@
  */
 (() => {
   // 部署 Cloudflare Worker 后回填真实地址（如 "https://wealth-mobile-sync.xxx.workers.dev"）
-  const SYNC_API_BASE = "";
+  const SYNC_API_BASE = "https://wealth-mobile-sync.hertz-wealth.workers.dev";
 
   const GUEST_STORE_KEY = "wm_guest_qqqm_books.v1";
   const DEVICE_CRED_KEY = "wm_sync_device_cred.v1";

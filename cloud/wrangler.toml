@@ -16,4 +16,4 @@ ALLOWED_ORIGINS = "https://hertz-han.github.io"
 [[d1_databases]]
 binding = "DB"
 database_name = "wealth-mobile-ledgers"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "ce4ba2a2-f91d-4c96-8405-5651a8e436d7"
