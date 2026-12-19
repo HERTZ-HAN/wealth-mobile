@@ -110,11 +110,17 @@ const testOne = async (browser, width, height, theme, privateMode) => {
   p.on("response", (r) => {
     if (r.status() >= 400) issues.push("http " + r.status() + " " + new URL(r.url()).pathname.split("/").at(-1));
   });
+  let holdGlossary, glossaryPaused = false;
   await ctx.route("**/*", async (r) => {
     const request = r.request(),
       url = new URL(request.url()),
       path = url.pathname;
     if (url.origin === new URL(base).origin) {
+      if (path === "/js/vendor/v2-glossary.js" && holdGlossary) {
+        glossaryPaused = true;
+        await holdGlossary;
+        glossaryPaused = false;
+      }
       if (path === "/data/vault.enc.json") return r.fulfill({ json: envelope });
       const file = path === "/" ? "index.html" : path.slice(1);
       if (!/^[a-zA-Z0-9_/-]+\.[a-z0-9]+$/.test(file)) return r.fulfill({ status: 404 });
@@ -631,10 +637,23 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     } else await p.waitForFunction(() => wealthCloudSync.getStatus().syncState === "synced");
     for (const file of ["v32-causal-architecture", "qqqm-model"]) {
       await tap("#research-library summary");
-      await tap('a[href$="' + file + '.html"]');
-      await ensure(".wm-contents");
-      await layout(file);
-      await tap(".wm-contents");
+      // The directory must work even while the optional glossary is still downloading.
+      let releaseGlossary;
+      if (file === "v32-causal-architecture") {
+        holdGlossary = new Promise((resolve) => { releaseGlossary = resolve; });
+      }
+      try {
+        await tap('a[href$="' + file + '.html"]');
+        await ensure(".wm-contents");
+        await layout(file);
+        await tap(".wm-contents");
+        await ensure(".wm-index[open]");
+        if (holdGlossary) check(glossaryPaused, "glossary request not held");
+      } finally {
+        releaseGlossary?.();
+        holdGlossary = null;
+      }
+      await p.waitForLoadState("domcontentloaded");
       await tap(".wm-index .wm-done");
       await tap(".wm-back-btn");
       await ensure("#research-library");

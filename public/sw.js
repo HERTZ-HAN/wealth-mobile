@@ -1,9 +1,9 @@
 "use strict";
 
-const CACHE_NAME = "wealth-mobile-v40-shell-20261219";
-const DATA_CACHE = "wealth-mobile-v40-data-20261219";
+const CACHE_NAME = "wealth-mobile-v401-shell-20261219";
+const DATA_CACHE = "wealth-mobile-v401-data-20261219";
 const ROOT = new URL("./", self.location.href);
-const VERSION = "20261219-v4.0";
+const VERSION = "20261219-v4.0.1";
 const SHELL_ASSETS = [
   "index.html", "manifest.webmanifest",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",

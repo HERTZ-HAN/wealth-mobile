@@ -71,10 +71,15 @@
       else if (a.href !== location.href.split("#")[0]) other.push([href, label]);
     });
     if (calc) {
-      content.append(button("检索模块", "wm-search", () => {
+      const search = button("检索模块", "wm-search", () => {
         menu.close();
         get(".v2-cmd-trigger")?.click();
-      }));
+      });
+      search.hidden = !get(".v2-cmd-trigger");
+      content.append(search);
+      document.addEventListener("DOMContentLoaded", () => {
+        search.hidden = !get(".v2-cmd-trigger");
+      }, { once: true });
       const updateTitle = () => {
         const active = get(".tabs [aria-current=page]");
         if (active) get(".wm-back-title").textContent = "两融 · " + active.textContent.trim();
@@ -196,10 +201,32 @@
     }
   }
 
+  // The parser can paint the bar before the article or deferred glossary has arrived.
+  const queueContents = event => {
+    const trigger = event.target.closest?.(".wm-contents");
+    if (!trigger) return;
+    trigger.setAttribute("aria-busy", "true");
+    trigger.textContent = "载入中";
+  };
+  function prepareContents() {
+    document.removeEventListener("click", queueContents);
+    navigation(document.body.dataset.reader === "calculator");
+    const pending = get('.wm-contents[aria-busy="true"]');
+    if (pending) {
+      pending.removeAttribute("aria-busy");
+      pending.textContent = "目录";
+      pending.click();
+    }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("click", queueContents);
+    document.addEventListener("readystatechange", prepareContents, { once: true });
+  } else {
+    prepareContents();
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
-    const calc = document.body.dataset.reader === "calculator";
     syncTheme();
-    navigation(calc);
     charts();
     for (const t of document.querySelectorAll("table")) {
       if (t.closest(".wm-table-scroll")) continue;

@@ -2347,7 +2347,7 @@
           ${menuRow("lock", meta.unlocked ? "管理账户与锁定" : "解锁个人完整版", 'id="rep-vault-btn"')}
         </div>
       </section>
-      <small class="version-label">财富研究 · 4.0</small>
+      <small class="version-label">财富研究 · 4.0.1</small>
     </div>`;
   }
 
