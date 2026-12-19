@@ -20,6 +20,8 @@ const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
 const TEXT_EXTS = new Set([".html", ".js", ".css", ".json", ".webmanifest", ".svg", ".txt"]);
 
 const RULES = [
+  { id: "NO_HOLDING_COMMENTS", regex: /(?:个人持仓|持仓黑卡|持仓成本)[^\n]{0,36}\$\d{3,}(?:[kK]|\s*\/)/, desc: "公开脚本不得在注释中携带持仓数字" },
+  { id: "NO_CREDENTIAL_LITERALS", regex: /\b(?:api[_-]?key|app[_-]?secret|admin[_-]?password|access[_-]?token|password)\s*[:=]\s*["'][^"'$\s]{6,}["']/i, desc: "公开文件不得包含硬编码凭据" },
   { id: "NO_HUAXI", regex: /华西|\bhuaxi\b/i, desc: "禁止包含个人券商（华西）信息" },
   { id: "NO_LOCAL_PORTS", regex: /127\.0\.0\.1:8765|localhost:18766/i, desc: "禁止包含本机资产/提醒端口" },
   { id: "NO_HOME_PATH", regex: /\/Users\/hertz/i, desc: "禁止包含本机用户名与绝对路径" },
@@ -95,7 +97,7 @@ function main() {
           rel,
           line,
           rule: rule.id,
-          detail: `${rule.desc}（命中: ${match[0].slice(0, 60)}）`,
+          detail: rule.desc,
         });
       }
     }

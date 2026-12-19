@@ -50,7 +50,8 @@
   let _lastActivityAt = Date.now();
   let _hiddenAt = 0;
   let _autoLockMinutes = readAutoLockPref();
-  let _persistTimer = null;
+  let _saveEpoch = 0;
+  let _unlockEpoch = 0;
   let _persistQueue = Promise.resolve();
   let _dirtyDeviceSync = false;
 
@@ -169,6 +170,7 @@
   }
 
   async function encryptPayloadWithSessionKey(payloadObj, key, saltB64, iterations) {
+    const updatedAt = payloadObj.updatedAt || new Date().toISOString();
     const iv = window.crypto.getRandomValues(new Uint8Array(12));
     const encoded = new TextEncoder().encode(JSON.stringify(normalizePayload(payloadObj)));
     const cipherBuf = await window.crypto.subtle.encrypt(
@@ -185,7 +187,7 @@
       salt: saltB64,
       iv: bytesToBase64(iv),
       ciphertext: bytesToBase64(new Uint8Array(cipherBuf)),
-      updatedAt: payloadObj.updatedAt || new Date().toISOString(),
+      updatedAt,
     };
   }
 
@@ -231,11 +233,9 @@
       if (res.ok) {
         const json = await res.json();
         _remoteEnvelope = json && (json.format === VAULT_FORMAT || json.format === VAULT_FORMAT_V2) ? json : null;
-      } else {
-        _remoteEnvelope = null;
       }
     } catch {
-      _remoteEnvelope = null;
+      // Keep the last valid encrypted envelope during transient connection failures.
     } finally {
       _remoteLoaded = true;
     }
@@ -271,31 +271,26 @@
 
   function scheduleDeviceReEncrypt() {
     if (!_unlocked || !_sessionKey || !_payload) return;
-    clearTimeout(_persistTimer);
-    _persistTimer = setTimeout(() => {
-      if (!_unlocked || !_sessionKey || !_payload) return;
-      const snapshotPayload = JSON.parse(JSON.stringify(_payload));
-      const key = _sessionKey;
-      const saltB64 = _sessionSaltB64;
-      const iters = _sessionIterations;
-      const slotId = _sessionSlotId;
-      _persistQueue = _persistQueue.then(async () => {
-        try {
-          const env = await encryptPayloadWithSessionKey(snapshotPayload, key, saltB64, iters);
-          if (writeDeviceEnvelope(env, slotId)) {
-            _dirtyDeviceSync = true;
-            window.dispatchEvent(new CustomEvent("wealth-vault-saved", {
-              detail: { updatedAt: env.updatedAt },
-            }));
-          }
-        } catch {}
-      });
-    }, 180);
+    // Begin encryption now so an immediate lock cannot cancel the last edit.
+    const epoch = _saveEpoch;
+    const slotId = _sessionSlotId;
+    const encrypted = encryptPayloadWithSessionKey(_payload, _sessionKey, _sessionSaltB64, _sessionIterations)
+      .catch(() => null);
+    _persistQueue = _persistQueue.then(async () => {
+      const env = await encrypted;
+      if (epoch !== _saveEpoch) return;
+      if (!env || !writeDeviceEnvelope(env, slotId)) {
+        window.dispatchEvent(new CustomEvent("wealth-vault-save-error"));
+        return;
+      }
+      if (!_unlocked || slotId !== _sessionSlotId) return;
+      _dirtyDeviceSync = true;
+      window.dispatchEvent(new CustomEvent("wealth-vault-saved", { detail: { updatedAt: env.updatedAt } }));
+    });
   }
 
-  // 安全销毁所有内存明文与会话密钥，瞬时切回透明版
   function lock(reason = "manual") {
-    clearTimeout(_persistTimer);
+    _unlockEpoch += 1;
     _unlocked = false;
     _sessionKey = null;
     _sessionSaltB64 = null;
@@ -318,6 +313,8 @@
       throw new Error("请输入密码");
     }
 
+    const attempt = ++_unlockEpoch;
+    await _persistQueue;
     const remoteEnv = await fetchRemoteEnvelope(true);
     const hasRemote = isEnvelopeConfigured(remoteEnv);
     const isRemoteV2 = hasRemote && remoteEnv.format === VAULT_FORMAT_V2;
@@ -394,6 +391,7 @@
       }
     }
 
+    if (attempt !== _unlockEpoch) throw new Error("解锁已取消");
     _failedAttempts = 0;
     _lockoutUntil = 0;
     _unlocked = true;
@@ -501,9 +499,16 @@
     if (!_unlocked || !_payload) {
       throw new Error("请先解锁个人保险箱后再修改主密码");
     }
-    _payload.updatedAt = new Date().toISOString();
-    const { envelope, key, saltB64, iterations } = await encryptPayloadWithNewPassword(_payload, newPassword);
-    writeDeviceEnvelope(envelope, _sessionSlotId);
+    const oldKey = _sessionKey, slot = _sessionSlotId, current = _payload;
+    const pending = _persistQueue;
+    const updatedAt = new Date().toISOString();
+    const { envelope, key, saltB64, iterations } = await encryptPayloadWithNewPassword({ ...current, updatedAt }, newPassword);
+    await pending;
+    if (!_unlocked || _sessionKey !== oldKey || _sessionSlotId !== slot || _payload !== current || pending !== _persistQueue) {
+      throw new Error("账户或数据已改变，未修改密码");
+    }
+    if (!writeDeviceEnvelope(envelope, slot)) throw new Error("本机存储不可用，未修改密码");
+    _payload.updatedAt = updatedAt;
     _sessionKey = key;
     _sessionSaltB64 = saltB64;
     _sessionIterations = iterations;
@@ -516,6 +521,7 @@
    * 清除本机密文覆盖层（回退到云端 vault.enc.json）
    */
   function clearDeviceOverride() {
+    _saveEpoch += 1;
     try { localStorage.removeItem(getDeviceKeyForSlot(_sessionSlotId)); } catch {}
     if (_unlocked) lock("clear-device");
     else emitVaultChanged("clear-device");
@@ -625,10 +631,8 @@
 
   // 页面卸载时清理闭包敏感对象
   window.addEventListener("pagehide", () => {
-    if (_unlocked) {
-      _sessionKey = null;
-      _payload = null;
-    }
+    if (_unlocked) lock("pagehide");
+    else _unlockEpoch += 1;
   });
 
   // 预加载远端密文状态元信息（只拉取密文壳，未输入密码无法解密）
@@ -636,6 +640,7 @@
 
   window.wealthVault = Object.freeze({
     isUnlocked: () => _unlocked,
+    cancelUnlock: () => { _unlockEpoch += 1; },
     getStatus,
     getItem,
     setItem,

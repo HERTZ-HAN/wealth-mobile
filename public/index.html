@@ -7,7 +7,7 @@
 <meta name="description" content="专为手机打造的投资决策工作台：国内人民币纳指 ETF 建仓、胜率×赔率 EV 雷达、两融 V3.2、半导体 SMH 与一键横屏全屏看图。">
 
 <!-- 苹果 iOS & 华为 HarmonyOS / Android PWA 全屏应用配置 -->
-<meta name="theme-color" content="#0c5f63">
+<meta name="theme-color" content="#f5f5f7">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="财富研究">
@@ -17,112 +17,80 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
 
-<!-- 极速单文件移动原生样式 -->
-<link rel="stylesheet" href="./css/mobile-v2.css?v=20261219-v3.8">
-
-<!-- 端到端 AES-256-GCM 加密保险箱 -> 免注册轻云端同步 -> 矢量图与横屏引擎 -> V3 主应用 -->
-<script src="./js/vault-core.js?v=20261219-v3.8" defer></script>
-<script src="./js/cloud-sync.js?v=20261219-v3.8" defer></script>
-<script src="./js/mobile-charts.js?v=20261219-v3.8" defer></script>
-<script src="./js/mobile-app-v2.js?v=20261219-v3.8" defer></script>
+<script>
+(() => {
+  try {
+    const pref = localStorage.getItem("wealth-guide-theme.v1");
+    const dark = pref === "dark" || (!pref && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    document.querySelector('meta[name="theme-color"]').content = dark ? "#000000" : "#f5f5f7";
+  } catch {}
+})();
+</script>
+<link rel="stylesheet" href="./css/mobile-v2.css?v=20261219-v4.0">
+<script src="./js/vault-core.js?v=20261219-v4.0" defer></script>
+<script src="./js/cloud-sync.js?v=20261219-v4.0" defer></script>
+<script src="./js/mobile-charts.js?v=20261219-v4.0" defer></script>
+<script src="./js/mobile-app-v2.js?v=20261219-v4.0" defer></script>
 </head>
 <body>
 
-<!-- 极简单行顶部导航（仅保留标题 + 低调小锁 + 设置） -->
-<header class="appbar" role="banner">
+<header class="appbar">
   <div class="appbar-inner">
+    <button type="button" class="back-btn" id="more-back" aria-label="返回更多" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+    </button>
     <div class="appbar-left">
-      <span class="brand-seal" aria-hidden="true">研</span>
-      <div class="appbar-title-group">
-        <span class="appbar-title" id="appbar-title">今日决策</span>
-        <span class="appbar-sub">
-          <i class="live-dot" id="appbar-dot" aria-hidden="true"></i>
-          <span id="appbar-sub-text">正在加载行情…</span>
-        </span>
-      </div>
+      <h1 id="appbar-title">今日</h1>
+      <span class="appbar-sub"><i id="appbar-dot" aria-hidden="true"></i><span id="appbar-sub-text">更新中</span></span>
     </div>
-    <div class="appbar-right">
-      <button type="button" class="lock-btn" id="btn-lock" title="输入密码查看完整版" aria-label="切换完整版">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-        </svg>
-        <span id="btn-lock-text"></span>
-      </button>
-      <button type="button" class="icon-btn" id="btn-settings" title="外观与添加到桌面" aria-label="设置与安装">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="1.5"></circle>
-          <circle cx="19" cy="12" r="1.5"></circle>
-          <circle cx="5" cy="12" r="1.5"></circle>
-        </svg>
-      </button>
-    </div>
+    <button type="button" class="lock-btn" id="btn-lock" aria-label="解锁个人完整版" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="5" y="10" width="14" height="11" rx="3"/>
+        <path class="shackle" d="M8 10V7a4 4 0 0 1 8 0v3"/>
+        <path d="M12 14.5v2"/>
+      </svg>
+    </button>
   </div>
 </header>
-
 <main class="app-main">
-  <div class="wechat-banner" id="wechat-banner" hidden>
-    当前在微信内打开，可点右上角 <strong>⋯</strong> 选择「<strong>在浏览器打开</strong>」后添加到手机桌面全屏使用。
-  </div>
   <div id="app-content"></div>
 </main>
 
-<!-- 底部 5 槽原生 Tab 导航（今日 / 建仓 / 赔率 / 行情 / 更多） -->
 <nav class="tabbar" aria-label="主导航">
-  <div class="tabbar-inner tabbar-5">
+  <div class="tabbar-inner">
     <button type="button" class="tab-btn is-active" data-tab="today" aria-current="page">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
-        <path d="M2 17l10 5 10-5"></path>
-        <path d="M2 12l10 5 10-5"></path>
-      </svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M3 5.8A2.8 2.8 0 0 1 5.8 3h12.4A2.8 2.8 0 0 1 21 5.8v12.4a2.8 2.8 0 0 1-2.8 2.8H5.8A2.8 2.8 0 0 1 3 18.2Z"/><path class="cut" d="M7 8h10M7 12h6m-6 4h4"/></svg>
       <span>今日</span>
     </button>
     <button type="button" class="tab-btn" data-tab="entry">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="3" y="5" width="18" height="14" rx="2"></rect>
-        <path d="M3 10h18"></path>
-        <path d="M8 15h3"></path>
-      </svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7 16 2.8A2 2 0 0 1 18.5 5v2"/><rect class="solid" x="2.5" y="6.5" width="19" height="14" rx="3.6"/><path class="cut" d="M21 11h-4.5a2.5 2.5 0 1 0 0 5H21"/></svg>
       <span>建仓</span>
     </button>
     <button type="button" class="tab-btn" data-tab="odds">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 3v18"></path>
-        <path d="M5 8h14"></path>
-        <path d="M5 8l-2 6a3 3 0 0 0 6 0L7 8"></path>
-        <path d="M17 8l-2 6a3 3 0 0 0 6 0l-2-6"></path>
-      </svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M10.4 3A9 9 0 1 0 21 13.6H12a1.6 1.6 0 0 1-1.6-1.6Z"/><path d="M14 2.5v7.6h7.6A8.8 8.8 0 0 0 14 2.5Z"/></svg>
       <span>赔率</span>
     </button>
     <button type="button" class="tab-btn" data-tab="market">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline>
-        <polyline points="16 7 22 7 22 13"></polyline>
-      </svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 16.5 8 10l4 4 8-9m-6 0h6v6" stroke-width="2.2"/><path class="solid" d="M3 20h18"/></svg>
       <span>行情</span>
     </button>
     <button type="button" class="tab-btn" data-tab="more">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
-        <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
-        <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
-        <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
-      </svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle class="solid" cx="12" cy="12" r="9.5"/><path class="cut" d="M7.7 12h.1m4.15 0h.1m4.15 0h.1" stroke-width="2.6"/></svg>
       <span>更多</span>
     </button>
   </div>
 </nav>
 
 <!-- 横屏全屏看图器（原生横屏 + iOS 90° 智能旋转铺满长边） -->
-<div class="fs-chart-overlay" id="fs-chart-overlay" aria-hidden="true">
+<div class="fs-chart-overlay" id="fs-chart-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="fs-chart-title" inert>
   <div class="fs-chart-shell">
     <div class="fs-chart-bar">
       <div class="fs-chart-bar-left">
         <h3 id="fs-chart-title">横屏看图</h3>
         <div id="fs-chart-controls"></div>
       </div>
-      <button type="button" class="fs-close-btn" id="fs-chart-close">退出全屏 ✕</button>
+      <button type="button" class="fs-close-btn" id="fs-chart-close">完成</button>
     </div>
     <div class="fs-chart-body">
       <div class="chart-hud" id="fs-chart-hud">按住屏幕左右滑动查看精准读数</div>
@@ -133,8 +101,8 @@
 </div>
 
 <!-- 通用底部抽屉（密码解锁 / 建仓打卡 / 白话小课堂 / 微信分享 / 持仓调整 / 外观设置） -->
-<div class="sheet-backdrop" id="sheet-backdrop" aria-hidden="true">
-  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+<div class="sheet-backdrop" id="sheet-backdrop" aria-hidden="true" inert>
+  <div class="sheet" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
     <div class="sheet-handle" aria-hidden="true"></div>
     <div class="sheet-head">
       <div>

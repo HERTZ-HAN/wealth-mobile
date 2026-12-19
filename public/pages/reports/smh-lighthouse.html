@@ -104,58 +104,20 @@ th { background: #f8fafc; color: var(--muted); font-weight: 650; font-size: 11.8
 @media print { .top-nav { display: none; } body { background: #fff; } .page { padding: 8px; } .card { break-inside: avoid; box-shadow: none; } }
 </style>
 
-<style id="wm-subpage-bar-style">
-.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
-.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
-.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-html,body{max-width:100vw;overflow-x:hidden}
-table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
-</style>
-
-<style id="wm-report-mobile-v3">
-.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 9px) 14px 9px;background:rgba(12,23,34,.94);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid rgba(255,255,255,.12);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:13.5px}
-.wm-back-bar a{color:#5eead4;text-decoration:none;font-weight:700;white-space:nowrap}
-.wm-back-title{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:#e2e8f0}
-.wm-table-scroll{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px}
-.wm-table-hint{display:none;font-size:11px;color:#64748b;margin:4px 0 2px;text-align:right}
-.wm-svg-tap{cursor:zoom-in}
-.wm-svg-hint{display:none;font-size:11px;color:#0d9488;margin:2px 0 6px;text-align:right;font-weight:600}
-#wm-svg-modal{position:fixed;inset:0;z-index:99999;background:rgba(8,13,19,.97);display:none;padding:12px;box-sizing:border-box}
-#wm-svg-modal.is-open{display:flex;align-items:center;justify-content:center}
-#wm-svg-modal-box{width:100%;height:100%;display:flex;flex-direction:column;gap:8px}
-#wm-svg-modal.is-rot #wm-svg-modal-box{position:fixed;width:100dvh;height:100vw;top:50%;left:50%;transform:translate(-50%,-50%) rotate(90deg);padding:14px 20px;box-sizing:border-box}
-#wm-svg-modal-bar{display:flex;justify-content:space-between;align-items:center;color:#f1f5f9;font:600 13px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;flex-shrink:0}
-#wm-svg-modal-close{border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#fff;border-radius:999px;padding:6px 14px;font-size:12.5px;font-weight:700;cursor:pointer}
-#wm-svg-modal-stage{flex:1;min-height:0;background:#fff;border-radius:12px;padding:8px;overflow:auto;display:flex;align-items:center;justify-content:center}
-#wm-svg-modal-stage svg{width:100%;height:auto;max-height:100%}
-@media (max-width:720px){
-  html{font-size:14.5px}
-  body{line-height:1.62;overflow-x:hidden}
-  .page,.wrap,main,.container{padding:14px 12px 44px !important;max-width:100% !important}
-  .hero{padding:20px 16px !important;border-radius:16px !important;margin-bottom:14px !important}
-  .hero h1{font-size:20px !important;line-height:1.3 !important}
-  .hero p{font-size:13px !important}
-  .card,section{padding:14px 13px !important;border-radius:14px !important;margin-bottom:14px !important}
-  .card h2,section h2{font-size:16px !important;line-height:1.35 !important}
-  p,li{font-size:13.2px !important}
-  .callout{padding:11px 12px !important;font-size:12.8px !important}
-  .wm-table-hint,.wm-svg-hint{display:block}
-  table{font-size:11.5px !important;min-width:520px}
-  th,td{padding:6px 7px !important}
-  .back-link,.nav-back{display:none !important}
-  .top-nav,.nav-bar{margin-bottom:8px !important}
-}
-</style>
+<link rel="icon" type="image/png" href="../../icons/icon-192.png">
+<link rel="stylesheet" href="../../css/reader.css?v=20261219-v4.0">
+<script src="../../js/reader.js?v=20261219-v4.0"></script>
 </head>
-<body>
-<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more">‹ 返回更多</a><span class="wm-back-title">SMH 半导体信号灯研报</span></div>
+<body data-reader="report">
+<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more" aria-label="返回更多"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>更多</a><span class="wm-back-title">SMH 半导体信号灯研报</span><button class="wm-contents" type="button" aria-haspopup="dialog">目录</button></div>
+
 <nav class="top-nav" aria-label="研报导航">
   <div class="top-nav-inner">
     <div class="nav-pills">
-      <a href="SMH半导体信号灯深度回测研报.html" class="is-cur">★ 半导体信号灯</a>
-      <a href="V3.2五大前沿量化课题实证研报.html">五大前沿课题</a>
-      <a href="V3.2超额收益规律与后市展望.html">超额规律与展望</a>
-      <a href="V3.2深层因果架构与全局定位研报.html">深层因果架构</a>
+      <a href="smh-lighthouse.html" class="is-cur">★ 半导体信号灯</a>
+      <a href="v32-frontier.html">五大前沿课题</a>
+      <a href="v32-excess-outlook.html">超额规律与展望</a>
+      <a href="v32-causal-architecture.html">深层因果架构</a>
     </div>
   </div>
 </nav>
@@ -206,7 +168,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
     <h2><span class="badge">03</span> 港股 20% 盈利税 vs 美税全周期大比武：高频轮动为什么输得更惨？ <button type="button" class="help-tip" data-tip-title="港股 20% 自然年度盈亏互抵仿真" data-tip="回测引擎严格按港股账户内地境外 20% 个税实务建模：不分持有期统一按 20% 征收；同一自然年度内盈利与亏损实时互抵；跨年 1 月 1 日清零当年池子（未抵完亏损作废不结转）；且无美国 30 天 Wash Sale 禁令。" aria-label="港股 20% 自然年度盈亏互抵仿真说明">?</button></h2>
     <p class="sub">2002-07-17 至 2026-11-20（24.3 年全周期）真实税后回测，对照 0% 税、港股 20%（年度互抵）与美税 15/32%。</p>
     <svg viewBox="0 0 960 270" class="chart-svg" role="img" aria-label="港股20%盈利税与美税后年化收益对比图"><line x1="56" x2="932" y1="216.0" y2="216.0" class="grid-zero"/><text x="48" y="216.0" text-anchor="end" dominant-baseline="central" class="axis-txt">0%</text><line x1="56" x2="932" y1="169.3" y2="169.3" class="grid-line"/><text x="48" y="169.3" text-anchor="end" dominant-baseline="central" class="axis-txt">5%</text><line x1="56" x2="932" y1="122.7" y2="122.7" class="grid-line"/><text x="48" y="122.7" text-anchor="end" dominant-baseline="central" class="axis-txt">10%</text><line x1="56" x2="932" y1="76.0" y2="76.0" class="grid-line"/><text x="48" y="76.0" text-anchor="end" dominant-baseline="central" class="axis-txt">15%</text><rect x="83" y="72.5" width="26" height="143.5" rx="3" fill="#94a3b8" opacity="0.88"/><text x="96" y="67.5" text-anchor="middle" class="axis-txt-dim">15.4</text><rect x="115" y="72.5" width="26" height="143.5" rx="3" fill="#dc2626" opacity="0.88"/><text x="128" y="67.5" text-anchor="middle" class="axis-txt-dim">15.4</text><rect x="147" y="72.5" width="26" height="143.5" rx="3" fill="#2563eb" opacity="0.88"/><text x="160" y="67.5" text-anchor="middle" class="axis-txt-dim">15.4</text><text x="128" y="236" text-anchor="middle" class="axis-txt-bold">纯持有 SMH</text><text x="128" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 +0.00pp/年</text><rect x="229" y="74.2" width="26" height="141.8" rx="3" fill="#94a3b8" opacity="0.88"/><text x="242" y="69.2" text-anchor="middle" class="axis-txt-dim">15.2</text><rect x="261" y="88.6" width="26" height="127.4" rx="3" fill="#dc2626" opacity="0.88"/><text x="274" y="83.6" text-anchor="middle" class="axis-txt-dim">13.7</text><rect x="293" y="84.7" width="26" height="131.3" rx="3" fill="#2563eb" opacity="0.88"/><text x="306" y="79.7" text-anchor="middle" class="axis-txt-dim">14.1</text><text x="274" y="236" text-anchor="middle" class="axis-txt-bold">信号灯+低换手</text><text x="274" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 -1.54pp/年</text><rect x="375" y="68.3" width="26" height="147.7" rx="3" fill="#94a3b8" opacity="0.88"/><text x="388" y="63.3" text-anchor="middle" class="axis-txt-dim">15.8</text><rect x="407" y="93.6" width="26" height="122.4" rx="3" fill="#dc2626" opacity="0.88"/><text x="420" y="88.6" text-anchor="middle" class="axis-txt-dim">13.1</text><rect x="439" y="94.6" width="26" height="121.4" rx="3" fill="#2563eb" opacity="0.88"/><text x="452" y="89.6" text-anchor="middle" class="axis-txt-dim">13.0</text><text x="420" y="236" text-anchor="middle" class="axis-txt-bold">Vol≥45%切QQQ</text><text x="420" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 -2.71pp/年</text><rect x="521" y="71.4" width="26" height="144.6" rx="3" fill="#94a3b8" opacity="0.88"/><text x="534" y="66.4" text-anchor="middle" class="axis-txt-dim">15.5</text><rect x="553" y="102.7" width="26" height="113.3" rx="3" fill="#dc2626" opacity="0.88"/><text x="566" y="97.7" text-anchor="middle" class="axis-txt-dim">12.1</text><rect x="585" y="95.4" width="26" height="120.6" rx="3" fill="#2563eb" opacity="0.88"/><text x="598" y="90.4" text-anchor="middle" class="axis-txt-dim">12.9</text><text x="566" y="236" text-anchor="middle" class="axis-txt-bold">MA200±3%轮动</text><text x="566" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 -3.35pp/年</text><rect x="667" y="78.9" width="26" height="137.1" rx="3" fill="#94a3b8" opacity="0.88"/><text x="680" y="73.9" text-anchor="middle" class="axis-txt-dim">14.7</text><rect x="699" y="110.6" width="26" height="105.4" rx="3" fill="#dc2626" opacity="0.88"/><text x="712" y="105.6" text-anchor="middle" class="axis-txt-dim">11.3</text><rect x="731" y="103.9" width="26" height="112.1" rx="3" fill="#2563eb" opacity="0.88"/><text x="744" y="98.9" text-anchor="middle" class="axis-txt-dim">12.0</text><text x="712" y="236" text-anchor="middle" class="axis-txt-bold">MA200激进轮动</text><text x="712" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 -3.40pp/年</text><rect x="813" y="61.8" width="26" height="154.2" rx="3" fill="#94a3b8" opacity="0.88"/><text x="826" y="56.8" text-anchor="middle" class="axis-txt-dim">16.5</text><rect x="845" y="98.7" width="26" height="117.3" rx="3" fill="#dc2626" opacity="0.88"/><text x="858" y="93.7" text-anchor="middle" class="axis-txt-dim">12.6</text><rect x="877" y="115.6" width="26" height="100.4" rx="3" fill="#2563eb" opacity="0.88"/><text x="890" y="110.6" text-anchor="middle" class="axis-txt-dim">10.8</text><text x="858" y="236" text-anchor="middle" class="axis-txt-bold">120日动量轮动</text><text x="858" y="252" text-anchor="middle" class="axis-txt-dim">港股20%税损 -3.95pp/年</text><rect x="56" y="14" width="10" height="10" rx="2" fill="#94a3b8"/><text x="70" y="23" class="axis-txt">0% 税前基准</text><rect x="176" y="14" width="10" height="10" rx="2" fill="#dc2626"/><text x="190" y="23" class="axis-txt">港股账户 20% 盈利税（年度互抵 · 跨年不结转）</text><rect x="506" y="14" width="10" height="10" rx="2" fill="#2563eb"/><text x="520" y="23" class="axis-txt">美税对照 (15% LTCG / 32% STCG)</text></svg>
-    <h3 style="margin:18px 0 6px;font-size:15px;">家庭真实组合对比（28% SMH 现货 + 72% QQQ 跑 V3.2 · 24.3 年港股 20% 税后）</h3>
+    <h3 style="margin:18px 0 6px;font-size:15px;">模拟组合对比（28% SMH 现货 + 72% QQQ 跑 V3.2 · 24.3 年港股 20% 税后）</h3>
     <div class="tbl-wrap">
       <table>
         <thead><tr><th>组合管理机制</th><th>0% 税年化</th><th>港股 20% 年度</th><th>港股夏普</th><th>美税 15/32%</th><th>近10年年化 / 夏普</th><th>24年交易笔数</th></tr></thead>
@@ -221,7 +183,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
   </section>
 
   <section class="card">
-    <h2><span class="badge">04</span> 当下港股 20% 实盘分叉生死线（浮亏 −35% · 跌前 28% 现约 24% SMH） <button type="button" class="help-tip" data-tip-title="年末盈亏互抵 vs 成本重置陷阱" data-tip="港股 20% 税按自然年度互抵且跨年亏损通常不结转，因此 2026 年 12 月 31 日前是否换仓，完全取决于「你今年同账户里有没有已实现盈利」——有盈利则是立省 20% 的年末黄金窗口；无盈利则是白白浪费高成本免税解套垫的成本重置陷阱！" aria-label="年末盈亏互抵 vs 成本重置陷阱说明">?</button></h2>
+    <h2><span class="badge">04</span> 港股账户互抵情景测算（浮亏 −35% · 跌前 28% 现约 24% SMH） <button type="button" class="help-tip" data-tip-title="年末盈亏互抵 vs 成本重置陷阱" data-tip="港股 20% 税按自然年度互抵且跨年亏损通常不结转，因此 2026 年 12 月 31 日前是否换仓，完全取决于「你今年同账户里有没有已实现盈利」——有盈利则是立省 20% 的年末黄金窗口；无盈利则是白白浪费高成本免税解套垫的成本重置陷阱！" aria-label="年末盈亏互抵 vs 成本重置陷阱说明">?</button></h2>
     <p class="sub">以归一化 $100,000 初始组合为例（SMH 成本 $28,000 → 现 $18,200 占 24.0%；超配出 15% 的部分为 $6,819，原成本 $10,491，含浮亏 $3,672）：</p>
 
     <h3 style="margin:14px 0 6px;font-size:15px;color:#15803d;">分支 A：2026 年同账户【有】已实现盈利（≥ 超配浮亏 $3,672）→ 12 月 31 日前年终互抵黄金窗口</h3>
@@ -243,7 +205,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
       </table>
     </div>
     <div class="callout red">
-      <strong>分支 B 决策（今年无已实现盈利）：</strong><strong>严禁为了“税损收割”割肉换仓！</strong>因为当年没有盈利可抵且亏损跨年作废（省税 = $0），卖掉 $615 成本的 SMH 换成 $400 成本的新标的，等于亲手烧掉高达 $3,672 的「免税回本垫」——未来哪怕涨回原位解套，换仓标的反而凭空多交 <strong>$341 ~ $421（极端回本清仓最高 $734）的 20% 冤枉税</strong>！正确动作是死守不动，等右侧反弹至成本回本区（$551 ~ $615）再几乎 0 税切回 QQQ。请立刻打开 <a href="../../index.html#tab-more-semi">「半导体信号灯」本机测算台</a> 填入你的「今年已实现盈利」自动判定分支！
+      <strong>分支 B 决策（今年无已实现盈利）：</strong><strong>严禁为了“税损收割”割肉换仓！</strong>因为当年没有盈利可抵且亏损跨年作废（省税 = $0），卖掉 $615 成本的 SMH 换成 $400 成本的新标的，等于亲手烧掉高达 $3,672 的「免税回本垫」——未来哪怕涨回原位解套，换仓标的反而凭空多交 <strong>$341 ~ $421（极端回本清仓最高 $734）的 20% 冤枉税</strong>！正确动作是死守不动，等右侧反弹至成本回本区（$551 ~ $615）再几乎 0 税切回 QQQ。可在<a href="../../index.html#tab-more-semi">半导体信号灯</a>调整测算参数。
     </div>
   </section>
 
@@ -253,39 +215,5 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
 </main>
 <script src="../../js/vendor/v2-glossary.js" defer></script>
 
-<script id="wm-report-mobile-v3-js">
-(function(){
-  if(document.getElementById("wm-svg-modal"))return;
-  var modal=document.createElement("div");
-  modal.id="wm-svg-modal";
-  modal.innerHTML="<div id=\"wm-svg-modal-box\"><div id=\"wm-svg-modal-bar\"><span>横屏高清查看图表</span><button type=\"button\" id=\"wm-svg-modal-close\">退出 ✕</button></div><div id=\"wm-svg-modal-stage\"></div></div>";
-  document.body.appendChild(modal);
-  var stage=document.getElementById("wm-svg-modal-stage");
-  function syncRot(){modal.classList.toggle("is-rot",window.innerHeight>window.innerWidth);}
-  function close(){modal.classList.remove("is-open","is-rot");document.body.style.overflow="";}
-  document.getElementById("wm-svg-modal-close").addEventListener("click",close);
-  window.addEventListener("resize",function(){if(modal.classList.contains("is-open"))syncRot();},{passive:true});
-  document.querySelectorAll("table").forEach(function(t){
-    if(t.parentElement && t.parentElement.classList.contains("wm-table-scroll"))return;
-    var hint=document.createElement("div");hint.className="wm-table-hint";hint.textContent="← 左右滑动查看完整表格 →";
-    var w=document.createElement("div");w.className="wm-table-scroll";
-    t.parentNode.insertBefore(hint,t);t.parentNode.insertBefore(w,t);w.appendChild(t);
-  });
-  document.querySelectorAll("svg").forEach(function(svg){
-    var r=svg.getBoundingClientRect();
-    var vb=(svg.getAttribute("viewBox")||"").trim().split(/\s+/);var vw=parseFloat(vb[2])||0;if(r.width<200&&vw<250)return;
-    if(svg.closest(".wm-back-bar"))return;
-    svg.classList.add("wm-svg-tap");
-    var hint=document.createElement("div");hint.className="wm-svg-hint";hint.textContent="点击图表可横屏全屏查看 ⛶";
-    svg.parentNode.insertBefore(hint,svg);
-    svg.addEventListener("click",function(){
-      stage.innerHTML=svg.outerHTML;
-      syncRot();
-      modal.classList.add("is-open");
-      document.body.style.overflow="hidden";
-    });
-  });
-})();
-</script>
 </body>
 </html>

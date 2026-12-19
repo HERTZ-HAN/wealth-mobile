@@ -1,15 +1,6 @@
 "use strict";
 
-/**
- * 财富研究 · 移动原生 V3 应用主引擎
- *
- * 底部 5 槽导航：
- * - 今日 (today)：3 秒看三账户状态 + 4 格核心指标（修复均线下修复误标、联动当前标的）+ [完整版: 个人持仓黑卡]
- * - 建仓 (entry)：国内 6 只人民币纳指 ETF PK 榜 & 美元 QQQM 双通道 + 多账本 + 100 股整手动态排期 + 抽屉打卡 + 微信分享文案
- * - 赔率 (odds)：独立胜率×赔率 EV 分析（三账户动态期望 + 马氏 RBP + 半凯利 g(L) + 前视镜双卡 + 71 轮画像 + 回撤修复）
- * - 行情 (market)：走势均线 / 40 年回测 / 历史拟合（双行防裁切控件 + 全配一键横屏全屏看图）
- * - 更多 (more)：两融 V3.2 标的切换与记录 + 半导体 SMH（5 项门槛/4 支柱生态雷达/剪刀差）+ 决策日志 + 测算器 + 后置折叠研报
- */
+// Mobile dashboard, local vault views and account-scoped ledger actions.
 (() => {
   const STORAGE_FINANCING = "wealth-guide-financing-round.v3.2";
   const STORAGE_SEMI = "wealthGuideSemiPortfolioV1";
@@ -117,12 +108,12 @@
       title: "贝叶斯收缩 EV（给小样本挤水分）",
       plain: "把当前环境的小样本平均收益，按样本厚度往几十年长期平均拉回一点，得出更靠谱的真实期望。",
       origin: "统计学 James-Stein 收缩定理与 Black-Litterman 思想，防止买方看到几次偶然连赢就重仓盲冲。",
-      meaning: "空心圈 ○ 是原始小样本均值，实心圆 ● 是挤完水分后的稳健期望；样本越少，拉回幅度越大。",
+      meaning: "空心圈 ○ 是原始小样本均值，实心圆 ● 是收缩后的期望；样本越少，拉回幅度越大。",
       validity: "在高噪音金融市场极其有效；代价是在极罕见的结构大拐点初期会略偏保守。",
     },
     omega_ratio: {
       title: "Omega 欧米伽比率 Ω(0)",
-      plain: "把概率分布图里「0% 右边的绿面积（所有赚钱可能）」除以「0% 左边的红面积（所有亏钱可能）」。大于 1 才正期望，大于 3 属于很舒服的亏小赚大。",
+      plain: "把正收益的加权贡献除以负收益加权贡献的绝对值。Ω 大于 1 表示样本期望为正，仍需结合尾部亏损判断。",
       origin: "Keating & Shadwick (2002)，比夏普比率更能捕捉暴涨暴跌肥尾。",
       meaning: "把两融、现货建仓、半导体三个不同风格账户放在同一把尺子上直观横向对比。",
       validity: "适合衡量不对称收益；仍基于历史分布，需配合估值与宏观共同判断。",
@@ -222,7 +213,7 @@
     tab: "today",            // today | entry | odds | market | more
     entryChannel: readMarketPref(), // cn_etf_rmb | qqqm_usd
     entryOwnerScope: "self", // all | self | <memberId>（仅管理员可用 all/memberId）
-    customRfByMarket: { cn_etf_rmb: null, qqqm_usd: null },
+    trials: new Map(),
     oddsOptionA: false,
     oddsRbpAsset: "NDX",     // NDX | SMH
     oddsKellyScenario: "live", // live | option | calm
@@ -234,7 +225,10 @@
     analogAsset: "NDX",      // NDX | SMH
     analogWindow: "120",     // 60 | 120 | 250
     analogIdx: 0,
-    moreSub: "v32",          // v32 | semi | journal
+    moreSub: "",
+    pkExpanded: false,
+    entryParamsOpen: false,
+    scopeBooks: new Map(),
     v32Symbol: "QQQ",
     snapshot: null,
     analogs: null,
@@ -294,18 +288,17 @@
     const cloudM = window.wealthCloudSync?.getCloudMembers?.() || [];
     return [...localM, ...cloudM];
   };
-  const getActiveEntryOwner = () => {
-    const meta = getVaultMeta();
-    if (!meta.unlocked || !meta.isAdmin) return "self";
-    if (state.entryOwnerScope === "all") return "all";
-    if (state.entryOwnerScope !== "self") {
-      const exists = getManagedMembers().some((m) => m.id === state.entryOwnerScope);
-      if (exists) return state.entryOwnerScope;
-    }
-    return "self";
-  };
+  const getActiveEntryOwner = () => getVaultMeta().isAdmin ? state.entryOwnerScope : "self";
+  const ledgerScopes = new WeakMap();
+  let sessionEpoch = 0;
+
+  const trialOnly = key => isUnlocked() && (
+    (key === STORAGE_SEMI && !getVaultMeta().permissions?.showSemi) ||
+    (key === STORAGE_FINANCING && !getVaultMeta().permissions?.showV32)
+  );
 
   function readVaultJson(key, fallback) {
+    if (trialOnly(key)) return state.trials.get(key) ?? fallback;
     try {
       const raw = window.wealthVault ? window.wealthVault.getItem(key) : null;
       return raw ? JSON.parse(raw) : fallback;
@@ -315,6 +308,7 @@
   }
 
   function writeVaultJson(key, obj) {
+    if (trialOnly(key)) { state.trials.set(key, obj); return; }
     try {
       window.wealthVault?.setItem(key, JSON.stringify(obj));
     } catch {}
@@ -369,11 +363,13 @@
       ? {
           version: 4,
           activeBookId: raw.activeBookId || "",
-          bookOrder: Array.isArray(raw.bookOrder) ? raw.bookOrder.filter((id) => raw.books[id]) : Object.keys(raw.books),
-          books: { ...raw.books },
+          bookOrder: Array.isArray(raw.bookOrder) ? [...new Set(raw.bookOrder.filter(id => Object.hasOwn(raw.books, id) && raw.books[id]))] : Object.keys(raw.books),
+          books: structuredClone(raw.books),
         }
       : { version: 4, activeBookId: "", bookOrder: [], books: {} };
 
+    const selected = state.scopeBooks.get(effectiveScope);
+    if (selected && Object.hasOwn(store.books, selected)) store.activeBookId = selected;
     for (const id of Object.keys(store.books)) {
       if (!store.bookOrder.includes(id)) store.bookOrder.push(id);
     }
@@ -387,7 +383,7 @@
         name: unlocked ? "主账本 · 人民币纳指" : "人民币试算账本",
         market: "cn_etf_rmb",
         etfCode: cnCode,
-        amount: unlocked ? 100000 : 100000,
+        amount: 100000,
         rfRate: state.snapshot?.qqqm_system?.cn_etfs?.default_rf_pct ?? 1.5,
         planStartDate: null,
         fills: [],
@@ -409,7 +405,8 @@
     }
 
     // 优先保证 activeBookId 与当前选中的通道匹配（除非用户刚切过账本）
-    const active = store.books[store.activeBookId] || store.books[store.bookOrder[0]];
+    if (!Object.hasOwn(store.books, store.activeBookId)) store.activeBookId = store.bookOrder[0];
+    const active = store.books[store.activeBookId];
     if (!active) {
       store.activeBookId = store.bookOrder[0];
     } else if (active.market !== state.entryChannel) {
@@ -440,27 +437,53 @@
 
     const book = store.books[store.activeBookId] || store.books[store.bookOrder[0]];
     if (!Array.isArray(book.fills)) book.fills = [];
+    ledgerScopes.set(store, { owner: effectiveScope, sessionEpoch });
     return { store, book };
   }
 
-  function saveQqqmStore(store, overrideScope = null) {
+  let savingMember = null;
+  async function saveQqqmStore(store, overrideScope = null) {
+    const origin = ledgerScopes.get(store);
+    const effectiveScope = overrideScope || getActiveEntryOwner();
+    const meta = getVaultMeta();
+    const valid = origin && origin.sessionEpoch === sessionEpoch && origin.owner === effectiveScope
+      && (effectiveScope === "self" || (meta.isAdmin && getManagedMembers().some(m => m.id === effectiveScope && !m.storeInvalid)));
+    if (!valid) {
+      closeSheet(true);
+      state.entryOwnerScope = meta.isAdmin ? "all" : "self";
+      renderApp();
+      showToast("账本或登录状态已改变，本次未保存，请重新选择");
+      return false;
+    }
     store.updatedAt = Date.now();
-    const owner = overrideScope || getActiveEntryOwner();
-    const effectiveScope = owner === "all" ? "self" : owner;
-    if (effectiveScope !== "self" && getVaultMeta().isAdmin) {
-      if (String(effectiveScope).startsWith("cloud:")) {
-        const deviceId = String(effectiveScope).slice(6);
-        window.wealthCloudSync?.adminUpdateMember?.(deviceId, { store });
-        return;
+    if (effectiveScope.startsWith("cloud:")) {
+      if (savingMember) return false;
+      // The worker replaces a complete ledger. Do not allow a second edit based on stale data.
+      savingMember = origin;
+      closeSheet();
+      renderApp();
+      const ok = await window.wealthCloudSync.adminUpdateMember(effectiveScope.slice(6), { store });
+      if (savingMember !== origin || origin.sessionEpoch !== sessionEpoch) return false;
+      savingMember = null;
+      if (ok) state.scopeBooks.set(effectiveScope, store.activeBookId);
+      if (!ok || state.tab !== "entry" || getActiveEntryOwner() !== effectiveScope || !$("sheet-backdrop").inert) {
+        if (state.tab === "entry") renderApp();
+        showToast(ok ? "已保存云端成员账本" : "云端保存未确认，请刷新核对");
+        return false;
       }
-      window.wealthVault?.updateManagedAccountStore?.(effectiveScope, store);
-      return;
+      return true;
+    }
+    state.scopeBooks.set(effectiveScope, store.activeBookId);
+    if (effectiveScope !== "self") {
+      return window.wealthVault.updateManagedAccountStore(effectiveScope, store);
     }
     if (!isUnlocked() && window.wealthCloudSync) {
-      window.wealthCloudSync.writeGuestStore(store);
-      return;
+      if (window.wealthCloudSync.writeGuestStore(store)) return true;
+      showToast("本机存储不可用，账本未保存，请检查存储空间", 5000);
+      return false;
     }
     writeVaultJson(STORAGE_QQQM, store);
+    return true;
   }
 
   /**
@@ -616,7 +639,7 @@
           reason = "V2 周检关闭，按纪律清偿全部融资本息，盈利份额并入底仓。";
         } else {
           actionTitle = "空仓观望";
-          const volWhy = weekly.vol_ok === false ? `波动率 ${weekly.volatility.toFixed(1)}% 高于 30% 红线` : "趋势跌破持有线且未触发修复";
+          const volWhy = weekly.vol_ok === false ? `波动率 ${fmtPct(weekly.volatility, false, 1)} 触及 30% 红线` : "趋势跌破持有线且未触发修复";
           reason = `${volWhy}，暂停融资等待波动收敛。`;
         }
       } else if (pos.status === "held") {
@@ -691,7 +714,7 @@
     };
   }
 
-  function computeEntryContext() {
+  function computeEntryContext(scope = null) {
     const qm = state.snapshot?.qqqm_system || {};
     const dh = qm.data_health || {};
     const core = qm.qqqm || {};
@@ -699,7 +722,7 @@
     const live = qm.live_preview || {};
     const cn = qm.cn_etfs || {};
     const cnItems = Array.isArray(cn.items) ? cn.items : [];
-    const { store, book } = ensureQqqmStore();
+    const { store, book } = ensureQqqmStore(scope);
     const isRmb = book.market === "cn_etf_rmb";
 
     const pickedCn = isRmb
@@ -1062,7 +1085,7 @@
 
     if (Number.isFinite(sVol) && sVol >= 45 && Number.isFinite(sDd) && sDd <= -25) {
       sRegime = `深跌高波踩踏 (波 ${sVol.toFixed(0)}%)`;
-      sAction = "装死拿住底仓：不割肉、不抢跑抄底，静待 Vol <45% 蓝灯。";
+      sAction = "保留底仓，等待波动率低于 45% 且蓝灯亮起。";
       sTone = "warn";
       sBucket = { ev: 29.47, wr: 71.4, avgWin: 55.95, avgLoss: -36.64, muPos: 39.95, muNeg: 10.48, p20: -35.2, p50: 41.7, p80: 66.2, nRaw: 112, neff: 6.0, nRawUnit: "周", neffUnit: "独立年", isFullBase: false };
     } else if (Number.isFinite(sDev) && sDev >= 40) {
@@ -1227,653 +1250,559 @@
     };
   }
 
-  function renderDistSvg(viz, id) {
-    const W = 320, H = 96, padL = 8, padR = 8, plotW = W - padL - padR, baseY = 64, peakH = 36;
-    const minV = viz.rangeMin, maxV = viz.rangeMax;
-    const xOf = (val) => padL + Math.max(0, Math.min(1, (val - minV) / Math.max(1e-6, maxV - minV))) * plotW;
-    const clampLblX = (x) => Math.max(padL + 28, Math.min(W - padR - 28, x));
-    const sigL = Math.max(1.8, Math.abs(viz.p50 - viz.p20) / 0.8416);
-    const sigR = Math.max(1.8, Math.abs(viz.p80 - viz.p50) / 0.8416);
-    const pts = [];
-    for (let i = 0; i <= 56; i += 1) {
-      const val = minV + ((maxV - minV) * i) / 56;
-      const z = (val - viz.p50) / (val < viz.p50 ? sigL : sigR);
-      pts.push([xOf(val), baseY - Math.exp(-0.5 * z * z) * peakH]);
-    }
-    const lineD = pts.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
-    const areaD = `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${baseY} L${pts[0][0].toFixed(1)},${baseY} Z`;
-    const xZero = xOf(0), xRaw = xOf(viz.rawEv), xEv = xOf(viz.evVal);
-    // 防止 P20 / 中位 / P80 文字横坐标过近导致重叠：间距 < 54 时将「中位」下沉至第二行
-    const rawP20 = clampLblX(xOf(viz.p20));
-    const rawP50 = clampLblX(xOf(viz.p50));
-    const rawP80 = clampLblX(xOf(viz.p80));
-    const p50Crowded = Math.abs(rawP50 - rawP20) < 54 || Math.abs(rawP80 - rawP50) < 54;
-    const p20Y = p50Crowded ? baseY + 13 : baseY + 16;
-    const p50Y = p50Crowded ? baseY + 26 : baseY + 16;
-    const p80Y = p50Crowded ? baseY + 13 : baseY + 16;
-    const p20X = Math.abs(rawP80 - rawP20) < 56 ? Math.max(padL + 28, rawP20 - 16) : rawP20;
-    const p80X = Math.abs(rawP80 - rawP20) < 56 ? Math.min(W - padR - 28, rawP80 + 16) : rawP80;
-    return `
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="收益概率分布图">
-        <defs>
-          <clipPath id="cl-${id}"><rect x="${padL}" y="18" width="${Math.max(0, xZero - padL).toFixed(1)}" height="${baseY - 18}"/></clipPath>
-          <clipPath id="cr-${id}"><rect x="${xZero.toFixed(1)}" y="18" width="${Math.max(0, W - padR - xZero).toFixed(1)}" height="${baseY - 18}"/></clipPath>
-        </defs>
-        <text x="${padL}" y="11" font-size="9.5" fill="var(--muted)">红=亏损面 / 绿=盈利面</text>
-        <text x="${W - padR}" y="11" font-size="9.5" text-anchor="end" fill="var(--brand)">${viz.isFullBase ? "全期基准" : `原${fmtPct(viz.rawEv, true, 1)} → 收${fmtPct(viz.evVal, true, 1)}`}</text>
-        <path d="${areaD}" fill="var(--danger)" fill-opacity="0.28" clip-path="url(#cl-${id})"/>
-        <path d="${areaD}" fill="var(--ok)" fill-opacity="0.28" clip-path="url(#cr-${id})"/>
-        <path d="${lineD}" fill="none" stroke="var(--ink-2)" stroke-width="1.3" opacity="0.5"/>
-        <line x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}" stroke="var(--line-strong)" stroke-width="1"/>
-        <line x1="${xZero.toFixed(1)}" y1="20" x2="${xZero.toFixed(1)}" y2="${baseY + 3}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 2"/>
-        ${!viz.isFullBase ? `<circle cx="${xRaw.toFixed(1)}" cy="22" r="3.2" fill="var(--surface)" stroke="var(--muted)" stroke-width="1.4"/>` : ""}
-        <circle cx="${xEv.toFixed(1)}" cy="22" r="3.8" fill="${viz.evVal >= 0 ? "var(--ok)" : "var(--danger)"}" stroke="var(--surface)" stroke-width="1.3"/>
-        ${p50Crowded ? `<line x1="${xOf(viz.p50).toFixed(1)}" y1="${baseY}" x2="${rawP50.toFixed(1)}" y2="${p50Y - 9}" stroke="var(--muted)" stroke-width="0.8" stroke-dasharray="1.5 1.5"/>` : ""}
-        <text x="${p20X.toFixed(1)}" y="${p20Y}" text-anchor="middle" font-size="9" fill="var(--danger)">P20 ${fmtPct(viz.p20, true, 0)}</text>
-        <text x="${rawP50.toFixed(1)}" y="${p50Y}" text-anchor="middle" font-size="9" fill="var(--ink)">中位 ${fmtPct(viz.p50, true, 0)}</text>
-        <text x="${p80X.toFixed(1)}" y="${p80Y}" text-anchor="middle" font-size="9" fill="var(--ok)">P80 ${fmtPct(viz.p80, true, 0)}</text>
-      </svg>
-    `;
+  const ICONS = {
+    arrow: "m9 5 7 7-7 7",
+    down: "m5 9 7 7 7-7",
+    back: "m15 5-7 7 7 7",
+    more: "M5 12h.15m6.78 0h.14m6.78 0H19",
+    plus: "M12 5v14M5 12h14",
+    check: "m5 12 4.5 4.5L19 7",
+    expand: "M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5",
+    edit: "m4 16 12-12a2.83 2.83 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4",
+    copy: "M8 10q0-2 2-2h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2ZM16 5q0-2-2-2H5Q3 3 3 5v9q0 2 2 2",
+    trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7",
+    share: "M12 14V2m-4 4 4-4 4 4M7 9H5q-1 0-1 2v8q0 2 2 2h12q2 0 2-2v-8q0-2-2-2h-1",
+    download: "M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3",
+    cloud: "M7 19h10a4.5 4.5 0 0 0 1-9 6.5 6.5 0 0 0-12.6-.7A5 5 0 0 0 7 19Z",
+    refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
+    chart: "M3 20h18M4 15l5-6 4 4 7-9m-5 0h5v5",
+    chip: "M5 5h14v14H5ZM9 9h6v6H9ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3",
+    book: "M6 3h13v18H6q-3 0-3-3V6q0-3 3-3Zm13 13H6q-3 0-3 3M8 7h7m-7 4h4",
+    calc: "M6 2h12q2 0 2 2v16q0 2-2 2H6q-2 0-2-2V4q0-2 2-2Zm2 5h8M8 12h.1m3.85 0h.1M16 12h.1M8 17h.1m3.85 0h.1M16 17h.1",
+    bars: "M5 20V11m7 9V4m7 16V8",
+    file: "M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h4",
+    moon: "M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z",
+    user: "M8 8a4 4 0 1 0 8 0 4 4 0 1 0-8 0M4 20q0-6 8-6t8 6",
+    lock: "M7 10V7a5 5 0 0 1 10 0v3M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM12 14v3",
+    info: "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 12v4m0-8v.2",
+    sliders: "M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0m6 10a2 2 0 1 0 4 0 2 2 0 0 0-4 0",
+    external: "M6 18 18 6M7 6h11v11",
+  };
+  const icon = (name, size = 20) => `<svg class="glyph glyph-${name}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
+  const clamp = (n, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, n));
+  const signed = (n, precision = 2, unit = "") => Number.isFinite(n)
+    ? `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(precision)}${unit}` : "—";
+  const stat = (label, value, detail = "", tone = "") => `
+    <div class="stat"><small>${label}</small><strong class="num ${tone}">${value}</strong>${detail ? `<small>${detail}</small>` : ""}</div>`;
+  const progress = (pct, cls = "") => `<div class="mini-progress ${cls}"><i style="width:${clamp(pct).toFixed(2)}%"></i></div>`;
+  const canSeeCost = () => isUnlocked() && getVaultMeta().permissions?.showSemi && Number(getSemiProfile().smhAvgCost) > 0;
+
+  function segmented(label, attr, selected, choices, extra = "") {
+    return `<div class="seg-bar ${extra}" style="--items:${choices.length};--active-index:${Math.max(0, choices.findIndex(([k]) => k === selected))}" role="group" aria-label="${esc(label)}" data-segment="${attr}">
+      ${choices.map(([k, l]) => `<button type="button" class="seg-btn ${k === selected ? "is-active" : ""}" aria-pressed="${k === selected}" data-${attr}="${esc(k)}">${l}</button>`).join("")}
+    </div>`;
   }
 
-  /* ========================================================================
-   * 5. 渲染 Tab 1：今日决策（极简清晰 · 状态零误标 · 联动当前标的）
-   * ======================================================================== */
-  function renderTodayTab() {
-    const v32 = computeV32Decision(state.v32Symbol);
-    const sm = computeSemiSummary();
-    const ctx = computeEntryContext();
-    const valMarkets = state.snapshot?.forward_valuation?.markets || [];
-    const ndxFwd = valMarkets.find((x) => x.symbol === "QQQ");
-    const vixVal = state.snapshot?.vol_stress?.series?.vix?.value ?? ctx.qm.factors?.vix;
-    const ndxRbp120 = state.analogs?.assets?.NDX?.mahalanobis_rbp?.horizons?.d120;
+  function sparkline(rows) {
+    const prices = rows.slice(-42).map((r) => r.price).filter(Number.isFinite);
+    if (prices.length < 2) return "";
+    const lo = Math.min(...prices), spread = Math.max(0.001, Math.max(...prices) - lo);
+    const points = prices.map((price, i) => [1 + i * 126 / (prices.length - 1), 48 - (price - lo) * 39 / spread]);
+    const path = points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+    const end = points.at(-1);
+    return `<svg class="spark" viewBox="0 0 136 62" role="img" aria-label="QQQ 最近 ${prices.length} 个交易日走势">
+      <defs><linearGradient id="brief-fill" x1="0" y1="0" x2="0" y2="1">
+        <stop stop-color="currentColor" stop-opacity=".23"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/>
+      </linearGradient></defs>
+      <path d="${path} V62 H1Z" fill="url(#brief-fill)"/>
+      <path d="${path}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="127" cy="${end[1]}" r="7" fill="currentColor" opacity=".12"/>
+      <circle cx="127" cy="${end[1]}" r="3.6" fill="currentColor" stroke="var(--surface)" stroke-width="1.5"/>
+    </svg>`;
+  }
 
-    const unlocked = isUnlocked();
-    const baa = v32.macro?.series?.BAA10Y;
-    const nfci = v32.macro?.series?.NFCI;
+  // Show the threshold itself, even when the observation is unavailable.
+  function gauge(value, limit, low, high, tone, reverse = false) {
+    const pos = (v) => clamp((v - low) * 100 / (high - low), 1, 99);
+    return `<div class="gauge ${tone} ${reverse ? "reverse" : ""}" aria-hidden="true" style="--limit:${pos(limit)}%">
+      ${Number.isFinite(value) ? `<i style="left:${pos(value)}%"></i>` : ""}
+    </div>`;
+  }
+
+  function renderRiskGauges(v32) {
+    const { BAA10Y: baa, NFCI: nfci } = v32.macro?.series || {};
     const vol = v32.weekly?.volatility;
-    const volPct = Number.isFinite(vol) ? Math.min(100, (vol / 50) * 100) : 0;
-    const dev200 = v32.weekly?.deviation;
-    const closeDev200 = v32.close?.deviation;
-    const showCloseHint = Number.isFinite(closeDev200) && Math.abs(closeDev200 - (dev200 ?? closeDev200)) > 0.3;
+    const lamp = (s) => s?.state === "green" ? "ok" : s?.state === "red" ? "danger" : "warn";
+    const rows = [
+      ["vol20", "年化波动", "20 日", vol, 30, 0, 55, "%", 1, Number.isFinite(vol) ? (v32.weekly.vol_ok ? "ok" : "danger") : "warn", v32.weekly?.date],
+      ["baa10y", "信用利差", "BAA10Y · 20 日", baa?.change, 0.25, -0.2, 0.36, "pp", 2, lamp(baa), baa?.date],
+      ["nfci", "金融条件", "NFCI · 8 周", nfci?.change, 0.12, -0.1, 0.18, "", 3, lamp(nfci), nfci?.date],
+    ];
+    return `<section class="card risk-panel">
+      <div class="card-head"><h2>风险刻度</h2><small>红线与当前读数</small></div>
+      ${rows.map(([key, title, period, val, limit, lo, hi, unit, dp, tone, date]) => {
+        const isVol = key === "vol20";
+        const value = isVol ? fmtPct(val, false, 1) : signed(val, dp, unit);
+        const gap = limit - val;
+        const suffix = isVol ? "pp" : unit;
+        const level = isVol ? "" : key === "baa10y" ? fmtPct(baa?.value, false) : signed(nfci?.value, 3);
+        const status = tone === "warn" || !Number.isFinite(val) ? "待核验"
+          : `${gap > 0 ? "距红线 " : gap < 0 ? "超出 " : "达到红线"}${gap !== 0 ? Math.abs(gap).toFixed(dp) + suffix : ""}`;
+        return `<button type="button" class="risk-line" data-tip-key="${key}">
+          <span class="risk-head"><b>${title} ${icon("info", 14)}</b><strong class="num ${tone}">${value}</strong></span>
+          <span class="split"><small>${period}${level ? " · " + level : ""} · ${esc(date?.slice(5) || "—")}</small><small>${status}</small></span>
+          ${gauge(val, limit, lo, hi, tone)}
+          <span class="split gauge-labels"><small>${isVol ? "0%" : signed(lo, 2, unit)}</small><small>红线 ${isVol ? "30%" : signed(limit, 2, unit)}</small></span>
+        </button>`;
+      }).join("")}
+    </section>`;
+  }
 
-    // 仅在拥有 showPersonalCard 权限（管理员/本人完整版）时展示「个人持仓黑卡」，成员绝不可见
-    const vaultMeta = getVaultMeta();
-    let ownerCardHtml = "";
-    if (unlocked && vaultMeta.permissions?.showPersonalCard) {
-      const remSec = window.wealthVault?.getRemainingLockSeconds?.() || 0;
-      const remTxt = `${Math.floor(remSec / 60)}:${String(remSec % 60).padStart(2, "0")}`;
-      const progressToCost = sm.avgCost > 0 ? Math.max(4, Math.min(100, (sm.close / sm.avgCost) * 100)) : 100;
-      const acctAText = v32.pos.status === "held" ? `已融资 ${v32.pos.cap ? Math.round(v32.pos.cap * 100) + "%" : ""}` : "未融资";
-      const allMyBooks = Object.values(ctx.store.books || {});
-      const bookSummaryTxt = allMyBooks.length > 1 ? `已建 ${allMyBooks.length} 本账本` : `建仓预算 ${fmtMoney(ctx.budget, ctx.isRmb)}`;
-      ownerCardHtml = `
-        <section class="owner-vault-card" aria-label="我的完整持仓总览">
-          <div class="owner-vault-head">
-            <span class="owner-vault-title">🔓 ${esc(vaultMeta.ownerLabel || "我的完整账户")} · 持仓总览</span>
-            <button type="button" class="owner-lock-mini" id="today-lock-btn">锁定 (${remTxt})</button>
-          </div>
-          <div class="owner-kpis">
-            <div class="owner-kpi">
-              <small>全家庭 SMH 占比</small>
-              <strong class="num">${sm.weightFamily.toFixed(1)}%</strong>
-              <span class="num">总资产 $${fmt0(sm.familyTotal)}</span>
-            </div>
-            <div class="owner-kpi">
-              <small>美元账户 SMH</small>
-              <strong class="num">${sm.weightAcct.toFixed(1)}%</strong>
-              <span class="num">$${fmt0(sm.smhValue)} / $${fmt0(sm.totalEquity)}</span>
-            </div>
-            <div class="owner-kpi">
-              <small>SMH 账面浮盈亏</small>
-              <strong class="num" style="color:${sm.pnlPct < 0 ? "#fca5a5" : "#5eead4"}">${fmtPct(sm.pnlPct, true, 1)}</strong>
-              <span class="num">成本 $${Math.round(sm.avgCost)}</span>
-            </div>
-          </div>
-          <div class="owner-progress">
-            <div class="owner-progress-row num">
-              <span>现价 $${fmt2(sm.close)} → 卖点1 $${Math.round(sm.sell1)}</span>
-              <span>${sm.toBreakevenPct > 0 ? `距回本 +${sm.toBreakevenPct.toFixed(1)}%` : "已站上成本线"}</span>
-            </div>
-            <div class="owner-bar"><i style="width:${progressToCost.toFixed(1)}%"></i></div>
-          </div>
-          <div class="owner-quick-row">
-            <span>账户 A：${acctAText} · ${esc(bookSummaryTxt)}</span>
-            <button type="button" class="owner-quick-link" id="today-edit-semi">调整持仓 ›</button>
-          </div>
-        </section>
-      `;
-    }
+  function renderOwnerCard(sm, v32, meta) {
+    if (!meta.unlocked || !meta.permissions?.showPersonalCard) return "";
+    const count = Object.keys(readScopedQqqmRaw("self")?.books || {}).length;
+    const cost = canSeeCost();
+    const acct = v32.pos.status === "held" ? `已融资 ${v32.pos.cap ? Math.round(v32.pos.cap * 100) + "%" : ""}` : "未融资";
+    return `<section class="owner-vault-card" aria-label="我的完整持仓总览">
+      <div class="owner-vault-head">
+        <strong>${esc(meta.ownerLabel)} <span> / 持仓</span></strong>
+        <button type="button" id="today-lock-btn" aria-label="立即锁定">${icon("lock", 15)} <span id="today-lock-clock">锁定</span></button>
+      </div>
+      <div class="owner-kpis">
+        ${stat("家庭 SMH 占比", sm.weightFamily.toFixed(1) + "%", `总额 $${fmt0(sm.familyTotal)}`)}
+        ${stat("美元账户占比", sm.weightAcct.toFixed(1) + "%", `$${fmt0(sm.smhValue)} / $${fmt0(sm.totalEquity)}`)}
+        ${stat("SMH 浮盈亏", cost ? fmtPct(sm.pnlPct, true, 1) : "—", cost ? `成本 $${fmt2(sm.avgCost)}` : "未设成本")}
+      </div>
+      <div class="owner-return split"><span>现价 $${fmt2(sm.close)} · 卖点 1 $${fmt2(sm.sell1)}</span>
+        <span>${!cost ? "未设成本" : sm.toBreakevenPct > 0 ? `距回本 +${sm.toBreakevenPct.toFixed(1)}%` : "已站上成本线"}</span>
+      </div>
+      ${cost ? progress(100 * sm.close / sm.avgCost) : ""}
+      <div class="owner-links split"><span>账户 A · ${acct} · ${count} 本账本</span>
+        ${meta.permissions.showSemi ? `<button type="button" id="today-edit-semi">调整持仓 ${icon("arrow", 14)}</button>` : ""}
+      </div>
+    </section>`;
+  }
 
-    const railPts = [sm.ma20, sm.close, sm.ma200, sm.sell1, unlocked ? sm.avgCost : null].filter((x) => Number.isFinite(x) && x > 0);
-    const rLo = railPts.length ? Math.min(...railPts) * 0.94 : 300;
-    const rHi = railPts.length ? Math.max(...railPts) * 1.04 : 650;
-    const rPos = (v) => `${Math.max(3, Math.min(97, ((v - rLo) / Math.max(1, rHi - rLo)) * 100)).toFixed(1)}%`;
+  function openDecisionSheet() {
+    const v = computeV32Decision(state.v32Symbol);
+    openSheet("本周融资判断", `${v.symbolLabel} · 周检 ${v.weekly?.date || "—"}`, `
+      <div class="sheet-lead"><strong>${esc(v.capText)} · ${esc(v.actionTitle)}</strong><p>${esc(v.reason)}</p></div>
+      <div class="meta-box">
+        <div class="meta-row"><span>周检距 200 日线</span><strong>${fmtPct(v.weekly?.deviation)} · ${esc(v.trendMeta.label)}</strong></div>
+        <div class="meta-row"><span>200 日均线</span><strong>$${fmt2(v.weekly?.ma200)}</strong></div>
+        <div class="meta-row"><span>周检波动率</span><strong>${fmtPct(v.weekly?.volatility, false)} / 30%</strong></div>
+        <div class="meta-row"><span>日收距 200 日线</span><strong>${fmtPct(v.close?.deviation)} · ${esc(v.closeTrendMeta.label)}</strong></div>
+        <div class="meta-row"><span>日收波动率</span><strong>${fmtPct(v.close?.volatility, false)}</strong></div>
+        ${v.liveEtfQuote ? `<div class="meta-row"><span>${esc(v.symbolLabel)}</span><strong>¥${fmt3(v.liveEtfQuote.price)}</strong></div>` : ""}
+      </div>
+      <div class="menu-list">${["vol20", "dev200", "repair", "baa10y", "nfci"].map((key) =>
+        `<button type="button" class="menu-row" data-tip-key="${key}">${esc(GLOSSARY_CARDS[key].title)}${icon("arrow", 16)}</button>`).join("")}</div>`);
+  }
 
-    const macroLabel = (st) => {
-      if (!st) return { txt: "待核", col: "var(--warn)" };
-      if (st.state === "green") return { txt: "● 绿灯", col: "var(--ok)" };
-      if (st.state === "red") return { txt: "● 红灯", col: "var(--danger)" };
-      return { txt: st.fallback_from_cache ? "暂用旧值" : "待核", col: "var(--warn)" };
-    };
-    const baaMeta = macroLabel(baa);
-    const nfciMeta = macroLabel(nfci);
-
-    const activePxLabel = v32.symbol !== "QQQ" && Number.isFinite(v32.liveEtfQuote?.price)
-      ? `${v32.symbolLabel} ¥${fmt3(v32.liveEtfQuote.price)} · QQQ $${fmt2(v32.close?.price)}`
-      : `QQQ 基准 $${fmt2(v32.close?.price)}`;
-
-    const entrySubLine = ctx.isRmb && ctx.cheapestCn
-      ? `最便宜 ${ctx.cheapestCn.code} 溢 ${fmtPct(ctx.cheapestCn.est_prem_pct, true, 1)}`
-      : `距年线 ${fmtPct(ctx.core.dev200_pct, true, 1)}`;
-
-    return `
-      <div class="stack">
-        ${ownerCardHtml}
-
-        <!-- 核心英雄卡：账户 A · 纳指 V3.2 本周决策 -->
-        <section class="card hero-decision" data-tone="${v32.tone}">
-          <div class="card-head">
-            <span class="eyebrow inline-title">账户 A · 两融 V3.2 (${esc(v32.symbolLabel)}) ${tipBtn("vol20")}</span>
-            <span class="pill ${v32.tone}">${esc(v32.actionTitle)}</span>
-          </div>
-          <div class="hero-main">
-            <span class="hero-value num">${esc(v32.capText)}</span>
-            <span class="hero-action-tag num" style="text-align:right;font-size:12px;">
-              周检 ${esc(v32.weekly?.date || "—")}<br>${esc(activePxLabel)}
-            </span>
-          </div>
-          <p class="hero-reason">${esc(v32.reason)}</p>
-
-          <div class="metric-grid-2">
-            <div class="metric-tile">
-              <div class="metric-tile-top">
-                <span class="inline-title">20日波动${tipBtn("vol20")}</span>
-                <span style="color:${v32.weekly?.vol_ok ? "var(--ok)" : "var(--danger)"};font-weight:700">${v32.weekly?.vol_ok ? "通过" : "超红线"}</span>
-              </div>
-              <strong class="num">${Number.isFinite(vol) ? vol.toFixed(1) + "%" : "—"}</strong>
-              <div class="mini-progress"><i class="${v32.weekly?.vol_ok ? "" : "is-bad"}" style="width:${volPct.toFixed(0)}%"></i></div>
-              <small>须低于 30.0%（日收 ${Number.isFinite(v32.close?.volatility) ? v32.close.volatility.toFixed(1) + "%" : "—"}）</small>
-            </div>
-            <div class="metric-tile">
-              <div class="metric-tile-top">
-                <span class="inline-title">距200日线${tipBtn("dev200")}</span>
-                <span style="color:${v32.trendMeta.color};font-weight:700">${esc(v32.trendMeta.label)}</span>
-              </div>
-              <strong class="num">${fmtPct(dev200, true, 2)}</strong>
-              <small class="num">MA200 $${fmt2(v32.weekly?.ma200)}${showCloseHint ? ` · 日收 ${fmtPct(closeDev200, true, 2)}${v32.close?.repair ? "(修复)" : ""}` : " · 新开+2%"}</small>
-            </div>
-            <div class="metric-tile">
-              <div class="metric-tile-top">
-                <span class="inline-title">信用 BAA${tipBtn("baa10y")}</span>
-                <span style="color:${baaMeta.col};font-weight:700">${baaMeta.txt}</span>
-              </div>
-              <strong class="num">${Number.isFinite(baa?.value) ? baa.value.toFixed(2) + "%" : "—"}</strong>
-              <small class="num">${baa?.date ? `${baa.date.slice(5)} · ` : ""}20日 ${Number.isFinite(baa?.change) ? (baa.change > 0 ? "+" : "") + baa.change.toFixed(2) + "pp" : "—"}</small>
-            </div>
-            <div class="metric-tile">
-              <div class="metric-tile-top">
-                <span class="inline-title">金融 NFCI${tipBtn("nfci")}</span>
-                <span style="color:${nfciMeta.col};font-weight:700">${nfciMeta.txt}</span>
-              </div>
-              <strong class="num">${Number.isFinite(nfci?.value) ? nfci.value.toFixed(3) : "—"}</strong>
-              <small class="num">${nfci?.date ? `${nfci.date.slice(5)} · ` : ""}8周 ${Number.isFinite(nfci?.change) ? (nfci.change > 0 ? "+" : "") + nfci.change.toFixed(3) : "—"}</small>
-            </div>
-          </div>
-
-          <div class="card-foot-links">
-            <button type="button" class="text-btn" data-jump-tab="market" data-jump-sub="trend">看走势与横屏图 ›</button>
-            <button type="button" class="text-btn" data-jump-tab="more" data-jump-sub="v32">切标的 / 记融资 ›</button>
-          </div>
-        </section>
-
-        <!-- 账户 B：现金建仓（直达国内人民币纳指 ETF / QQQM） -->
-        <section class="card card-compact signal-card" data-jump-tab="entry">
-          <div class="card-head">
-            <span class="eyebrow">账户 B · ${ctx.isRmb ? "国内纳指 ETF 建仓" : "美元 QQQM 建仓"}</span>
-            <span class="pill ${ctx.regimeTone}">${esc(ctx.regimeLabel)}</span>
-          </div>
-          <div class="signal-price-row">
-            <span class="signal-price num">${ctx.isRmb ? `¥${fmt3(ctx.cheapestCn?.price || ctx.refPrice)}` : `$${fmt2(ctx.usdPrice)}`}</span>
-            <span class="pill plain num">${esc(entrySubLine)} · 已打卡 ${ctx.fills.length} 笔</span>
-          </div>
-          <p class="signal-summary">${esc(ctx.regimeBrief)}</p>
-        </section>
-
-        <!-- 账户 B：半导体信号灯 SMH -->
-        <section class="card card-compact signal-card" data-jump-tab="more" data-jump-sub="semi">
-          <div class="card-head">
-            <span class="eyebrow inline-title">账户 B · 半导体信号灯 (SMH)${tipBtn("scissors")}</span>
-            <span class="pill ${sm.tone}">${esc(sm.sig.badge || "待更新")}</span>
-          </div>
-          <div class="signal-price-row">
-            <span class="signal-price num">$${fmt2(sm.close)}</span>
-            <span class="pill plain num">买点 ${sm.passedCount}/${sm.checklist.length || 5} · 生态 ${Number.isFinite(Number(sm.eco?.score)) ? Number(sm.eco.score).toFixed(0) + "分" : "—"}</span>
-          </div>
-          <p class="signal-summary">${esc(sm.sig.headline || "等待最新 SMH 信号")}</p>
-          <div class="price-rail-wrap">
-            <div class="price-rail-bar">
-              ${sm.ma20 > 0 ? `<span class="rail-dot" style="left:${rPos(sm.ma20)}" title="MA20"></span>` : ""}
-              ${sm.close > 0 ? `<span class="rail-dot is-now" style="left:${rPos(sm.close)}" title="现价"></span>` : ""}
-              ${sm.sell1 > 0 ? `<span class="rail-dot" style="left:${rPos(sm.sell1)};background:var(--danger)" title="卖点1"></span>` : ""}
-              ${unlocked && sm.avgCost > 0 ? `<span class="rail-dot is-cost" style="left:${rPos(sm.avgCost)}" title="成本"></span>` : ""}
-            </div>
-            <div class="rail-labels num">
-              <span>MA20 <b>$${Math.round(sm.ma20)}</b></span>
-              <span>现价 <b style="color:var(--brand)">$${Math.round(sm.close)}</b></span>
-              <span>卖点1 <b style="color:var(--danger)">$${Math.round(sm.sell1)}</b></span>
-              ${unlocked && sm.avgCost > 0 ? `<span>成本 <b style="color:var(--gold)">$${Math.round(sm.avgCost)}</b></span>` : `<span>MA200 <b>$${Math.round(sm.ma200)}</b></span>`}
-            </div>
-          </div>
-        </section>
-
-        <!-- 3 项核心体温胶囊 -->
-        <div class="pulse-strip-3">
-          <button type="button" class="pulse-mini" data-jump-tab="market" data-jump-sub="trend">
-            <small>纳指前瞻 PE</small>
-            <strong class="num">${ndxFwd?.pe ? ndxFwd.pe.toFixed(1) + "x" : "—"}</strong>
-            <span>5年 ${ndxFwd?.rank5y != null ? ndxFwd.rank5y.toFixed(0) + "%分位" : "—"}</span>
+  function renderTodayTab() {
+    const v = computeV32Decision(state.v32Symbol);
+    const sm = computeSemiSummary();
+    const ctx = computeEntryContext("self");
+    const meta = getVaultMeta();
+    const ndx = state.snapshot?.forward_valuation?.markets?.find((x) => x.symbol === "QQQ");
+    const vix = state.snapshot?.vol_stress?.series?.vix?.value ?? ctx.qm.factors?.vix;
+    const rbp = state.analogs?.assets?.NDX?.mahalanobis_rbp?.horizons?.d120;
+    const vol = v.weekly?.volatility;
+    const isCn = ctx.isRmb;
+    const next = ctx.remSchedule[0];
+    const cost = canSeeCost();
+    const rail = [sm.ma20, sm.ma200, sm.close, sm.sell1, cost ? sm.avgCost : 0].filter((v) => v > 0);
+    const lo = Math.min(...rail) * .97, hi = Math.max(...rail) * 1.03;
+    const railAt = (x) => clamp((x - lo) / Math.max(1, hi - lo) * 100);
+    const isETF = v.symbol !== "QQQ" && Number.isFinite(v.liveEtfQuote?.price);
+    const quote = isETF ? `¥${fmt3(v.liveEtfQuote.price)}` : `$${fmt2(v.close?.price)}`;
+    return `<div class="stack today-view">
+      <section class="card hero-decision" data-tone="${v.tone}">
+        <div class="split brief-top">
+          <span class="eyebrow">账户 A · 两融 V3.2</span>
+          <button type="button" class="sub-link" id="brief-info">周检 ${esc(v.weekly?.date?.slice(5) || "—")} ${icon("info", 16)}</button>
+        </div>
+        <div class="brief-head">
+          <button type="button" class="brief-action" data-jump-tab="more" data-jump-sub="v32">
+            <span class="hero-value">${esc(v.capText)}</span>
+            <span class="signal ${v.tone}">${esc(v.actionTitle)} ${icon("arrow", 14)}</span>
           </button>
-          <button type="button" class="pulse-mini" data-jump-tab="odds">
-            <small>恐慌指数 VIX</small>
-            <strong class="num">${Number.isFinite(vixVal) ? vixVal.toFixed(1) : "—"}</strong>
-            <span>${vixVal >= 28 ? "偏高警戒" : vixVal >= 20 ? "轻度抬升" : "平稳区"}</span>
-          </button>
-          <button type="button" class="pulse-mini" data-jump-tab="odds">
-            <small>马氏120日 EV</small>
-            <strong class="num">${ndxRbp120?.ev != null ? fmtPct(ndxRbp120.ev, true, 1) : "—"}</strong>
-            <span>Ω ${ndxRbp120?.omega != null ? ndxRbp120.omega.toFixed(2) : "—"} ›</span>
+          <button type="button" class="spark-link" aria-label="查看 QQQ 行情" data-jump-tab="market" data-jump-sub="trend" data-symbol="QQQ">
+            ${sparkline(v.qqq?.history || [])}
           </button>
         </div>
-      </div>
-    `;
-  }
-
-  /* ========================================================================
-   * 6. 渲染 Tab 2：建仓（P1 人民币场内纳指 ETF PK 榜 + 美元 QQQM 双通道）
-   * ======================================================================== */
-  function renderEntryTab() {
-    const vaultMeta = getVaultMeta();
-    const unlocked = vaultMeta.unlocked;
-    const isAdmin = vaultMeta.isAdmin;
-    const members = isAdmin ? getManagedMembers() : [];
-    const activeOwner = getActiveEntryOwner();
-    const activeMember = activeOwner !== "self" && activeOwner !== "all" ? members.find((m) => m.id === activeOwner) : null;
-
-    const syncSt = window.wealthCloudSync?.getStatus?.() || { configured: false, syncState: "local", nickname: "本机访客" };
-    const syncBadgeMap = {
-      local: { cls: "plain", txt: "已存本机" },
-      syncing: { cls: "warn", txt: "同步中…" },
-      synced: { cls: "ok", txt: "云端已同步" },
-      error: { cls: "warn", txt: "待联网重试" },
-    };
-    const sb = syncBadgeMap[syncSt.syncState] || syncBadgeMap.local;
-
-    // 管理员多账号视角切换条（管理员且存在本地托管或云端上报成员时显示；也可一键刷新云端）
-    const selfRawCount = Object.keys(readScopedQqqmRaw("self")?.books || {}).length;
-    const totalAllCount = selfRawCount + members.reduce((acc, m) => acc + Object.keys(m.qqqmStore?.books || {}).length, 0);
-    const scopeBarHtml = (isAdmin && (members.length > 0 || syncSt.configured)) ? `
-      <div class="owner-scope-bar" role="tablist" aria-label="成员视角切换">
-        <button type="button" class="scope-pill ${activeOwner === "all" ? "is-active" : ""}" data-entry-scope="all">全部总览 (${totalAllCount})</button>
-        <button type="button" class="scope-pill ${activeOwner === "self" ? "is-active" : ""}" data-entry-scope="self">我自己 (${selfRawCount})</button>
-        ${members.map((m) => {
-          const mc = Object.keys(m.qqqmStore?.books || {}).length;
-          return `<button type="button" class="scope-pill ${activeOwner === m.id ? "is-active" : ""}" data-entry-scope="${esc(m.id)}">${esc(m.displayName)} (${mc})</button>`;
-        }).join("")}
-        ${syncSt.configured ? `<button type="button" class="scope-pill" id="btn-cloud-refresh" style="border-style:dashed;">↻ 刷新云端</button>` : ""}
-      </div>
-    ` : "";
-
-    // 未登录亲友端极简身份条（打开免注册即用，刷新不丢，可选改昵称与换机找回）
-    const guestSyncBarHtml = !unlocked ? `
-      <section class="card card-compact" style="padding:9px 12px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <div style="min-width:0;display:flex;align-items:center;gap:6px;">
-            <span style="font-size:12.5px;font-weight:650;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">我的账本：${esc(syncSt.nickname)}</span>
-            <span class="pill ${sb.cls}" id="guest-sync-badge" style="padding:2px 7px;font-size:10px;flex-shrink:0;">${sb.txt}</span>
-          </div>
-          <button type="button" class="mini-action-btn" id="btn-guest-profile" style="flex-shrink:0;">昵称 / 找回</button>
+        <div class="brief-stats">
+          <button type="button" id="quote-info">${stat(isETF ? esc(v.symbol) : "QQQ 收盘", quote, isETF ? `QQQ $${fmt2(v.close?.price)}` : "美元 · 日收")}</button>
+          <button type="button" data-tip-key="vol20">${stat("20 日波动", fmtPct(vol, false, 1), !Number.isFinite(vol) ? "待核" : v.weekly.vol_ok ? "低于 30%" : "触及 30% 红线", v.weekly?.vol_ok === false ? "danger" : "")}</button>
+          <button type="button" data-tip-key="dev200">${stat("距 200 日线", fmtPct(v.weekly?.deviation), esc(v.trendMeta.label))}</button>
         </div>
       </section>
-    ` : "";
-
-    // 若管理员切到「全部总览」，展示全部成员 + 全部币种账本全景卡片，点击任意一张直达对应详情
-    if (isAdmin && members.length > 0 && activeOwner === "all") {
-      const allEntries = [];
-      const selfStore = readScopedQqqmRaw("self") || { books: {}, bookOrder: [] };
-      const pushStoreEntries = (ownerId, ownerName, st) => {
-        const bks = st?.books || {};
-        const ord = Array.isArray(st?.bookOrder) && st.bookOrder.length ? st.bookOrder : Object.keys(bks);
-        for (const bid of ord) {
-          const b = bks[bid];
-          if (b) allEntries.push({ ownerId, ownerName, book: b, stats: summarizeBookMetrics(b) });
-        }
-      };
-      pushStoreEntries("self", vaultMeta.ownerLabel || "我自己", selfStore);
-      for (const m of members) pushStoreEntries(m.id, m.displayName, m.qqqmStore);
-
-      return `
-        <div class="stack">
-          ${scopeBarHtml}
-          <section class="card">
-            <div class="card-head" style="margin-bottom:8px;">
-              <span class="eyebrow">🔓 全部成员建仓账本全景（${allEntries.length} 本）</span>
-              <span class="pill ok">仅管理员可见</span>
-            </div>
-            <p class="hero-reason" style="font-size:12px;margin-bottom:10px;">点选任意账本即可切入该成员视角查看排期、打卡成交、修改预算或生成微信计划。各成员用自己的账号和密码登录时仅能看到自己的数据。</p>
-            <div class="overview-book-list">
-              ${allEntries.length ? allEntries.map((item) => `
-                <button type="button" class="overview-book-card" data-jump-owner="${esc(item.ownerId)}" data-jump-book="${esc(item.book.id)}" data-jump-market="${esc(item.book.market || "cn_etf_rmb")}">
-                  <div class="overview-book-top">
-                    <span class="overview-book-title">${esc(item.book.name || "未命名账本")}</span>
-                    <span class="pill ${item.stats.isRmb ? "ok" : "plain"}" style="font-size:10px;padding:2px 7px;flex-shrink:0;">${item.stats.isRmb ? "人民币" : "美元"} · ${esc(item.book.etfCode || (item.stats.isRmb ? "513390" : "QQQM"))}</span>
-                  </div>
-                  <div class="overview-book-meta num">
-                    <span>归属：${esc(item.ownerName)}</span>
-                    <span>已投 ${fmtMoney(item.stats.spent, item.stats.isRmb)} / ${fmtMoney(item.stats.budget, item.stats.isRmb)}（${item.stats.fillCount}笔）</span>
-                  </div>
-                  <div class="mini-progress" style="height:4px;margin-top:2px;"><i style="width:${item.stats.pct.toFixed(1)}%"></i></div>
-                </button>
-              `).join("") : `<p style="margin:0;font-size:12.5px;color:var(--muted);">暂无建仓账本，切到「我自己」新建或导入 JSON。</p>`}
-            </div>
-          </section>
-        </div>
-      `;
-    }
-
-    const ctx = computeEntryContext();
-    const isRmb = ctx.isRmb;
-    const allScopeBooks = ctx.store.bookOrder.map((id) => ctx.store.books[id]).filter(Boolean);
-    const cnCount = allScopeBooks.filter((b) => b.market === "cn_etf_rmb").length;
-    const usdCount = allScopeBooks.filter((b) => b.market === "qqqm_usd").length;
-    const sameMarketBooks = allScopeBooks.filter((b) => b.market === ctx.book.market);
-
-    const presets = isRmb
-      ? [[20000, "¥2万"], [50000, "¥5万"], [100000, "¥10万"], [200000, "¥20万"], [300000, "¥30万"], [500000, "¥50万"]]
-      : [[5000, "$5k"], [10000, "$10k"], [20000, "$20k"], [30000, "$30k"], [50000, "$50k"], [100000, "$100k"]];
-
-    const pauseBanner = ctx.isPaused
-      ? `<div class="notice-strip">⚠ 部分宏观双灯或核心读数处于核验中（<code>${esc(ctx.macroState)}</code>），当前展示最近有效收盘与排期供试算，正式下单前请核对实时盘面。</div>`
-      : "";
-
-    // 跨通道全账本直达胶囊（附带成交笔数角标，杜绝切通道后找不到已买账本）
-    const crossChannelStrip = (cnCount > 0 && usdCount > 0) ? `
-      <div class="all-books-strip" aria-label="全部账本直达">
-        ${allScopeBooks.map((b) => {
-          const isB = b.id === ctx.book.id;
-          const fc = Array.isArray(b.fills) ? b.fills.length : 0;
-          return `<button type="button" class="mini-book-chip ${isB ? "is-active" : ""}" data-jump-owner="${esc(activeOwner)}" data-jump-book="${esc(b.id)}" data-jump-market="${esc(b.market)}"><b>${b.market === "cn_etf_rmb" ? "¥" : "$"}</b>${esc(b.name)}${fc > 0 ? `<em style="font-style:normal;color:${isB ? "var(--brand)" : "var(--ok)"};font-weight:700;">·${fc}笔</em>` : ""}</button>`;
-        }).join("")}
+      ${renderOwnerCard(sm, v, meta)}
+      <section class="card watchlist" aria-label="现货与半导体">
+        <button type="button" class="watch-item" data-jump-tab="entry">
+          <span class="watch-head"><span>${isCn ? "纳指 ETF" : "美元 QQQM"} <small>账户 B · 建仓</small></span>${icon("arrow", 18)}</span>
+          <span class="split watch-price"><strong>${isCn ? `¥${fmt3(ctx.refPrice)}` : `$${fmt2(ctx.usdPrice)}`}</strong><span class="signal ${ctx.regimeTone}">${esc(ctx.regimeLabel)}</span></span>
+          ${progress(ctx.progressPct)}
+          <span class="split"><small>${isCn ? `${esc(ctx.pickedCn?.code || "—")} · 溢价 ${fmtPct(ctx.pickedCn?.est_prem_pct)}` : `距年线 ${fmtPct(ctx.core.dev200_pct)}`}</small>
+            <small>${ctx.isPaused ? "暂停排期" : next ? `${next.isDue ? "待核" : next.isSwitchTriggered ? "切灯触发" : "下一笔"} ${esc(next.execDate.slice(5))}` : `已记录 ${ctx.fills.length} 笔`}</small></span>
+        </button>
+        <button type="button" class="watch-item" data-jump-tab="more" data-jump-sub="semi">
+          <span class="watch-head"><span>半导体 SMH <small>账户 B · 信号</small></span>${icon("arrow", 18)}</span>
+          <span class="split watch-price"><strong>$${fmt2(sm.close)}</strong><span class="signal ${sm.tone}">${esc(sm.sig.badge || "待核")}</span></span>
+          <span class="price-rail-bar">
+            ${[sm.ma20, sm.ma200, sm.sell1, ...(cost ? [sm.avgCost] : []), sm.close].map((x, i) => x > 0 ? `<i class="${i === 2 ? "sell" : i === 3 && cost ? "cost" : x === sm.close ? "now" : ""}" style="left:${railAt(x)}%"></i>` : "").join("")}
+          </span>
+          <span class="split"><small>买点 ${sm.passedCount}/${sm.checklist.length || 5} · 生态 ${fmt0(sm.eco?.score)} 分</small><small>${cost ? `成本 $${fmt2(sm.avgCost)} · ` : ""}卖点 1 $${fmt2(sm.sell1)}</small></span>
+        </button>
+      </section>
+      ${renderRiskGauges(v)}
+      <div class="pulse-strip-3 card">
+        <button type="button" class="pulse-mini" data-jump-tab="market" data-jump-sub="trend">${stat("纳指前瞻 PE", ndx?.pe ? ndx.pe.toFixed(1) + "×" : "—", `5 年 ${fmt0(ndx?.rank5y)}% 分位`)}</button>
+        <button type="button" class="pulse-mini" data-jump-tab="odds">${stat("恐慌指数 VIX", vix?.toFixed(1) || "—", !Number.isFinite(vix) ? "待核" : vix >= 28 ? "偏高警戒" : vix >= 20 ? "轻度抬升" : "平稳区")}</button>
+        <button type="button" class="pulse-mini" data-jump-tab="odds">${stat("马氏 120 日 EV", fmtPct(rbp?.ev, true, 1), `Ω ${rbp?.omega?.toFixed(2) || "—"}`)}</button>
       </div>
-    ` : "";
+    </div>`;
+  }
 
-    const ledgerTitle = activeMember
-      ? `正在代管：${esc(activeMember.displayName)}${activeMember.isCloud ? ` <button type="button" class="mini-action-btn" id="btn-cloud-member-mgr" data-dev="${esc(activeMember.deviceId)}" style="margin-left:4px;height:22px;padding:0 7px;font-size:10.5px;">改备注/移除</button>` : ""}`
-      : (unlocked ? `🔓 ${esc(vaultMeta.ownerLabel || "我的独立加密账本")}` : "独立账本（本机自动保存）");
+  function menuRow(name, title, attr, detail = "", cls = "") {
+    return `<button type="button" class="menu-row ${cls}" ${attr}>
+      ${icon(name, 21)}<span>${esc(title)}${detail ? `<small>${esc(detail)}</small>` : ""}</span>${icon("arrow", 16)}
+    </button>`;
+  }
 
-    // 6 只人民币场内纳指 ETF 溢价 PK 榜
-    const cnPkHtml = isRmb ? `
-      <section class="card card-compact">
-        <div class="card-head">
-          <span class="eyebrow inline-title">6 只国内纳指 ETF 实时溢价 PK 榜${tipBtn("cn_premium")}</span>
-          <span class="pill plain num">${ctx.cn.quote_day ? `报价 ${esc(ctx.cn.quote_day.slice(5))}` : "实时比价"}</span>
+  function bookOwnerLine(meta, member, sync) {
+    if (!meta.unlocked) {
+      const status = { local: "已存本机", syncing: "同步中", synced: "云端已同步", conflict: "两端不同 · 保留本机", error: "同步失败" };
+      return `<button type="button" class="ledger-owner" id="btn-guest-profile">
+        ${icon("user", 16)}<span>${esc(sync.nickname)} · 昵称与找回</span>
+        <small id="guest-sync-badge">${status[sync.syncState] || "已存本机"}</small>${icon("arrow", 15)}
+      </button>`;
+    }
+    if (member?.isCloud) return `<div class="ledger-owner">
+      <button type="button" data-entry-scope="all">${icon("back", 14)} 云端总览</button>
+      <button type="button" id="btn-cloud-member-mgr" data-dev="${esc(member.deviceId)}">管理成员 ${icon("arrow", 14)}</button>
+    </div>`;
+    return `<div class="ledger-owner"><span>${icon("lock", 15)} ${member ? "代管 · " + esc(member.displayName) : "本机加密保存"}</span>
+      ${meta.isAdmin ? `<button type="button" data-entry-scope="all">${icon("cloud", 17)}云端总览${icon("arrow", 14)}</button>` : ""}
+    </div>`;
+  }
+
+  function renderBooksOverview(meta, members, sync) {
+    const scope = [{ id: "self", displayName: "我自己", qqqmStore: readScopedQqqmRaw("self") }, ...members];
+    const cloudStatus = !sync.configured ? "本机账本" : !sync.adminAuthed ? "云端未连接"
+      : sync.adminState === "error" ? "更新失败，显示上次结果" : sync.adminState === "loading" ? "正在获取云端账本"
+      : `已连接 · ${sync.cloudMemberCount} 位云端成员`;
+    return `<div class="stack">
+      <div class="split">
+        <button type="button" class="sub-link" data-entry-scope="self">${icon("back", 16)}我的账本</button>
+        ${sync.configured ? `<button type="button" class="sub-link" id="btn-cloud-refresh">${icon(sync.adminAuthed ? "refresh" : "cloud", 17)}${sync.adminAuthed ? "刷新云端" : "连接云端"}</button>` : ""}
+      </div>
+      <section class="card overview">
+        <div class="card-head"><h2>全部账本</h2><small id="cloud-state" role="status">${cloudStatus}</small></div>
+        ${scope.map((owner) => {
+          const books = owner.qqqmStore?.books || {};
+          const order = new Set([...(owner.qqqmStore?.bookOrder || []), ...Object.keys(books)]);
+          return `<div class="owner-group">
+            <div class="split"><h3>${esc(owner.displayName)}</h3><small>${owner.isCloud ? "云端" : "已加密"} · ${Object.keys(books).length} 本</small></div>
+            ${owner.storeInvalid ? '<p class="notice-strip">账本格式异常，已暂停编辑。</p>' : [...order].map((id) => {
+              const book = books[id];
+              if (!book) return "";
+              const m = summarizeBookMetrics(book);
+              return `<button type="button" class="overview-book-card" data-jump-owner="${esc(owner.id)}" data-jump-book="${esc(id)}" data-jump-market="${esc(book.market)}">
+                <span class="split"><b>${esc(book.name || "未命名")}</b> ${icon("arrow", 16)}</span>
+                <span class="split"><small>${esc(book.etfCode)} · ${m.fillCount} 笔</small><small>${fmtMoney(m.spent, m.isRmb)} / ${fmtMoney(m.budget, m.isRmb)}</small></span>
+                ${progress(m.pct)}
+              </button>`;
+            }).join("") || `<button type="button" class="text-btn" data-entry-scope="${esc(owner.id)}">查看或新建账本 ${icon("arrow", 16)}</button>`}
+          </div>`;
+        }).join("")}
+      </section>
+    </div>`;
+  }
+
+  function openBookPicker() {
+    const { store, book } = ensureQqqmStore();
+    const owner = getActiveEntryOwner();
+    openSheet("切换账本", "可直接切换币种和账本", `<div class="menu-list">
+      ${store.bookOrder.map((id) => {
+        const b = store.books[id];
+        const m = summarizeBookMetrics(b);
+        return `<button type="button" class="menu-row ${book.id === id ? "selected" : ""}" data-book-pick="${esc(id)}" data-jump-owner="${esc(owner)}" data-jump-market="${esc(b.market)}" aria-pressed="${book.id === id}">
+          <span class="currency">${m.isRmb ? "¥" : "$"}</span>
+          <span>${esc(b.name)}<small>${esc(b.etfCode)} · ${m.fillCount} 笔 · 已投 ${m.pct.toFixed(1)}%</small></span>
+          ${icon(book.id === id ? "check" : "arrow", 17)}
+        </button>`;
+      }).join("")}
+      ${menuRow("plus", "新建账本", 'data-book-action="new"')}
+    </div>`);
+  }
+
+  function openBookMenu() {
+    const { store, book } = ensureQqqmStore();
+    const sameMarket = Object.values(store.books).filter((b) => b.market === book.market);
+    openSheet("管理账本", book.name, `<div class="menu-list">
+      ${menuRow("share", "微信分享计划", 'id="btn-entry-share" data-book-action="share"')}
+      ${menuRow("plus", "新建账本", 'id="btn-book-new" data-book-action="new"')}
+      ${menuRow("edit", "重命名", 'id="btn-book-rename" data-book-action="rename"')}
+      ${menuRow("copy", "复制账本", 'id="btn-book-clone" data-book-action="clone"', "只复制参数，不含成交")}
+      ${menuRow("download", "导入 JSON", 'id="btn-book-import" data-book-action="import"')}
+      ${menuRow("file", "导出 JSON", 'id="btn-book-export" data-book-action="export"')}
+      ${sameMarket.length > 1 ? menuRow("trash", "删除账本", 'id="btn-book-del" data-book-action="del"', "", "danger") : ""}
+    </div>`);
+  }
+
+  async function openBookAction(action) {
+    if (["new", "rename", "del"].includes(action)) return openBookFormSheet(action);
+    if (["import", "export"].includes(action)) return openBookIoSheet(action);
+    if (action === "share") return openShareSheet(computeEntryContext());
+    if (action !== "clone") return;
+    const { store, book } = ensureQqqmStore();
+    const id = makeBookId();
+    store.books[id] = { ...book, id, name: `${book.name.slice(0, 18)} 副本`, fills: [], planStartDate: null, updatedAt: Date.now() };
+    store.bookOrder.push(id);
+    store.activeBookId = id;
+    if (!await saveQqqmStore(store)) return;
+    closeSheet();
+    renderApp();
+    showToast("已复制账本参数");
+  }
+
+  function renderLedger(ctx, member, sync) {
+    const { book, isRmb, progressPct, fills } = ctx;
+    const ref = isRmb ? `${esc(ctx.pickedCn?.code || book.etfCode)} · ¥${fmt3(ctx.refPrice)}` : `QQQM · $${fmt2(ctx.refPrice)}`;
+    const avg = ctx.totalShares > 0 ? `均价 ${isRmb ? "¥" + fmt3(ctx.avgFill) : "$" + fmt2(ctx.avgFill)}` : "尚无成交";
+    const pnl = ctx.pnl === null ? "—" : fmtMoney(ctx.pnl, isRmb);
+    return `<section class="card ledger" aria-label="当前账本">
+      <div class="split ledger-head">
+        <button type="button" id="btn-book-picker" aria-haspopup="dialog"><strong>${esc(book.name)}</strong>${icon("down", 17)}</button>
+        <button type="button" id="btn-book-actions" class="round-btn" aria-label="管理账本" aria-haspopup="dialog">${icon("more", 22)}</button>
+      </div>
+      ${member ? `<small class="managed-label">正在代管 · ${esc(member.displayName)}</small>` : ""}
+      <div class="balance-head">
+        <div><small>剩余现金 · ${isRmb ? "CNY" : "USD"}</small>
+          <strong class="hero-value" data-private>${fmtMoney(ctx.remCash, isRmb)}</strong></div>
+        <div class="ring" aria-label="已投入 ${progressPct.toFixed(1)}%">
+          <svg viewBox="0 0 80 80" aria-hidden="true">
+            <circle cx="40" cy="40" r="35" fill="none" stroke="var(--track)" stroke-width="6"/>
+            ${progressPct > 0 ? `<circle cx="40" cy="40" r="35" fill="none" stroke="var(--brand)" stroke-linecap="round" stroke-width="6" pathLength="100" stroke-dasharray="${progressPct} 100" transform="rotate(-90 40 40)"/>` : ""}
+          </svg>
+          <span><b>${progressPct.toFixed(0)}%</b><small>已投</small></span>
         </div>
-        ${ctx.cheapestCn && Number.isFinite(ctx.cn.save_vs_ref_pp) && ctx.cn.save_vs_ref_pp > 0 ? `
-          <div class="notice-strip is-ok" style="margin-bottom:10px;">
-            当前低费率最便宜：<strong>${esc(ctx.cheapestCn.code)} ${esc(ctx.cheapestCn.name)}</strong>（估算溢价 <strong>${fmtPct(ctx.cheapestCn.est_prem_pct, true, 2)}</strong>），较 ${esc(ctx.cn.save_ref_code || "513100")} 立省 <strong class="num">${ctx.cn.save_vs_ref_pp.toFixed(2)}pp</strong> · 点击卡片切换执行标的
-          </div>
-        ` : ""}
-        <div class="pk-list">
-          ${ctx.cnItems.map((it) => {
-            const isBest = Boolean(it.is_cheapest && it.tradable);
-            const isPicked = ctx.pickedCn?.code === it.code;
-            const susp = Boolean(it.suspended || it.status === "suspended");
-            const amtTxt = Number.isFinite(it.turnover_wan)
-              ? (it.turnover_wan >= 10000 ? `${(it.turnover_wan / 10000).toFixed(2)}亿` : `${Math.round(it.turnover_wan)}万`)
-              : "—";
-            const premTone = !Number.isFinite(it.est_prem_pct) ? "plain" : it.est_prem_pct >= 12 ? "danger" : it.vs_med60_pp > 3 ? "warn" : "ok";
-            return `
-              <div class="pk-card ${isBest ? "is-best" : ""} ${isPicked ? "is-picked" : ""} ${susp ? "is-suspended" : ""}" data-pick-cn="${esc(it.code)}" data-tradable="${it.tradable ? "1" : "0"}">
-                <div class="pk-top">
-                  <div class="pk-name">
-                    <strong>${esc(it.name)}</strong>
-                    <span class="num">${esc(it.code)} · 费率 ${it.fee_pct}%</span>
-                    ${isBest ? `<span class="pill ok" style="padding:2px 7px;font-size:10px;">最便宜</span>` : ""}
-                    ${susp ? `<span class="pill danger" style="padding:2px 7px;font-size:10px;">停牌</span>` : ""}
-                    ${!it.low_fee ? `<span class="pill plain" style="padding:2px 6px;font-size:10px;">高费率对照</span>` : ""}
-                  </div>
-                  <span class="pill ${premTone} num" style="padding:3px 8px;font-size:11px;">${Number.isFinite(it.est_prem_pct) ? `溢 ${fmtPct(it.est_prem_pct, true, 2)}` : "待核"}</span>
-                </div>
-                <div class="pk-meta num">
-                  <span>现价 <b>¥${fmt3(it.price)}</b> ${Number.isFinite(it.chg_pct) ? `<em style="font-style:normal;color:${it.chg_pct >= 0 ? "var(--danger)" : "var(--ok)"}">${fmtPct(it.chg_pct, true, 2)}</em>` : ""}</span>
-                  <span>估净值 <b>${Number.isFinite(it.est_nav) ? it.est_nav.toFixed(4) : "—"}</b></span>
-                  <span>成交额 <b>${amtTxt}</b></span>
-                </div>
-                <div class="pk-sub num">
-                  <span>${(() => {
-                    const parts = [];
-                    if (Number.isFinite(it.med30_prem_pct)) {
-                      const d30 = Number.isFinite(it.vs_med30_pp) ? ` (${it.vs_med30_pp > 0 ? "+" : ""}${it.vs_med30_pp.toFixed(1)}pp)` : "";
-                      parts.push(`30日中位 ${fmtPct(it.med30_prem_pct, true, 1)}${d30}`);
-                    }
-                    if (Number.isFinite(it.med60_prem_pct)) {
-                      const d60 = Number.isFinite(it.vs_med60_pp) ? ` (${it.vs_med60_pp > 0 ? "+" : ""}${it.vs_med60_pp.toFixed(1)}pp)` : "";
-                      parts.push(`60日中位 ${fmtPct(it.med60_prem_pct, true, 1)}${d60}`);
-                    }
-                    return parts.length ? parts.join(" · ") : "历史溢价中位积累中";
-                  })()}</span>
-                  <span style="white-space:nowrap;">${isPicked ? "✓ 当前选用" : (it.tradable ? "点选切换" : "不可买")}</span>
-                </div>
-                ${Number.isFinite(it.next_open_est_nav) ? `<div class="pk-sub num" style="color:var(--brand)">下一开盘参考净值 ${it.next_open_est_nav.toFixed(4)}${Number.isFinite(it.overnight_us_chg_pct) ? `（隔夜美股 ${fmtPct(it.overnight_us_chg_pct, true, 2)}）` : ""}</div>` : ""}
-              </div>
-            `;
+      </div>
+      <div class="ledger-kpis" data-private>
+        ${stat("总预算", fmtMoney(ctx.budget, isRmb), `已投 ${fmtMoney(ctx.spent, isRmb)}`)}
+        ${stat("持仓 · " + fills.length + " 笔", ctx.totalShares ? `${isRmb ? fmt0(ctx.totalShares) : fmt2(ctx.totalShares)} 股` : "—", avg)}
+        ${stat("浮动盈亏", ctx.pnlPct === null ? "—" : fmtPct(ctx.pnlPct, true, 1), ctx.pnl === null && ctx.totalShares ? "价格待核" : pnl, ctx.pnl === null ? "" : ctx.pnl >= 0 ? "ok" : "danger")}
+      </div>
+      ${ctx.overSpent > 0.005 ? `<p class="notice-strip is-danger" data-private>超出预算 ${fmtMoney(ctx.overSpent, isRmb, 2)}，请核对参数和记录。</p>` : ""}
+      <div class="ledger-target split">
+        ${isRmb ? `<button type="button" class="text-btn" id="jump-pk">${ref} ${icon("down", 14)}</button>` : `<span>${ref}</span>`}
+        <button type="button" class="signal ${ctx.regimeTone}" id="entry-rhythm">${esc(ctx.regimeLabel)} ${icon("info", 15)}</button>
+      </div>
+      <div class="grid-2">
+        <button type="button" id="toggle-params" class="btn-secondary" aria-controls="params-panel" aria-expanded="${state.entryParamsOpen}">${icon("sliders", 17)} 计划参数</button>
+        <button type="button" id="entry-manual-fill" class="btn-primary">${icon("plus", 18)} 记一笔</button>
+      </div>
+      ${bookOwnerLine(getVaultMeta(), member, sync)}
+    </section>`;
+  }
+
+  function renderEntryParams(ctx) {
+    const rmb = ctx.isRmb;
+    const amounts = rmb ? [2, 5, 10, 20, 30, 50] : [5, 10, 20, 30, 50, 100];
+    return `<section id="params-panel" class="card" ${state.entryParamsOpen ? "" : "hidden"}>
+      <div class="card-head"><h2>计划参数</h2><small>${rmb ? "人民币 ETF" : "美元 QQQM"}</small></div>
+      <div class="field">
+        <label for="entry-budget-inp">总预算（${rmb ? "¥" : "$"}）</label>
+        <input id="entry-budget-inp" type="number" inputmode="decimal" class="input num" min="0" step="any" value="${ctx.budget}" required>
+        <div class="preset-grid">
+          ${amounts.map((n) => {
+            const amt = n * (rmb ? 10000 : 1000);
+            return `<button type="button" class="preset-btn ${ctx.budget === amt ? "is-active" : ""}" data-entry-preset="${amt}">${rmb ? `¥${n} 万` : `$${n}k`}</button>`;
           }).join("")}
         </div>
-        ${Number.isFinite(ctx.cn.usdcny) ? `<small style="display:block;margin-top:8px;color:var(--muted);" class="num">参考汇率 USD/CNY ${ctx.cn.usdcny.toFixed(4)}（${esc(ctx.cn.usdcny_date || "")}）· 短债默认年化 ${ctx.cn.default_rf_pct ?? 1.5}%</small>` : ""}
-      </section>
-    ` : "";
-
-    return `
-      <div class="stack">
-        ${scopeBarHtml}
-        ${guestSyncBarHtml}
-        <!-- 双通道切换（附带当前视角下各通道账本数量） -->
-        <div class="seg-bar" role="tablist" aria-label="建仓通道">
-          <button type="button" class="seg-btn ${isRmb ? "is-active" : ""}" data-entry-ch="cn_etf_rmb">🇨🇳 人民币 ETF${cnCount ? ` (${cnCount})` : ""}</button>
-          <button type="button" class="seg-btn ${!isRmb ? "is-active" : ""}" data-entry-ch="qqqm_usd">🇺🇸 美元 QQQM${usdCount ? ` (${usdCount})` : ""}</button>
-        </div>
-
-        ${pauseBanner}
-
-        <!-- 多账本切换与管理 -->
-        <section class="card card-compact">
-          <div class="card-head" style="margin-bottom:8px;">
-            <span class="eyebrow">${ledgerTitle}</span>
-            <span class="pill ${ctx.regimeTone}">${esc(ctx.regimeLabel)}</span>
-          </div>
-          ${crossChannelStrip}
-          <div class="book-bar">
-            ${sameMarketBooks.map((b) =>
-              `<button type="button" class="book-tab ${b.id === ctx.book.id ? "is-active" : ""}" data-book-pick="${esc(b.id)}">${esc(b.name)}</button>`
-            ).join("")}
-            <button type="button" class="book-tab is-add" id="btn-book-new">＋ 新建账本</button>
-          </div>
-          <div class="book-actions-row">
-            <button type="button" class="mini-action-btn is-brand" id="btn-entry-share">微信</button>
-            <button type="button" class="mini-action-btn" id="btn-book-import">导入</button>
-            <button type="button" class="mini-action-btn" id="btn-book-export">导出</button>
-            <button type="button" class="mini-action-btn" id="btn-book-rename">改名</button>
-            <button type="button" class="mini-action-btn" id="btn-book-clone">复制</button>
-            ${sameMarketBooks.length > 1 ? `<button type="button" class="mini-action-btn is-danger" id="btn-book-del">删</button>` : ""}
-          </div>
-        </section>
-
-        <!-- 当前执行摘要与预算/短债设置 -->
-        <section class="card">
-          <div class="card-head">
-            <span class="eyebrow">${isRmb ? `当前执行标的 · ${esc(ctx.pickedCn?.code || ctx.book.etfCode)} ${esc(ctx.pickedCn?.name || "")}` : "当前执行标的 · 美元现货 QQQM"}</span>
-            <span class="pill plain num">${isRmb ? `¥${fmt3(ctx.refPrice)}` : `$${fmt2(ctx.refPrice)}`}</span>
-          </div>
-          <p class="hero-reason" style="font-size:12.5px;margin-bottom:10px;">${esc(ctx.regimeBrief)}</p>
-
-          <div class="grid-2">
-            <div class="field" style="margin-bottom:0;">
-              <label for="entry-budget-inp">总预算（${isRmb ? "人民币 ¥" : "美元 $"}）</label>
-              <input id="entry-budget-inp" type="number" class="input num" min="0" step="${isRmb ? 5000 : 1000}" value="${Math.round(ctx.budget)}">
-            </div>
-            <div class="field" style="margin-bottom:0;">
-              <label for="entry-rf-inp">短债年化（%）</label>
-              <input id="entry-rf-inp" type="number" class="input num" min="0" max="15" step="0.1" value="${ctx.rfPct.toFixed(2)}">
-            </div>
-          </div>
-          <div class="field" style="margin-top:8px;margin-bottom:0;">
-            <label for="entry-start-inp">${ctx.firstFillDate
-              ? `启动锚点日期（已按首笔成交日锁定 · 后续从 ${esc(ctx.lastFillDate)} 顺延）`
-              : "启动锚点日期（未成交前可自定，留空取最近交易日）"}</label>
-            <input id="entry-start-inp" type="date" class="input num" value="${esc(ctx.effectiveStart || "")}" ${ctx.firstFillDate ? "disabled" : ""}>
-          </div>
-          <div class="preset-grid">
-            ${presets.map(([amt, lbl]) =>
-              `<button type="button" class="preset-btn num ${Math.round(ctx.budget) === amt ? "is-active" : ""}" data-entry-preset="${amt}">${lbl}</button>`
-            ).join("")}
-          </div>
-          <div style="display:flex;gap:8px;margin-top:10px;">
-            <button type="button" class="btn-secondary" id="entry-params-save" style="height:38px;font-size:13px;">更新参数与锚点</button>
-            <button type="button" class="btn-primary" id="entry-manual-fill" style="height:38px;font-size:13px;">＋ 记一笔成交</button>
-          </div>
-
-          <div class="owner-progress-row num" style="color:var(--muted);margin-top:12px;">
-            <span>已投 ${fmtMoney(ctx.spent, isRmb)} / ${fmtMoney(ctx.budget, isRmb)}</span>
-            <span>${ctx.totalShares > 0 ? `均价 ${isRmb ? "¥" + fmt3(ctx.avgFill) : "$" + fmt2(ctx.avgFill)}` : `${ctx.progressPct.toFixed(0)}%`}</span>
-          </div>
-          <div class="mini-progress" style="height:6px;"><i style="width:${ctx.progressPct.toFixed(1)}%"></i></div>
-          <div class="metric-grid-2" style="margin-top:10px;">
-            <div class="metric-tile">
-              <div class="metric-tile-top"><span>剩余待买现金</span></div>
-              <strong class="num">${fmtMoney(ctx.remCash, isRmb)}</strong>
-              <small class="num">${ctx.overSpent > 0.5 ? `⚠ 已超支 ${fmtMoney(ctx.overSpent, isRmb)}` : `剩余 ${ctx.remCount} 笔 · 约增息 ${fmtMoney(ctx.totalInterest, isRmb)}`}</small>
-            </div>
-            <div class="metric-tile">
-              <div class="metric-tile-top"><span>已购持仓与浮盈</span></div>
-              <strong class="num" style="color:${ctx.pnlPct === null ? "var(--ink)" : ctx.pnlPct >= 0 ? "var(--ok)" : "var(--danger)"}">${ctx.pnlPct !== null ? fmtPct(ctx.pnlPct, true, 1) : "—"}</strong>
-              <small class="num">${ctx.totalShares > 0 ? `${isRmb ? `${Math.round(ctx.totalShares)}股` : `${ctx.totalShares.toFixed(2)}股`} · ${ctx.pnl !== null ? fmtMoney(ctx.pnl, isRmb) : "待核"}` : "尚未打卡成交"}</small>
-            </div>
-          </div>
-        </section>
-
-        ${cnPkHtml}
-
-        <!-- 与电脑端对齐：4 道防守护栏最新距离 -->
-        ${(() => {
-          const f = ctx.qm.factors || {};
-          const dev = Number(ctx.core.dev200_pct);
-          const baaPct = Number(f.baa10y_pct);
-          const baaChg = Number(f.baa_chg20_pp);
-          const nfciV = Number(f.nfci);
-          const nfciChg = Number(f.nfci_chg);
-          const fwdPe = Number(f.fwd_pe);
-          const pePrem = Number(f.pe_prem_vs_spx);
-          const g1Ok = Number.isFinite(dev) ? dev > -2.0 : null;
-          const g2Red = Boolean(f.macro_red) || (Number.isFinite(baaChg) && baaChg >= 0.25) || (Number.isFinite(nfciChg) && nfciChg >= 0.12);
-          const g2Stale = f.macro_state === "stale";
-          const g3Red = (Number.isFinite(baaPct) && baaPct >= 3.00) || (Number.isFinite(nfciV) && nfciV >= 0.25);
-          const g4Red = (Number.isFinite(fwdPe) && fwdPe >= 32) || (Number.isFinite(pePrem) && pePrem >= 1.65);
-          return `
-            <section class="card card-compact">
-              <div class="card-head" style="margin-bottom:8px;">
-                <span class="eyebrow">4 道防守护栏距离（周五锁档）</span>
-                <span class="pill ${g2Stale ? "warn" : (g1Ok && !g2Red && !g3Red && !g4Red ? "ok" : "danger")}">${g2Stale ? "双灯核验中" : (g1Ok && !g2Red && !g3Red && !g4Red ? "全绿顺风" : "触发防守")}</span>
-              </div>
-              <div class="metric-grid-2" style="margin-top:0;">
-                <div class="metric-tile">
-                  <div class="metric-tile-top"><span>年线 −2%</span><span style="color:${g1Ok === false ? "var(--danger)" : "var(--ok)"};font-weight:700;">${g1Ok === false ? "已跌破" : "站上"}</span></div>
-                  <strong class="num" style="font-size:15.5px;">${fmtPct(dev, true, 2)}</strong>
-                  <small class="num">MA200 $${fmt2(ctx.core.ma200)}</small>
-                </div>
-                <div class="metric-tile">
-                  <div class="metric-tile-top"><span>双灯变化</span><span style="color:${g2Stale ? "var(--warn)" : (g2Red ? "var(--danger)" : "var(--ok)")};font-weight:700;">${g2Stale ? "暂用旧值" : (g2Red ? "转紧" : "温和")}</span></div>
-                  <strong class="num" style="font-size:14.5px;">${Number.isFinite(baaChg) ? (baaChg > 0 ? "+" : "") + baaChg.toFixed(2) + "pp" : "—"}</strong>
-                  <small class="num">红线 +0.25 / NFCI ${Number.isFinite(nfciChg) ? (nfciChg > 0 ? "+" : "") + nfciChg.toFixed(3) : "—"} (红线 +0.12)</small>
-                </div>
-                <div class="metric-tile">
-                  <div class="metric-tile-top"><span>绝对信用</span><span style="color:${g3Red ? "var(--danger)" : "var(--ok)"};font-weight:700;">${g3Red ? "冻结" : "安全"}</span></div>
-                  <strong class="num" style="font-size:15.5px;">${Number.isFinite(baaPct) ? baaPct.toFixed(2) + "%" : "—"}</strong>
-                  <small class="num">红线 ≥3.00% / NFCI ${Number.isFinite(nfciV) ? nfciV.toFixed(3) : "—"}</small>
-                </div>
-                <div class="metric-tile">
-                  <div class="metric-tile-top"><span>极端估值</span><span style="color:${g4Red ? "var(--danger)" : "var(--ok)"};font-weight:700;">${g4Red ? "泡沫" : "安全"}</span></div>
-                  <strong class="num" style="font-size:15.5px;">${Number.isFinite(fwdPe) ? fwdPe.toFixed(1) + "x" : "—"}</strong>
-                  <small class="num">&lt;32x · 相对标普 ${Number.isFinite(pePrem) ? pePrem.toFixed(2) + "x" : "—"}</small>
-                </div>
-              </div>
-            </section>
-          `;
-        })()}
-
-        <!-- 剩余动态分批排期 -->
-        <section class="card card-compact">
-          <div class="card-head">
-            <span class="eyebrow">剩余排期（${isRmb ? "100股整手 · " : ""}跳过休市日）</span>
-            <span class="pill plain num">共 ${ctx.remSchedule.length} 笔 · 每 ${ctx.stepDays} 交易日</span>
-          </div>
-          ${ctx.switchNote ? `
-            <div style="margin:-2px 0 9px;padding:7px 10px;border-radius:10px;background:${ctx.isSwitchClamp ? "var(--brand-soft)" : "rgba(148,163,184,0.12)"};border:1px solid ${ctx.isSwitchClamp ? "rgba(13,148,136,0.28)" : "var(--line)"};font-size:11.5px;line-height:1.45;color:var(--ink-2);">
-              <strong style="color:${ctx.isSwitchClamp ? "var(--brand)" : "var(--ink)"};">${ctx.isSwitchClamp ? "切灯衔接" : "节奏切换"}：</strong>${esc(ctx.switchNote)}
-            </div>
-          ` : ""}
-          ${ctx.remSchedule.length ? `
-            <div class="check-list">
-              ${ctx.remSchedule.map((tr) => `
-                <div class="tranche-row" style="${tr.isDue ? "border-color:rgba(217,119,6,0.55);background:rgba(217,119,6,0.06);" : ((tr.isTodayDue || tr.isSwitchTriggered) ? "border-color:var(--brand);background:var(--brand-soft);" : "")}">
-                  <div style="min-width:0;">
-                    <strong style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;">
-                      <span>第 ${tr.seq} 笔 · ${tr.pctOfTotal.toFixed(0)}%</span>
-                      <span class="num" style="color:var(--brand)">(${fmtMoney(tr.amount, isRmb)})</span>
-                      ${tr.isDue ? `<span class="pill warn" style="padding:1px 6px;font-size:10px;">已到期·待核</span>` : (tr.isSwitchTriggered ? `<span class="pill ok" style="padding:1px 6px;font-size:10px;">切灯触发</span>` : (tr.isTodayDue ? `<span class="pill ok" style="padding:1px 6px;font-size:10px;">今日执行</span>` : `<span class="pill plain" style="padding:1px 6px;font-size:10px;">未到期</span>`))}
-                    </strong>
-                    <small class="num">
-                      ${esc(tr.execDate)} · ${isRmb ? `${tr.wholeSh} 股（${tr.lotCount} 手）` : `约 ${tr.wholeSh >= 1 ? tr.wholeSh : tr.exactSh.toFixed(2)} 股`} ${esc(tr.symbol)}
-                      ${isRmb && tr.oddCash >= 1 ? ` · <span style="white-space:nowrap">零头 ${fmtMoney(tr.oddCash, true)}</span>` : ""}
-                      ${tr.estInterest >= 1 ? ` · <span style="white-space:nowrap">息 +${fmtMoney(tr.estInterest, isRmb)}</span>` : ""}
-                    </small>
-                  </div>
-                  <button type="button" class="tranche-btn" data-tranche-fill="${tr.seq - ctx.fills.length - 1}">${tr.isDue ? "补打卡" : "打卡"}</button>
-                </div>
-              `).join("")}
-            </div>
-          ` : `<p style="margin:0;font-size:12.5px;color:var(--muted);">${ctx.overSpent > 0.5 ? "当前已超支，已停止后续排期，请核对预算或成交明细。" : "本轮预算已全部买入完成，稳步长期持有。"}</p>`}
-        </section>
-
-        <!-- 已成交明细（支持修改与撤销，全走底部抽屉） -->
-        <section class="card card-compact">
-          <div class="card-head">
-            <span class="eyebrow">已打卡成交记录（共 ${ctx.fills.length} 笔）</span>
-            <span class="pill ${unlocked ? "ok" : "plain"}">${unlocked ? "AES-256 加密保存" : "本机自动保存"}</span>
-          </div>
-          ${ctx.fills.length ? `
-            <div class="check-list">
-              ${ctx.fills.map((f, idx) => `
-                <div class="fill-row">
-                  <div class="fill-row-info">
-                    <strong class="num">${esc(f.symbol)} · ${isRmb ? fmt3(Number(f.fillPrice)) : "$" + fmt2(Number(f.fillPrice))} × ${f.shares} 股</strong>
-                    <small class="num">${esc(f.date)} · 实付 ${fmtMoney((Number(f.fillPrice) || 0) * (Number(f.shares) || 0), isRmb)}</small>
-                  </div>
-                  <div class="fill-row-ops">
-                    <button type="button" class="mini-action-btn" data-fill-edit="${idx}">修改</button>
-                    <button type="button" class="mini-action-btn is-danger" data-fill-del="${idx}">撤销</button>
-                  </div>
-                </div>
-              `).join("")}
-            </div>
-          ` : `<p style="margin:0;font-size:12.5px;color:var(--muted);">暂无打卡成交记录。点击上方任意排期的「打卡」或「＋ 记一笔成交」即可用清爽底部表单录入。</p>`}
-        </section>
       </div>
-    `;
+      <div class="grid-2">
+        <div class="field"><label for="entry-rf-inp">短债年化（%）</label>
+          <input id="entry-rf-inp" type="number" inputmode="decimal" class="input num" min="0" max="20" step="any" value="${ctx.rfPct.toFixed(2)}" required></div>
+        <div class="field"><label for="entry-start-inp">启动锚点 ${ctx.firstFillDate ? "· 已锁定" : ""}</label>
+          <input id="entry-start-inp" type="date" class="input num" value="${esc(ctx.effectiveStart)}" ${ctx.firstFillDate ? "disabled" : ""}></div>
+      </div>
+      <small class="note">${ctx.firstFillDate ? `锚点为首笔成交日，后续从 ${esc(ctx.lastFillDate)} 顺延。` : "首次成交前可调整锚点，留空取最近交易日。"}</small>
+      <button type="button" class="btn-primary" id="entry-params-save">更新参数与锚点</button>
+    </section>`;
   }
 
-  /* ========================================================================
-   * 7. 渲染 Tab 3：赔率（P2 独立胜率 × 赔率 EV 分析一级模块）
-   * ======================================================================== */
+  function renderSchedule(ctx) {
+    const { isRmb, remSchedule, fills } = ctx;
+    const empty = ctx.isPaused ? "数据待核验，已暂停排期并保留成交记录。" : ctx.overSpent > .005 ? "已超出预算，暂停排期。"
+      : ctx.budget <= 0 ? "请设置建仓预算。" : ctx.remCash < .05 ? "本轮预算已全部买入。"
+      : !ctx.refPrice ? "参考价待核验，暂不排期。" : `剩余现金不足${isRmb ? "一手（100 股）" : "最小买入量"}。`;
+    return `<section class="card schedule-card">
+      <div class="card-head"><h2>剩余排期 <small>${remSchedule.length} 笔</small></h2>
+        <small>${isRmb ? "100 股整手 · " : ""}每 ${ctx.stepDays} 个交易日</small></div>
+      ${ctx.switchNote && remSchedule.length ? `<p class="switch-note">${esc(ctx.switchNote)}</p>` : ""}
+      ${remSchedule.length ? `<ol class="timeline">
+        ${remSchedule.map((tr, i) => {
+          const label = tr.isDue ? "已到期·待核" : tr.isSwitchTriggered ? "切灯触发" : tr.isTodayDue ? "今日执行" : "未到期";
+          const cls = tr.isDue ? "due" : tr.isSwitchTriggered || tr.isTodayDue ? "current" : "future";
+          const qty = isRmb ? `${fmt0(tr.wholeSh)} 股 · ${tr.lotCount} 手` : `约 ${tr.wholeSh >= 1 ? tr.wholeSh : tr.exactSh.toFixed(2)} 股`;
+          return `<li class="tranche-row ${cls}">
+            <div>
+              <div class="tranche-head"><time datetime="${esc(tr.execDate)}">${esc(tr.execDate)}</time><span>${label}</span></div>
+              <b>第 ${tr.seq} 笔 · <span data-private>${fmtMoney(tr.amount, isRmb)}</span> <small>${tr.pctOfTotal.toFixed(0)}%</small></b>
+              <small data-private>${esc(tr.symbol)} · ${qty}${tr.estInterest >= 1 ? ` · 息 +${fmtMoney(tr.estInterest, isRmb)}` : ""}</small>
+            </div>
+            <button type="button" class="tranche-btn" data-tranche-fill="${i}" aria-label="第 ${tr.seq} 笔${tr.isDue ? "补打卡" : "打卡"}">${tr.isDue ? "补打卡" : "打卡"}</button>
+          </li>`;
+        }).join("")}</ol><div class="split schedule-foot"><small>已跳过休市日</small><small data-private>短债 ${ctx.rfPct.toFixed(2)}% · 预计增息 ${fmtMoney(ctx.totalInterest, isRmb)}</small></div>`
+        : `<p class="note">${empty}</p>`}
+    </section>
+    <section class="card fills">
+      <div class="card-head"><h2>成交记录 <small>${fills.length} 笔</small></h2>
+        <button type="button" class="text-btn" id="entry-share">${icon("share", 16)} 微信分享</button></div>
+      ${fills.map((f, idx) => `<div class="fill-row">
+        <div class="fill-row-info" data-private>
+          <strong>${esc(f.symbol)} · ${isRmb ? "¥" + fmt3(Number(f.fillPrice)) : "$" + fmt2(Number(f.fillPrice))} × ${esc(f.shares)} 股</strong>
+          <small>${esc(f.date)} · 实付 ${fmtMoney(Number(f.fillPrice) * Number(f.shares), isRmb, 2)}</small>
+        </div>
+        <div class="fill-row-ops">
+          <button type="button" class="text-btn" data-fill-edit="${idx}">修改</button>
+          <button type="button" class="text-btn danger" data-fill-del="${idx}">撤销</button>
+        </div>
+      </div>`).join("") || `<small>打卡后，可在这里修改或撤销成交。</small>`}
+    </section>`;
+  }
+
+  function renderEtfRank(ctx) {
+    if (!ctx.isRmb) return "";
+    const { cn, cheapestCn: best } = ctx;
+    const premium = (it) => it.tradable && Number.isFinite(it.est_prem_pct) ? it.est_prem_pct : Infinity;
+    const items = [...ctx.cnItems].sort((a, b) => premium(a) - premium(b));
+    const max = Math.max(1, ...items.map((it) => Math.abs(it.est_prem_pct || 0)));
+    return `<section class="card etf-rank" id="etf-rank">
+      <div class="card-head"><h2>纳指 ETF 溢价榜 ${tipBtn("cn_premium")}</h2><small>${esc(cn.quote_day || "报价待核")}</small></div>
+      ${best && Number.isFinite(cn.save_vs_ref_pp) && cn.save_vs_ref_pp > 0 ? `<div class="pk-summary"><div><b>低费率最省 ${cn.save_vs_ref_pp.toFixed(2)}pp</b><small>${esc(best.code)} 对比 ${esc(cn.save_ref_code || "513100")}</small></div><small>按估算溢价排序</small></div>` : ""}
+      <div class="pk-list">
+        ${items.map((it, i) => {
+          const picked = it.code === ctx.pickedCn?.code;
+          const unavailable = !it.tradable;
+          const badge = unavailable ? it.suspended || it.status === "suspended" ? "停牌" : "待核" : picked ? "已选" : "";
+          const cls = it.est_prem_pct >= 12 ? "danger" : it.vs_med60_pp > 3 ? "warn" : "";
+          return `<div class="pk-card ${picked ? "is-picked" : ""}" ${!state.pkExpanded && i >= 3 ? "hidden" : ""}>
+            <button type="button" class="pk-choice" data-pick-cn="${esc(it.code)}" data-tradable="${it.tradable ? "1" : "0"}" aria-pressed="${picked}">
+              <span class="pk-rank">${i + 1}</span>
+              <span><b>${esc(it.name)}</b> <em>${badge}</em><small>${esc(it.code)} · ¥${fmt3(it.price)} · 费率 ${esc(it.fee_pct)}%</small></span>
+              <span class="pk-bar"><strong class="${cls}">${fmtPct(it.est_prem_pct)}</strong>${progress(Math.abs(it.est_prem_pct || 0) / max * 100)}</span>
+            </button>
+          </div>`;
+        }).join("")}
+      </div>
+      <div class="split">
+        <button type="button" class="text-btn" id="toggle-pk" aria-expanded="${state.pkExpanded}">${state.pkExpanded ? "收起" : `展开全部 ${items.length} 只`} ${icon("down", 15)}</button>
+        <button type="button" class="text-btn" id="pk-details">比价明细 ${icon("arrow", 15)}</button>
+      </div>
+    </section>`;
+  }
+
+  function openEtfDetails() {
+    const ctx = computeEntryContext();
+    const { cn } = ctx;
+    openSheet("场内 ETF 比价明细", `报价 ${cn.quote_day || "待核"} · USD/CNY ${cn.usdcny?.toFixed(4) || "—"} ${cn.usdcny_date || ""}`, ctx.cnItems.map((it) => {
+      const turnover = !Number.isFinite(it.turnover_wan) ? "—" : it.turnover_wan >= 10000 ? `${(it.turnover_wan / 10000).toFixed(2)} 亿` : `${fmt0(it.turnover_wan)} 万`;
+      return `<div class="meta-box">
+        <h3>${esc(it.name)} · ${esc(it.code)}</h3>
+        <div class="meta-row"><span>${it.low_fee ? "低费率" : "高费率对照"} ${esc(it.fee_pct)}%</span><strong>溢价 ${fmtPct(it.est_prem_pct)}</strong></div>
+        <div class="meta-row"><span>现价 · 涨跌</span><b>¥${fmt3(it.price)} · ${fmtPct(it.chg_pct)}</b></div>
+        <div class="meta-row"><span>估算净值 · 成交额</span><b>${it.est_nav?.toFixed(4) || "—"} · ${turnover}</b></div>
+        ${[30, 60].map((d) => `<div class="meta-row"><span>${d} 日中位 · 偏离</span><b>${fmtPct(it[`med${d}_prem_pct`])} · ${signed(it[`vs_med${d}_pp`], 2, "pp")}</b></div>`).join("")}
+        <div class="meta-row"><span>下次开盘参考净值</span><b>${it.next_open_est_nav?.toFixed(4) || "—"} · 隔夜 ${fmtPct(it.overnight_us_chg_pct)}</b></div>
+      </div>`;
+    }).join("") + `<small>默认短债年化 ${esc(cn.default_rf_pct ?? 1.5)}%</small>`);
+  }
+
+  function renderGuards(ctx) {
+    const f = ctx.qm.factors || {};
+    const stale = f.macro_state === "stale";
+    const guards = [
+      ["年线位置", [["距年线", ctx.core.dev200_pct, -2, -14, 14, "%", 2, true]], false, `MA200 $${fmt2(ctx.core.ma200)}`],
+      ["双灯变化", [["BAA", f.baa_chg20_pp, .25, -.20, .36, "pp", 2], ["NFCI", f.nfci_chg, .12, -.10, .18, "", 3]], !!f.macro_red],
+      ["绝对信用", [["BAA", f.baa10y_pct, 3, 0, 4, "%", 2], ["NFCI", f.nfci, .25, -1, .6, "", 3]]],
+      ["极端估值", [["前瞻", f.fwd_pe, 32, 0, 43, "×", 1], ["相对", f.pe_prem_vs_spx, 1.65, 0, 2.2, "×", 2]]],
+    ].map(([name, rows, forced, note], i) => {
+      const bad = forced || rows.some(([, val, limit, , , , , reverse]) => Number.isFinite(val) && (reverse ? val <= limit : val >= limit));
+      const pending = ((i === 1 || i === 2) && stale) || (!bad && rows.some(([, x]) => !Number.isFinite(x)));
+      const tone = pending ? "warn" : bad ? "danger" : "ok";
+      return { name, tone, html: `<div class="guard"><h3 class="signal ${tone}">${name}<small>${pending ? "待核" : bad ? "触发" : "通过"}</small></h3>
+        ${rows.map(([label, val, limit, low, high, unit, dp, reverse]) => {
+          const value = i === 1 || reverse || unit === "" ? signed(val, dp, unit) : Number.isFinite(val) ? val.toFixed(dp) + unit : "—";
+          return `<div class="guard-pair"><small>${label}</small> <b>${value}</b> <small>/ ${i === 1 ? "+" : ""}${limit}${unit}</small></div>
+            ${gauge(val, limit, low, high, tone, reverse)}`;
+        }).join("")}${note ? `<small>${note}</small>` : ""}
+      </div>` };
+    });
+    const status = guards.some((g) => g.tone === "danger") ? "触发防守" : guards.some((g) => g.tone === "warn") ? "等待核验" : "全部通过";
+    return `<section class="card guards">
+      <div class="card-head"><h2>四道防守护栏</h2><small>周五锁档 · ${status}</small></div>
+      <div class="guard-grid">${guards.map((g) => g.html).join("")}</div>
+    </section>`;
+  }
+
+  function renderEntryTab() {
+    if (savingMember) return '<section class="card" aria-busy="true" role="status">正在保存云端成员账本…</section>';
+    const meta = getVaultMeta();
+    const members = meta.isAdmin ? getManagedMembers() : [];
+    const owner = getActiveEntryOwner();
+    const sync = window.wealthCloudSync?.getStatus() || {};
+    if (meta.isAdmin && owner !== "self" && !members.some(m => m.id === owner && !m.storeInvalid)) return renderBooksOverview(meta, members, sync);
+    const ctx = computeEntryContext();
+    return `<div class="stack entry-view">
+      ${segmented("建仓通道", "entry-ch", ctx.book.market, [["cn_etf_rmb", "人民币 ETF"], ["qqqm_usd", "美元 QQQM"]])}
+      ${ctx.isPaused ? `<div class="notice-strip">部分行情或双灯数据待核验，暂停自动排期。已记录的成交不受影响。</div>` : ""}
+      ${renderLedger(ctx, members.find((m) => m.id === owner), sync)}
+      ${renderEntryParams(ctx)}
+      ${renderSchedule(ctx)}
+      ${renderEtfRank(ctx)}
+      ${renderGuards(ctx)}
+    </div>`;
+  }
+
+  function renderExpectation(card) {
+    const v = card.viz;
+    const pos = (n) => 6 + 308 * clamp((n - v.rangeMin) / (v.rangeMax - v.rangeMin), 0, 1);
+    const left = pos(v.p20), mid = pos(v.p50), right = pos(v.p80), zero = pos(0);
+    const markers = [v.p20, v.p50, v.p80];
+    const name = { v32: "两融 V3.2", qqqm: "纳指建仓 V3.3", smh: "半导体 SMH" }[card.id];
+    const tail = v.p20Positive ? "P20 为正" : v.tailRatio != null ? v.tailRatio.toFixed(1) + "×" : "—";
+    const omega = v.omega === null ? 100 : v.omega / (1 + v.omega) * 100;
+    return `<section class="card ev-card" data-tone="${v.tone}">
+      <div class="split ev-title"><h2>${name}</h2><small>${esc(card.horizon)} ${tipBtn("bayes_ev")}</small></div>
+      <div class="split ev-focus">
+        <strong class="hero-value ${v.evVal >= 0 ? "ok" : "danger"}">${fmtPct(v.evVal, true, 1)}</strong>
+        <span><b>${esc(card.regime)}</b><small>全期基准 ${fmtPct(v.priorEv, true, 1)}</small></span>
+      </div>
+      <div class="ev-metrics-row">
+        <button type="button" data-tip-key="neff_conf" class="stat"><small>有效样本 Neff</small><strong>${v.neff} <small>${esc(v.neffUnit)}</small></strong>
+          <span class="conf-bars" aria-label="${esc(v.confLabel)}">${[1, 2, 3, 4].map(n => `<i class="${n <= v.confBars ? "is-on" : ""}"></i>`).join("")}</span></button>
+        <div class="stat"><small>胜率</small><strong>${fmtPct(v.wr, false, 1)}</strong>${progress(v.wr)}</div>
+        <button type="button" data-tip-key="omega_ratio" class="stat"><small>Omega Ω</small><strong>${v.omega?.toFixed(2) ?? "∞"}</strong>
+          ${progress(omega, "omega-share")}</button>
+      </div>
+      <div class="ev-dist-wrap">
+        <svg viewBox="0 0 320 36" role="img" aria-label="收益分位区间 P20 至 P80，中位数 ${fmtPct(v.p50)}">
+          <line x1="6" x2="314" y1="20" y2="20" stroke="var(--track)" stroke-width="3" stroke-linecap="round"/>
+          <rect x="${left}" y="15" width="${right-left}" height="10" rx="5" fill="var(--brand)" opacity=".22"/>
+          ${left < zero ? `<path d="M${left} 20H${Math.min(zero,right)}" stroke="var(--danger)" stroke-width="3" stroke-linecap="round"/>` : ""}
+          <path d="M${zero} 6V33" stroke="var(--muted)" stroke-dasharray="2 2"/>
+          <path d="M${left} 13v14M${right} 13v14" stroke="var(--brand)" stroke-width="1.5"/>
+          <circle cx="${mid}" cy="20" r="5.6" fill="var(--brand)" stroke="var(--surface)" stroke-width="2"/>
+          ${!v.isFullBase ? `<circle cx="${pos(v.rawEv)}" cy="6" r="3" stroke="var(--muted)" fill="var(--surface)"/>` : ""}
+          <circle cx="${pos(v.evVal)}" cy="6" r="3" fill="var(--ink)"/>
+        </svg>
+        <div class="split">${markers.map((x, i) => `<span>${["P20", "P50", "P80"][i]} <b>${fmtPct(x, true, 1)}</b></span>`).join("")}</div>
+      </div>
+      <p class="ev-advice">${esc(card.action)}</p>
+      <details class="ev-detail">
+        <summary>${esc(v.confLabel)} · 尾部比 ${tail} ${icon("down", 15)}</summary>
+        <div class="meta-row"><span>原始 EV → 收缩 EV ${tipBtn("bayes_ev")}</span><b>${fmtPct(v.rawEv)} → ${fmtPct(v.evVal)}</b></div>
+        <div class="meta-row"><span>尾部分位比 ${tipBtn("tail_ratio")}</span><b>${tail}</b></div>
+        <div class="ev-ruler-track"><span class="ev-ruler-dot" style="left:${v.rulerPct}%"></span></div>
+        <div class="split ev-ruler-labels">${v.rulerLabels.map(l => `<small>${esc(l)}</small>`).join("")}</div>
+        <small>有效样本条为置信等级，Ω 条表示正期望贡献占正负贡献绝对值之和的比例。区间图虚线为零，蓝点为中位数。</small>
+      </details>
+    </section>`;
+  }
+
   function renderOddsTab() {
     let evalSnap = state.snapshot;
     if (state.oddsOptionA) {
@@ -1903,127 +1832,75 @@
     const v32Card = cards[0];
     const volHigh = Number.isFinite(v32Card.viz.vol20) && v32Card.viz.vol20 >= 30;
     const cheapVal = lens.valuation && Number.isFinite(lens.valuation.rank5y) && lens.valuation.rank5y <= 20;
-    let briefTone = "ok", briefTitle = "顺风低波 · 胜率赔率共振", briefText = "各账户所处水位较均衡，严格跟随周检机械信号与固定档位执行。";
+    let briefTone = "ok", briefTitle = "低波动，按周检档位执行", briefText = "各账户所处水位较均衡，严格跟随周检机械信号与固定档位执行。";
     if (state.oddsOptionA) {
       briefTone = "warn";
       briefTitle = "选项 A 预演：偏离年线 +14% 高位警戒";
-      briefText = "高位新开收缩 Ω 显著低于全期均值，空仓新开建议主动收手至 35% 半档试探；已持仓不减。";
+      briefText = "预演年线偏离 +14% 时的收益分布。选项 A 将新开档位降至 35%，已持仓不减。";
     } else if (volHigh && cheapVal) {
       briefTone = "warn";
-      briefTitle = "高波洗盘错配 · 前视镜已显安全垫";
-      briefText = `前瞻 PE 处于低分位、期权定价提示风浪退潮，但实测波动仍偏高（${v32Card.viz.vol20?.toFixed(1)}%）。坚持「现货敢拿、闲钱按月慢接、两融死守 0%」，等波动跌回 30% 以下。`;
+      briefTitle = "估值偏低，波动仍高";
+      briefText = `20 日波动率 ${v32Card.viz.vol20.toFixed(1)}%，仍高于 30% 红线。融资维持 0%，现货按周五锁定的节奏执行。`;
     } else if (volHigh) {
       briefTone = "danger";
-      briefTitle = "高波禁飞期 · 严拒杠杆方差税";
-      briefText = "当前两融空仓不是看空，而是拒绝给剧烈震荡交天价方差税。耐心等待右侧波动率收敛。";
+      briefTitle = "高波动，暂停新开融资";
+      briefText = "20 日波动率触及 30% 红线，待波动回落后再核对开仓条件。";
     }
 
     return `
       <div class="stack">
         <!-- 首席参谋本周总判 -->
         <section class="card card-compact hero-decision" data-tone="${briefTone}">
-          <div class="card-head" style="margin-bottom:6px;">
-            <span class="eyebrow inline-title">首席参谋本周总判${tipBtn("bayes_ev")}</span>
-            <button type="button" class="mini-action-btn ${state.oddsOptionA ? "is-brand" : ""}" id="btn-toggle-opt-a">${state.oddsOptionA ? "✓ 预演选项A中" : "预演选项A (+14%)"}</button>
+          <div class="card-head"><span class="eyebrow">本周赔率 ${tipBtn("bayes_ev")}</span>
+            <button type="button" class="text-btn" id="btn-toggle-opt-a" aria-pressed="${state.oddsOptionA}">${state.oddsOptionA ? "退出选项 A 预演" : "预演选项 A +14%"}</button>
           </div>
-          <strong style="display:block;font-size:14.5px;margin-bottom:4px;">${esc(briefTitle)}</strong>
-          <p class="hero-reason" style="font-size:12.5px;">${esc(briefText)}</p>
+          <h2 class="odds-brief">${esc(briefTitle)}</h2>
+          <p class="hero-reason">${esc(briefText)}</p>
+          <div class="quick-nav">
+            ${[["rbp", "马氏 RBP"], ["kelly", "半凯利"], ["forward", "前视镜"], ...(payoff ? [["rounds", "盈亏"]] : []), ...(ddRec?.episodes?.length ? [["recovery", "回撤"]] : [])].map(([id, name]) =>
+              `<button type="button" data-section="${id}">${name}</button>`).join("")}
+          </div>
         </section>
-
-        <!-- 1. 三账户动态期望卡 -->
-        <div class="section-label"><span>① 三账户动态期望（贝叶斯收缩 · Ω 赔率）</span>${tipBtn("omega_ratio")}</div>
-        ${cards.map((c) => {
-          const v = c.viz;
-          return `
-            <section class="card card-compact ev-card" data-tone="${v.tone}">
-              <div class="card-head" style="margin-bottom:4px;">
-                <strong style="font-size:14px;">${esc(c.account)}</strong>
-                <span class="pill ${v.tone}" style="font-size:10.5px;">${esc(c.regime)}</span>
-              </div>
-              <div class="ev-metrics-row">
-                <div class="ev-mini-kpi">
-                  <small>${esc(c.horizon)}${tipBtn("bayes_ev")}</small>
-                  <strong class="num" style="color:${v.evVal >= 0 ? "var(--ok)" : "var(--danger)"}">${fmtPct(v.evVal, true, 1)}</strong>
-                </div>
-                <div class="ev-mini-kpi">
-                  <small>欧米伽 Ω(0)${tipBtn("omega_ratio")}</small>
-                  <strong class="num">${v.omega !== null ? v.omega.toFixed(2) : "∞"}</strong>
-                </div>
-                <div class="ev-mini-kpi">
-                  <small>胜率 · Tail${tipBtn("tail_ratio")}</small>
-                  <strong class="num" style="font-size:14px;">${v.wr.toFixed(0)}% / ${v.p20Positive ? "P20+" : (v.tailRatio != null ? v.tailRatio.toFixed(1) + "x" : "—")}</strong>
-                </div>
-              </div>
-              <div class="ev-dist-wrap">${renderDistSvg(v, c.id)}</div>
-              <div class="ev-ruler">
-                <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
-                  <span><span class="conf-bars">${[1, 2, 3, 4].map((n) => `<i class="${n <= v.confBars ? "is-on" : ""}"></i>`).join("")}</span>${esc(v.confLabel)} · Neff ${v.neff}${esc(v.neffUnit)}</span>
-                  <span class="num" style="color:var(--muted)">基准 ${fmtPct(v.priorEv, true, 1)}</span>
-                </div>
-                <div class="ev-ruler-track"><span class="ev-ruler-dot" style="left:${v.rulerPct.toFixed(1)}%"></span></div>
-                <div class="ev-ruler-labels num">${v.rulerLabels.map((l) => `<span>${esc(l)}</span>`).join("")}</div>
-              </div>
-              <p class="ev-advice">${esc(c.action)}</p>
-            </section>
-          `;
-        }).join("")}
-
-        <!-- 2. 马氏距离连续核 RBP -->
-        <section class="card card-compact">
-          <div class="card-head">
-            <span class="eyebrow inline-title">② 马氏距离连续核 RBP${tipBtn("mahalanobis_rbp")}</span>
-            <div class="chip-row" style="gap:4px;">
-              ${[["NDX", "NDX"], ["SMH", "SMH"]].map(([k, l]) =>
-                `<button type="button" class="chip-btn is-sm ${state.oddsRbpAsset === k ? "is-active" : ""}" data-rbp-asset="${k}">${l}</button>`
-              ).join("")}
-            </div>
+        <div class="section-label"><h2>三账户动态期望</h2><span>贝叶斯收缩 ${tipBtn("omega_ratio")}</span></div>
+        ${cards.map(renderExpectation).join("")}
+        <section class="card" id="odds-rbp">
+          <div class="card-head"><h2>马氏距离 RBP ${tipBtn("mahalanobis_rbp")}</h2>
+            ${segmented("马氏距离标的", "rbp-asset", state.oddsRbpAsset, [["NDX", "NDX"], ["SMH", "SMH"]], "compact")}
           </div>
           ${rbpRel ? `
             <div class="notice-strip ${rbpRel.tone === "danger" ? "is-danger" : rbpRel.tone === "ok" ? "is-ok" : ""}" style="margin-bottom:8px;">
               <strong class="inline-title">${esc(rbpRel.badge)}${tipBtn("turbulence")}</strong><br>
-              <span style="font-size:11.5px;">最近 6 例距离 ${rbpRel.nn_mahal?.toFixed(2)}（${rbpRel.nn_mahal_pct?.toFixed(0)}% 分位）· 有效独立周期 Neff ${rbpRel.neff_120?.toFixed(1)}</span>
+              <span class="rbp-sample">最近 6 例距离 ${rbpRel.nn_mahal?.toFixed(2)} · ${rbpRel.nn_mahal_pct?.toFixed(0)}% 分位 · Neff ${rbpRel.neff_120?.toFixed(1)}</span>
             </div>
           ` : ""}
           ${rbp?.horizons ? `
-            <div class="rbp-grid">
-              ${[["d60", "60日 (~3月)", false], ["d120", "120日 (主窗)", true], ["d250", "250日 (~1年)", false]].map(([hk, hl, isMain]) => {
-                const h = rbp.horizons[hk];
+              <table class="compact-table rbp-table">
+              <thead><tr><th>周期</th><th>EV</th><th>胜率</th><th>Ω</th><th>预期回撤</th></tr></thead>
+              <tbody>${[60,120,250].map(days => {
+                const h = rbp.horizons[`d${days}`];
                 if (!h) return "";
-                return `
-                  <div class="rbp-col ${isMain ? "is-main" : ""}">
-                    <small>${hl}</small>
-                    <strong class="num" style="color:${h.ev >= 0 ? "var(--ok)" : "var(--danger)"}">${fmtPct(h.ev, true, 1)}</strong>
-                    <div class="rbp-sub num">
-                      胜率 ${h.win_rate?.toFixed(0)}% · Ω ${h.omega?.toFixed(2) ?? "—"}<br>
-                      回撤 ${fmtPct(h.expected_max_dd, true, 1)}<br>
-                      ≤${h.crash_thr}% <b>${h.crash_prob?.toFixed(1)}%</b>
-                    </div>
-                  </div>
-                `;
-              }).join("")}
-            </div>
-            <small style="display:block;margin-top:8px;color:var(--muted);">30 年滚动盲测提示：马氏核强项在预判 120 日最大回撤与尾部暴跌概率；点预测涨幅仅作语境参考。</small>
+                return `<tr class="${days === 120 ? "is-hi" : ""}"><th>${days} 日</th><td>${fmtPct(h.ev, true, 1)}</td><td>${fmtPct(h.win_rate, false, 0)}</td><td>${h.omega?.toFixed(2) ?? "—"}</td><td>${fmtPct(h.expected_max_dd, true, 1)}</td></tr>`;
+              }).join("")}</tbody>
+            </table>
+            <div class="ev-metrics-row">${[60,120,250].map(days => {
+              const h = rbp.horizons[`d${days}`];
+              return h ? stat(`${days} 日 ≤${esc(h.crash_thr)}%`, fmtPct(h.crash_prob, false, 1)) : "";
+            }).join("")}</div>
+            <small>下排为各周期跌破对应阈值的概率。30 年滚动盲测中，120 日最大回撤和尾部风险比涨幅点预测更有参考价值。</small>
           ` : `<p style="margin:0;color:var(--muted);font-size:12.5px;">暂无马氏距离连续核数据。</p>`}
         </section>
 
-        <!-- 3. 两融几何复利与半凯利安全仪 g(L) -->
-        <section class="card">
+        <section class="card" id="odds-kelly">
           <div class="chart-card-head">
-            <h2 class="chart-card-title inline-title">③ 几何复利与半凯利 g(L)${tipBtn("ergodicity_drag")}</h2>
-            <button type="button" class="landscape-btn" id="btn-fs-kelly">⛶ 横屏全屏</button>
+            <h2 class="chart-card-title">半凯利与复利 g(L) ${tipBtn("ergodicity_drag")}</h2>
+            <button type="button" class="landscape-btn" id="btn-fs-kelly">${icon("expand", 18)} 全屏</button>
           </div>
-          <div class="chip-row" style="margin-bottom:8px;">
-            ${[
-              ["live", `实测波动 ${kelly.liveVolPct}%`],
-              ["option", `期权前瞻 ${kelly.optVolPct}%`],
-              ["calm", `低波常景 ${kelly.calmVolPct}%`],
-            ].map(([k, l]) =>
-              `<button type="button" class="chip-btn is-sm ${state.oddsKellyScenario === k ? "is-active" : ""}" data-kelly-sc="${k}">${l}</button>`
-            ).join("")}
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
-            <span class="pill ${kelly.tone}">${esc(kelly.statusBadge)}</span>
-            <span class="num inline-title" style="font-size:11.5px;color:var(--muted);">半凯利上限 ${kelly.safeCapPct}%${tipBtn("fractional_kelly")}</span>
+          ${segmented("波动情景", "kelly-sc", state.oddsKellyScenario, [
+            ["live", `实测 ${kelly.liveVolPct}%`], ["option", `期权 ${kelly.optVolPct}%`], ["calm", `低波 ${kelly.calmVolPct}%`],
+          ], "compact")}
+          <div class="split kelly-status">
+            <b class="${kelly.tone}">${esc(kelly.statusBadge)}</b>
+            <span>上限 ${kelly.safeCapPct}% ${tipBtn("fractional_kelly")}</span>
           </div>
           <div class="chart-hud" id="kelly-hud">按住曲线滑动查看任意杠杆率方差税与净复利</div>
           <div class="chart-stage" id="kelly-stage" style="height:210px;"></div>
@@ -2047,11 +1924,11 @@
         </section>
 
         <!-- 4. 前视镜双卡 -->
-        <div class="section-label"><span>④ 市场前视镜（定价了什么）</span></div>
+        <div class="section-label" id="odds-forward"><h2>市场前视镜</h2></div>
         <div class="grid-2" style="grid-template-columns:1fr;gap:10px;">
           <section class="card card-compact">
             <div class="card-head" style="margin-bottom:6px;">
-              <span class="eyebrow inline-title">前视镜① · Grinold-Kroner 5Y 估值锚${tipBtn("grinold_kroner")}</span>
+              <span class="eyebrow inline-title">① 五年估值锚${tipBtn("grinold_kroner")}</span>
               ${lens.valuation ? `<span class="pill ${lens.valuation.tone}" style="font-size:10.5px;">${esc(lens.valuation.regime)}</span>` : ""}
             </div>
             ${lens.valuation ? `
@@ -2066,7 +1943,7 @@
 
           <section class="card card-compact">
             <div class="card-head" style="margin-bottom:6px;">
-              <span class="eyebrow inline-title">前视镜② · 期权隐含曲面与 VRP${tipBtn("option_vrp")}</span>
+              <span class="eyebrow inline-title">② 期权与 VRP${tipBtn("option_vrp")}</span>
               ${lens.options ? `<span class="pill ${lens.options.tone}" style="font-size:10.5px;">${esc(lens.options.regime)}</span>` : ""}
             </div>
             ${lens.options ? `
@@ -2082,10 +1959,10 @@
 
         <!-- 5. 40 年 71 轮真实盈亏画像（Babe Ruth 右尾瀑布图） -->
         ${payoff ? `
-          <section class="card">
+          <section class="card" id="odds-rounds">
             <div class="chart-card-head">
-              <h2 class="chart-card-title inline-title">⑤ 71 轮真实盈亏画像${tipBtn("babe_ruth")}</h2>
-              <button type="button" class="landscape-btn" id="btn-fs-wf">⛶ 横屏全屏</button>
+              <h2 class="chart-card-title inline-title">${payoff.total} 轮盈亏分布${tipBtn("babe_ruth")}</h2>
+              <button type="button" class="landscape-btn" id="btn-fs-wf">${icon("expand", 18)} 全屏</button>
             </div>
             <div class="ev-metrics-row" style="margin-top:0;margin-bottom:10px;">
               <div class="ev-mini-kpi"><small>全期 Ω(0)</small><strong class="num" style="color:var(--ok)">${payoff.omega?.toFixed(2) ?? "—"}</strong></div>
@@ -2094,16 +1971,16 @@
             </div>
             <div class="chart-hud" id="wf-hud">滑动查看任意一轮历史开仓区间与超额收益</div>
             <div class="chart-stage" id="wf-stage" style="height:196px;"></div>
-            <small style="display:block;margin-top:6px;color:var(--muted);" class="num">${payoff.winCount} 胜（均盈 ${fmtPct(payoff.avgWin, true, 1)}pp）/ ${payoff.lossCount} 负（均亏 ${fmtPct(payoff.avgLoss, true, 1)}pp）· CVaR10 ${fmtPct(payoff.cvar10, true, 1)}pp</small>
+            <small style="display:block;margin-top:6px;color:var(--muted);" class="num">${payoff.winCount} 胜（均盈 ${signed(payoff.avgWin, 1, "pp")}）/ ${payoff.lossCount} 负（均亏 ${signed(payoff.avgLoss, 1, "pp")}）· CVaR10 ${signed(payoff.cvar10, 1, "pp")}</small>
           </section>
         ` : ""}
 
         <!-- 6. 历史同深度回撤修复路径统计 -->
         ${ddRec?.episodes?.length ? `
-          <section class="card">
+          <section class="card" id="odds-recovery">
             <div class="chart-card-head">
-              <h2 class="chart-card-title">⑥ 回撤修复路径（${ddRec.summary.count} 次跌破 ${fmtPct(ddRec.threshold_dd, true, 1)}）</h2>
-              <button type="button" class="landscape-btn" id="btn-fs-recov">⛶ 横屏全屏</button>
+              <h2 class="chart-card-title">回撤修复路径 <small>${ddRec.summary.count} 次跌破 ${fmtPct(ddRec.threshold_dd, true, 1)}</small></h2>
+              <button type="button" class="landscape-btn" id="btn-fs-recov">${icon("expand", 18)} 全屏</button>
             </div>
             <div class="ev-metrics-row" style="margin-top:0;margin-bottom:8px;">
               <div class="ev-mini-kpi"><small>形态分布</small><strong class="num" style="font-size:15px;">${ddRec.summary.v_count}V·${ddRec.summary.w_count}W·${ddRec.summary.l_count}L</strong></div>
@@ -2162,8 +2039,11 @@
   function getTrendSlice(symbol, rangeKey) {
     if (symbol === "SMH") {
       const daily = state.snapshot?.semiconductor?.history_daily || [];
-      const count = rangeKey === "3m" ? 65 : rangeKey === "1y" ? 260 : daily.length;
-      return daily.slice(-count);
+      if (rangeKey === "3m" || rangeKey === "1y") return daily.slice(rangeKey === "3m" ? -65 : -260);
+      const weekly = state.snapshot?.semiconductor?.history_weekly || [];
+      if (!weekly.length) return daily;
+      const series = rangeKey === "3y" ? weekly.slice(-156) : weekly;
+      return series.map((r) => [r[0], r[6], r[8], r[9], r[7], r[5], r[4], r[10]]);
     }
     const mkt = state.snapshot?.readings?.[symbol];
     if (!mkt) return [];
@@ -2185,6 +2065,21 @@
     return series;
   }
 
+  const marketSymbols = [["QQQ", "QQQ"], ["^GSPC", "标普 500"], ["SMH", "SMH"]];
+  const marketRanges = [["3m", "3 月"], ["1y", "1 年"], ["3y", "3 年"], ["all", "全量"]];
+  const symbolName = () => ({ QQQ: "纳指 100", "^GSPC": "标普 500", SMH: "半导体 SMH" }[state.trendSymbol]);
+
+  function trendLegend() {
+    const smh = state.trendSymbol === "SMH";
+    const items = [["brand", "收盘"], ["ma-long", "MA200"], ["ma-short", "MA20"]];
+    if (smh) {
+      items.push(["danger", "卖点 1"]);
+      if (canSeeCost()) items.push(["gold", "你的成本"]);
+    }
+    return items.map(([color, title]) => `<span><i style="background:var(--${color})"></i>${title}</span>`).join("") +
+      (smh ? "" : `<span class="band-key"><i></i>开 / 持 / 关</span>`);
+  }
+
   function renderMarketTab() {
     const sub = state.marketSub;
     let bodyHtml = "";
@@ -2193,53 +2088,31 @@
       const valList = state.snapshot?.valuation?.markets || [];
       const fwdList = state.snapshot?.forward_valuation?.markets || [];
       const cnItems = (state.snapshot?.qqqm_system?.cn_etfs?.items || []).slice(0, 6);
-      const unlocked = isUnlocked();
-
+      const weekly = ["3y", "all"].includes(state.trendRange);
       bodyHtml = `
-        <section class="card">
+        <section class="card trend-card">
+          ${segmented("行情标的", "trend-sym", state.trendSymbol, marketSymbols, "symbols")}
           <div class="chart-card-head">
-            <h2 class="chart-card-title">${state.trendSymbol === "SMH" ? "SMH 半导体价格通道" : state.trendSymbol === "^GSPC" ? "标普 500 走势与均线" : "纳指 100 (QQQ) 走势与开关"}</h2>
-            <button type="button" class="landscape-btn" id="btn-fs-trend">⛶ 横屏全屏</button>
+            <h2 class="chart-card-title">${symbolName()} <small>${weekly ? "周线" : "日线"}</small></h2>
+            <button type="button" class="landscape-btn" id="btn-fs-trend" aria-label="横屏全屏">${icon("expand", 18)} 全屏</button>
           </div>
-          <!-- 两行独立控件，390px 竖屏 100% 可见、零裁切 -->
-          <div class="chip-stack">
-            <div class="chip-line">
-              <span class="chip-line-lbl">标的</span>
-              ${[["QQQ", "QQQ"], ["^GSPC", "标普 500"], ["SMH", "SMH"]].map(([k, lbl]) =>
-                `<button type="button" class="chip-btn is-sm ${state.trendSymbol === k ? "is-active" : ""}" data-trend-sym="${k}">${lbl}</button>`
-              ).join("")}
-            </div>
-            <div class="chip-line">
-              <span class="chip-line-lbl">区间</span>
-              ${[["3m", "3月"], ["1y", "1年"], ["3y", "3年"], ["all", "全量"]].map(([k, lbl]) =>
-                `<button type="button" class="chip-btn is-sm ${state.trendRange === k ? "is-active" : ""}" data-trend-rng="${k}">${lbl}</button>`
-              ).join("")}
-            </div>
-          </div>
-          <div class="chart-hud" id="trend-hud">单指按住曲线滑动查看每日精准读数</div>
+          <div class="chart-hud price-hud" id="trend-hud"></div>
           <div class="chart-stage" id="trend-stage"></div>
-          <div class="chart-legend">
-            <span><i style="background:#0d9488"></i>收盘价</span>
-            <span><i style="background:#d97706"></i>200日线</span>
-            <span><i style="background:#6366f1"></i>20日线</span>
-            ${state.trendSymbol === "SMH"
-              ? `<span><i style="background:#dc2626"></i>卖点1</span>${unlocked ? `<span><i style="background:#eab308"></i>你的成本</span>` : ""}`
-              : `<span><i style="background:#0d9488"></i>底部色带：绿开/黄持/红关</span>`}
-          </div>
+          ${segmented("行情区间", "trend-rng", state.trendRange, marketRanges, "compact")}
+          <div class="chart-legend" id="trend-legend">${trendLegend()}</div>
         </section>
-
         <!-- 估值温度计 -->
         <section class="card card-compact">
           <div class="card-head">
-            <span class="eyebrow">估值分位温度计（TTM & 前瞻 12M）</span>
+            <span class="eyebrow">估值分位</span>
             <span class="pill plain">${esc(state.snapshot?.forward_valuation?.as_of || "")}</span>
           </div>
           <div class="stack" style="gap:10px;">
             ${[["QQQ", "纳指 100"], ["^GSPC", "标普 500"]].map(([sym, name]) => {
               const ttm = valList.find((x) => x.symbol === sym);
               const fwd = fwdList.find((x) => x.symbol === sym);
-              const pTtm = Number.isFinite(ttm?.percentile) ? ttm.percentile : 50;
-              const pFwd = Number.isFinite(fwd?.rank5y) ? fwd.rank5y : 50;
+              const pTtm = Number.isFinite(ttm?.percentile) ? ttm.percentile : 0;
+              const pFwd = Number.isFinite(fwd?.rank5y) ? fwd.rank5y : 0;
               return `
                 <div class="metric-tile">
                   <div class="metric-tile-top">
@@ -2249,11 +2122,11 @@
                   <div class="metric-grid-2" style="margin-top:8px;">
                     <div>
                       <small style="margin:0;">近10年 TTM 分位 <b class="num" style="color:var(--ink)">${ttm?.percentile != null ? ttm.percentile.toFixed(0) + "%" : "—"}</b></small>
-                      <div class="mini-progress"><i class="${pTtm > 75 ? "is-bad" : pTtm > 50 ? "is-warn" : ""}" style="width:${Math.max(4, Math.min(100, pTtm))}%"></i></div>
+                      <div class="mini-progress"><i class="${pTtm > 75 ? "is-bad" : pTtm > 50 ? "is-warn" : ""}" style="width:${clamp(pTtm)}%"></i></div>
                     </div>
                     <div>
                       <small style="margin:0;">近5年前瞻分位 <b class="num" style="color:var(--ink)">${fwd?.rank5y != null ? fwd.rank5y.toFixed(0) + "%" : "—"}</b></small>
-                      <div class="mini-progress"><i class="${pFwd > 75 ? "is-bad" : pFwd > 50 ? "is-warn" : ""}" style="width:${Math.max(4, Math.min(100, pFwd))}%"></i></div>
+                      <div class="mini-progress"><i class="${pFwd > 75 ? "is-bad" : pFwd > 50 ? "is-warn" : ""}" style="width:${clamp(pFwd)}%"></i></div>
                     </div>
                   </div>
                 </div>
@@ -2265,8 +2138,8 @@
         <!-- 6 只场内纳指 ETF 速览 -->
         <section class="card card-compact">
           <div class="card-head">
-            <span class="eyebrow">场内纳指 QDII 实时溢价速览</span>
-            <button type="button" class="text-btn" data-jump-tab="entry">去建仓PK榜 ›</button>
+            <span class="eyebrow">场内 ETF 溢价</span>
+            <button type="button" class="text-btn" data-jump-tab="entry">比价详情 ${icon("arrow", 14)}</button>
           </div>
           <div class="etf-grid">
             ${cnItems.map((it) => {
@@ -2295,18 +2168,14 @@
       bodyHtml = `
         <section class="card">
           <div class="chart-card-head">
-            <h2 class="chart-card-title">V3.2 动态融资 vs 100% 纯底仓</h2>
-            <button type="button" class="landscape-btn" id="btn-fs-bt">⛶ 横屏全屏</button>
+            <h2 class="chart-card-title">V3.2 与纯底仓</h2>
+            <button type="button" class="landscape-btn" id="btn-fs-bt">${icon("expand", 18)} 全屏</button>
           </div>
-          <div class="chip-row" style="margin-bottom:8px;">
-            ${[["1y", "近1年"], ["3y", "近3年"], ["10y", "近10年"], ["all", "40年全样本"]].map(([k, lbl]) =>
-              `<button type="button" class="chip-btn is-sm ${state.backtestRange === k ? "is-active" : ""}" data-bt-rng="${k}">${lbl}</button>`
-            ).join("")}
-          </div>
+          ${segmented("回测区间", "bt-rng", state.backtestRange, [["1y", "1 年"], ["3y", "3 年"], ["10y", "10 年"], ["all", "全量"]], "compact")}
           <div class="chart-hud" id="bt-hud">单指按住曲线滑动查看任意历史日净值</div>
           <div class="chart-stage" id="bt-stage"></div>
           <div class="chart-legend">
-            <span><i style="background:#0d9488"></i>V3.2 融资账户（含息费）</span>
+            <span><i style="background:var(--brand)"></i>V3.2 融资账户（含息费）</span>
             <span><i style="background:#94a3b8"></i>100% 纯底仓</span>
             <span><i style="background:rgba(13,148,136,0.3)"></i>底纹：融资开启时段</span>
           </div>
@@ -2314,8 +2183,8 @@
 
         <section class="card card-compact">
           <div class="card-head">
-            <span class="eyebrow">40 年全样本实证战绩（1986–2026）</span>
-            <span class="pill ok">年息 2.8%</span>
+            <span class="eyebrow">40 年回测 <small>1986–2026</small></span>
+            <span class="pill plain">年息 2.8%</span>
           </div>
           <div class="metric-grid-2" style="margin-top:0;">
             <div class="metric-tile">
@@ -2351,29 +2220,16 @@
       bodyHtml = `
         <section class="card">
           <div class="chart-card-head">
-            <h2 class="chart-card-title">历史韵律相似拟合（${state.analogAsset === "SMH" ? "半导体 32年" : "纳指 41年"}）</h2>
-            <button type="button" class="landscape-btn" id="btn-fs-analogs">⛶ 横屏全屏</button>
+            <h2 class="chart-card-title">历史相似阶段</h2>
+            <button type="button" class="landscape-btn" id="btn-fs-analogs">${icon("expand", 18)} 全屏</button>
           </div>
-          <!-- 两行独立控件，零裁切 -->
-          <div class="chip-stack">
-            <div class="chip-line">
-              <span class="chip-line-lbl">标的</span>
-              ${[["NDX", "纳指 100"], ["SMH", "半导体 SMH"]].map(([k, lbl]) =>
-                `<button type="button" class="chip-btn is-sm ${state.analogAsset === k ? "is-active" : ""}" data-an-asset="${k}">${lbl}</button>`
-              ).join("")}
-            </div>
-            <div class="chip-line">
-              <span class="chip-line-lbl">窗口</span>
-              ${[["60", "60日短线"], ["120", "120日主窗"], ["250", "250日大周期"]].map(([k, lbl]) =>
-                `<button type="button" class="chip-btn is-sm ${state.analogWindow === k ? "is-active" : ""}" data-an-win="${k}">${lbl}</button>`
-              ).join("")}
-            </div>
-          </div>
+          ${segmented("拟合标的", "an-asset", state.analogAsset, [["NDX", "纳指 100"], ["SMH", "半导体 SMH"]], "compact")}
+          ${segmented("拟合窗口", "an-win", state.analogWindow, [["60", "60 日"], ["120", "120 日"], ["250", "250 日"]], "compact")}
           <div class="chart-hud" id="an-hud">当前走势与历史最相似阶段叠加推演</div>
           <div class="chart-stage" id="an-stage"></div>
           <div class="chart-legend">
-            <span><i style="background:#0d9488"></i>当前走势</span>
-            <span><i style="background:#6366f1"></i>所选历史相似期</span>
+            <span><i style="background:var(--brand)"></i>当前走势</span>
+            <span><i style="background:var(--ma-short)"></i>所选历史相似期</span>
             <span><i style="background:rgba(13,148,136,0.35)"></i>未来 P25–P75 区间</span>
           </div>
         </section>
@@ -2412,13 +2268,9 @@
     }
 
     return `
-      <div>
-        <div class="seg-bar" role="tablist">
-          <button type="button" class="seg-btn ${sub === "trend" ? "is-active" : ""}" data-mkt-sub="trend">走势与均线</button>
-          <button type="button" class="seg-btn ${sub === "backtest" ? "is-active" : ""}" data-mkt-sub="backtest">40年回测</button>
-          <button type="button" class="seg-btn ${sub === "analogs" ? "is-active" : ""}" data-mkt-sub="analogs">历史拟合</button>
-        </div>
-        <div class="stack">${bodyHtml}</div>
+      <div class="stack market-view">
+        ${segmented("行情视图", "mkt-sub", sub, [["trend", "走势与均线"], ["backtest", "40 年回测"], ["analogs", "历史拟合"]])}
+        ${bodyHtml}
       </div>
     `;
   }
@@ -2430,7 +2282,7 @@
       const rows = getTrendSlice(state.trendSymbol, state.trendRange);
       if (state.trendSymbol === "SMH") {
         const sm = computeSemiSummary();
-        ch.renderSmhChart($("trend-stage"), $("trend-hud"), rows, { sell1: sm.sell1, avgCost: sm.avgCost, showCost: isUnlocked() && sm.avgCost > 0 });
+        ch.renderSmhChart($("trend-stage"), $("trend-hud"), rows, { sell1: sm.sell1, avgCost: sm.avgCost, showCost: canSeeCost() });
       } else {
         ch.renderTrendChart($("trend-stage"), $("trend-hud"), rows, { symbol: state.trendSymbol });
       }
@@ -2445,9 +2297,64 @@
   /* ========================================================================
    * 9. 渲染 Tab 5：更多（V3.2 / 半导体生态雷达+剪刀差 / 决策日志 / 后置折叠研报）
    * ======================================================================== */
+  const reports = [
+    ["v32-causal-architecture", "V3.2 因果架构与反过拟合", "方差拖累、凯利边界与红队审计"],
+    ["v32-excess-outlook", "四十年超额规律与 2027 展望", "超额分布与深跌后的修复"],
+    ["smh-lighthouse", "半导体信号灯与税后策略", "SMH 选型、波动边界与年度互抵"],
+    ["qqqm-model", "QQQM 买点量化建模", "双塔模型与纯时间建仓实证"],
+    ["v32-frontier", "V3.2 五大前沿量化课题", "剪刀差、CCC 预警与溢价风险"],
+    ["ib-2027-accuracy", "投行预测回测与 2027 展望", "目标价误差与年度展望"],
+  ];
+
+  function readingLink(glyph, title, href, detail = "", external = false) {
+    return `<a class="menu-row" href="${esc(href)}" ${external ? 'target="_blank" rel="noopener noreferrer"' : ""}>
+      ${icon(glyph, 21)}<span>${esc(title)}${detail ? `<small>${esc(detail)}</small>` : ""}</span>${icon(external ? "external" : "arrow", 16)}
+    </a>`;
+  }
+
+  function renderMoreHome() {
+    const meta = getVaultMeta();
+    const dark = document.documentElement.dataset.theme === "dark";
+    return `<div class="stack more-home">
+      <section><h2>策略与记录</h2>
+        <div class="menu-list">
+          ${menuRow("chart", "两融 V3.2", 'data-more-sub="v32"')}
+          ${menuRow("chip", "半导体 SMH", 'data-more-sub="semi"')}
+          ${menuRow("book", "决策日志", 'data-more-sub="journal"')}
+        </div>
+      </section>
+      <section><h2>研究与工具</h2>
+        <div class="menu-list">
+          ${readingLink("calc", "两融担保与压力测算", "./pages/calc.html#calc")}
+          ${readingLink("bars", "QDII 溢价与限额", "https://hertz-han.github.io/qdii-panel/", "", true)}
+          ${menuRow("info", "白话小课堂", 'id="more-glossary"')}
+          <details class="fold-card" id="research-library">
+            <summary class="menu-row">${icon("file", 21)}<span>研报与市场复盘</span><small>8 篇</small>${icon("down", 16)}</summary>
+            <div class="fold-inner">
+              ${reports.map(([file, title, note]) => readingLink("file", title, `./pages/reports/${file}.html`, note)).join("")}
+              ${readingLink("chart", "美股历次大跌复盘", "./pages/review/index.html", "纳指、标普与半导体")}
+              ${readingLink("bars", "全球 17 家投行年度展望", "./pages/outlook2027/index.html", "2027 年宏观与行业观点")}
+            </div>
+          </details>
+        </div>
+      </section>
+      <section><h2>偏好设置</h2>
+        <div class="menu-list">
+          <button type="button" class="menu-row" id="quick-theme" role="switch" aria-checked="${dark}">
+            ${icon("moon", 21)}<span>深色模式</span><i class="theme-switch"></i>
+          </button>
+          ${menuRow("sliders", "外观、更新与安装", 'id="rep-install-btn"')}
+          ${menuRow("lock", meta.unlocked ? "管理账户与锁定" : "解锁个人完整版", 'id="rep-vault-btn"')}
+        </div>
+      </section>
+      <small class="version-label">财富研究 · 4.0</small>
+    </div>`;
+  }
+
   function renderMoreTab() {
     const unlocked = isUnlocked();
     const sub = state.moreSub;
+    if (!sub) return renderMoreHome();
     const journal = getDecisionJournal();
     let panelHtml = "";
 
@@ -2458,15 +2365,27 @@
       panelHtml = `
         <section class="card card-compact">
           <div class="card-head">
-            <span class="eyebrow">两融 V3.2 · 标的切换（联动今日页）</span>
-            <span class="pill ${v32.tone}">${esc(v32.actionTitle)} · ${esc(v32.capText)}</span>
+            <h2>周检结论</h2>
+            <button type="button" class="sub-link" id="brief-info">${esc(v32.weekly?.date || "待更新")} ${icon("info", 16)}</button>
           </div>
-          <div class="chip-row" style="margin-bottom:10px;">
-            ${Object.entries(V32_ETF_NAMES).map(([code, name]) =>
-              `<button type="button" class="chip-btn is-sm ${state.v32Symbol === code ? "is-active" : ""}" data-v32-sym="${code}">${name}</button>`
+          <div class="split v32-focus">
+            <strong class="hero-value">${esc(v32.capText)}</strong>
+            <span class="signal ${v32.tone}">${esc(v32.actionTitle)}</span>
+          </div>
+          <p class="hero-reason">${esc(v32.reason)}</p>
+          <div class="brief-stats">
+            ${stat("QQQ 收盘", "$" + fmt2(v32.close?.price), "美元 · 日收")}
+            <button type="button" data-tip-key="vol20">${stat("20 日波动", fmtPct(v32.weekly?.volatility, false, 1), "红线 30%", v32.weekly?.vol_ok === false ? "danger" : "")}</button>
+            <button type="button" data-tip-key="dev200">${stat("距 200 日线", fmtPct(v32.weekly?.deviation), esc(v32.trendMeta.label))}</button>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>融资标的</h2><small>同步到今日页</small></div>
+          <div class="symbol-grid">
+            ${["QQQ", "513100", "159941", "159696", "513390"].map((code) =>
+              `<button type="button" class="chip-btn ${state.v32Symbol === code ? "is-active" : ""}" aria-pressed="${state.v32Symbol === code}" data-v32-sym="${code}">${V32_ETF_NAMES[code]}</button>`
             ).join("")}
           </div>
-          <p class="hero-reason" style="font-size:12.5px;">${esc(v32.reason)}</p>
           ${state.v32Symbol !== "QQQ" && prem ? `
             <div class="meta-box" style="margin-top:10px;margin-bottom:0;">
               <div class="meta-row"><span>前收盘估算溢价</span><strong class="num">${Number.isFinite(prem.previous) ? (prem.previous * 100).toFixed(2) + "%" : "待确认"}</strong></div>
@@ -2478,8 +2397,8 @@
 
         <section class="card card-compact">
           <div class="card-head">
-            <span class="eyebrow">我的融资状态记录（${esc(v32.symbolLabel)}）</span>
-            <span class="pill ${unlocked ? "ok" : "plain"}">${unlocked ? "自动加密保存" : "示例试算"}</span>
+            <h2>${esc(v32.symbolLabel)} · 记录</h2>
+            <span class="pill ${unlocked ? "ok" : "plain"}">${unlocked && !trialOnly(STORAGE_FINANCING) ? "自动加密保存" : "示例试算"}</span>
           </div>
           <div class="grid-2" style="margin-bottom:8px;">
             <button type="button" class="${v32.pos.status !== "held" ? "btn-primary" : "btn-secondary"}" data-v32-set="flat" style="height:40px;font-size:13.5px;">未融资 (0%)</button>
@@ -2494,29 +2413,31 @@
                 </div>
               `).join("")}
             </div>
-          ` : `<p style="margin:4px 0 0;font-size:12px;color:var(--muted);">切换后将同步更新「今日」页账户 A 的标的与状态。</p>`}
+          ` : `<small>记录融资状态后，可在这里查看最近 6 次变动。</small>`}
         </section>
       `;
     } else if (sub === "semi") {
       const sm = computeSemiSummary();
-      const ecoScore = Number(sm.eco?.score);
+      const ecoScore = sm.eco?.score;
+      const [summary, ...notes] = String(sm.sig.action_summary || sm.sig.headline || "").split("注：");
       const comps = Array.isArray(sm.eco?.components) ? sm.eco.components : [];
       panelHtml = `
         <section class="card card-compact">
           <div class="card-head">
-            <span class="eyebrow">SMH 价格通道与剪刀差</span>
-            <button type="button" class="landscape-btn" id="btn-fs-smh-direct">⛶ 横屏通道图</button>
+            <h2>价格与回撤</h2>
+            <button type="button" class="landscape-btn" id="btn-fs-smh-direct">${icon("expand", 18)} 全屏</button>
           </div>
           <div class="signal-price-row">
             <span class="signal-price num">$${fmt2(sm.close)}</span>
             <span class="pill ${sm.tone}">${esc(sm.sig.badge || "待更新")}</span>
           </div>
-          <p class="hero-reason" style="font-size:12.5px;">${esc(sm.sig.action_summary || sm.sig.headline || "")}</p>
+          <p class="hero-reason">${esc(summary)}</p>
+          ${notes.length ? `<details class="smh-notes"><summary>持仓与税务说明 ${icon("down", 14)}</summary><p>${esc(notes.join("注："))}</p></details>` : ""}
           <div class="metric-grid-2">
             <div class="metric-tile">
               <div class="metric-tile-top"><span class="inline-title">SMH/NDX 剪刀差${tipBtn("scissors")}</span></div>
               <strong class="num" style="color:${Number(sm.m.scissors_pp) >= 15 ? "var(--warn)" : "var(--ink)"}">${Number.isFinite(Number(sm.m.scissors_pp)) ? `${Number(sm.m.scissors_pp) > 0 ? "+" : ""}${Number(sm.m.scissors_pp).toFixed(1)}pp` : "—"}</strong>
-              <small class="num">SMH ${fmtPct(sm.m.dd_252, true, 1)} vs QQQ ${fmtPct(sm.m.qqq_dd_252, true, 1)}</small>
+              <small class="num">SMH ${fmtPct(sm.m.dd_252, true, 1)}<br>QQQ ${fmtPct(sm.m.qqq_dd_252, true, 1)}</small>
             </div>
             <div class="metric-tile">
               <div class="metric-tile-top"><span>卖点 1（MA200+5%）</span></div>
@@ -2529,10 +2450,10 @@
         <!-- 4 支柱 26 年周期生态雷达 -->
         <section class="card card-compact">
           <div class="card-head">
-            <span class="eyebrow inline-title">4 支柱 26 年周期生态雷达${tipBtn("eco_radar")}</span>
+            <h2 class="inline-title">生态雷达 ${tipBtn("eco_radar")}</h2>
             <span class="pill ${ecoScore >= 60 ? "danger" : "ok"} num">${Number.isFinite(ecoScore) ? ecoScore.toFixed(1) : "—"} / 100</span>
           </div>
-          <p class="hero-reason" style="font-size:12px;margin-bottom:8px;">${esc(sm.eco?.label || "观察中")} · ${esc(sm.eco?.trend_label || "")}</p>
+          <p class="hero-reason">${esc(sm.eco?.label || "观察中")} · ${esc(sm.eco?.trend_label || "")}</p>
           <div class="pillar-list">
             ${comps.map((c) => {
               const ratio = c.max > 0 ? Math.min(100, (Number(c.points) / Number(c.max)) * 100) : 0;
@@ -2543,7 +2464,7 @@
                     <strong>${esc(c.name)}</strong>
                     <span class="num" style="font-weight:700">${c.points} / ${c.max}</span>
                   </div>
-                  <div class="mini-progress" style="height:5px;"><i class="${barCls}" style="width:${Math.max(3, ratio).toFixed(0)}%"></i></div>
+                  <div class="mini-progress" style="height:5px;"><i class="${barCls}" style="width:${Math.max(0, ratio).toFixed(0)}%"></i></div>
                   <div class="pillar-sub">
                     <span>${esc(c.reading)}</span>
                     <span>${esc(c.note)}</span>
@@ -2557,7 +2478,7 @@
         <!-- 5 项右侧买点门槛清单 -->
         <section class="card card-compact">
           <div class="card-head">
-            <span class="eyebrow">右侧买点 5 项门槛（通过 ${sm.passedCount}/5）</span>
+            <h2>买点门槛 · ${sm.passedCount}/5</h2>
             <span class="pill ${sm.passedCount === 5 ? "ok" : "warn"}">${sm.passedCount === 5 ? "可复核补仓" : "等待条件齐备"}</span>
           </div>
           <div class="check-list">
@@ -2610,140 +2531,44 @@
       panelHtml = `
         <section class="card card-compact">
           <div class="card-head">
-            <span class="eyebrow">周度纪律决策日志（共 ${journal.length} 条）</span>
+            <h2>每周记录 <small>${journal.length} 条</small></h2>
             <button type="button" class="text-btn" id="btn-add-journal">+ 记一条</button>
           </div>
           ${journal.length ? `
             <div class="check-list">
-              ${journal.slice(0, 12).map((j, idx) => `
+              ${journal.slice(0, 50).map((j, idx) => `
                 <div class="fill-row">
                   <div class="fill-row-info">
                     <strong>${esc(j.date)} · ${esc(j.asset)} · ${j.adherence === "follow" ? "严格守纪" : "主观偏离"}</strong>
-                    <small>${esc(j.note || "无备注")}${j.userProb != null ? ` · 把握 ${j.userProb}%` : ""}</small>
+                    <small>${esc(j.note || "无备注")}${j.userProb != null ? ` · 把握 ${esc(j.userProb)}%` : ""}</small>
                   </div>
                   <button type="button" class="mini-action-btn is-danger" data-j-del="${idx}">删除</button>
                 </div>
               `).join("")}
             </div>
-          ` : `<p style="margin:0;font-size:12.5px;color:var(--muted);">记录每周是否严格按机械纪律执行，长期沉淀个人决策定力。</p>`}
+          ` : `<div class="empty-journal"><p>本周还没有记录</p><small>写下当时的信号、实际操作和理由，方便下次复盘。</small></div>`}
         </section>
       `;
     }
 
-    return `
-      <div class="stack">
-        <!-- 紧凑账户与安装快捷条 -->
-        <section class="card card-compact">
-          <div class="card-head" style="margin-bottom:8px;">
-            <span class="eyebrow">${unlocked ? `🔓 ${esc(getVaultMeta().ownerLabel || "已解锁账户")}` : "版本与安装"}</span>
-            <span class="pill ${unlocked ? "ok" : "plain"}">${unlocked ? (getVaultMeta().isAdmin ? "管理员全景" : "专属加密账本") : "标准公开版"}</span>
-          </div>
-          <div class="grid-2">
-            <button type="button" class="${unlocked ? "btn-secondary" : "btn-primary"}" id="rep-vault-btn" style="height:40px;font-size:13px;">${unlocked ? "管理账户 / 锁定" : "登录我的账本"}</button>
-            <button type="button" class="btn-secondary" id="rep-install-btn" style="height:40px;font-size:13px;">外观与安装桌面</button>
-          </div>
-        </section>
-
-        <!-- 策略工具分段（两融 V3.2 / 半导体 SMH / 决策日志） -->
-        <div class="seg-bar" role="tablist">
-          <button type="button" class="seg-btn ${sub === "v32" ? "is-active" : ""}" data-more-sub="v32">两融 V3.2</button>
-          <button type="button" class="seg-btn ${sub === "semi" ? "is-active" : ""}" data-more-sub="semi">半导体 SMH</button>
-          <button type="button" class="seg-btn ${sub === "journal" ? "is-active" : ""}" data-more-sub="journal">决策日志</button>
-        </div>
-        <div class="stack">${panelHtml}</div>
-
-        <!-- 脱敏两融测算工具 -->
-        <div class="section-label"><span>实用测算与外部对照</span></div>
-        <div class="link-list">
-          <a class="link-card" href="./pages/calc.html#calc">
-            <div>
-              <strong>两融担保与极端跌幅压力测算器</strong>
-              <span>自由模拟跌幅冲击、利息成本与 130%/150%/220% 担保线</span>
-            </div>
-            <span class="link-arrow">›</span>
-          </a>
-          <a class="link-card" href="https://hertz-han.github.io/qdii-panel/" target="_blank" rel="noopener noreferrer">
-            <div>
-              <strong>QDII 场内外渠道溢价与限额对照 ↗</strong>
-              <span>对比场内纳指 ETF 溢价率、场外限额与费率</span>
-            </div>
-            <span class="link-arrow">›</span>
-          </a>
-        </div>
-
-        <!-- 后置折叠：6 份长篇研报 + 大跌复盘 + 2027 展望（默认收起，不占首屏） -->
-        <details class="fold-card">
-          <summary>
-            <div>
-              <strong>研报库、大跌复盘与 2027 展望（展开阅读）</strong>
-              <span>6 份核心量化专题研报 · 美股大跌复盘 · 17 家投行 2027 展望</span>
-            </div>
-            <span class="fold-chevron">▾</span>
-          </summary>
-          <div class="fold-inner">
-            <a class="link-card" href="./pages/reports/v32-causal-architecture.html">
-              <div><strong>V3.2 深层因果架构与反过拟合审计</strong><span>30% 方差拖累证明、凯利边界与红队审计</span></div>
-              <span class="link-arrow">›</span>
-            </a>
-            <a class="link-card" href="./pages/reports/v32-excess-outlook.html">
-              <div><strong>V3.2 四十年超额规律与 2027 展望</strong><span>1986–2026 超额分布与深跌防守恢复路径</span></div>
-              <span class="link-arrow">›</span>
-            </a>
-            <a class="link-card" href="./pages/reports/smh-lighthouse.html">
-              <div><strong>半导体信号灯与 20% 税后策略研报</strong><span>SMH 选型、45% 波动边界与年度互抵陷阱</span></div>
-              <span class="link-arrow">›</span>
-            </a>
-            <a class="link-card" href="./pages/reports/qqqm-model.html">
-              <div><strong>QQQM 正股买点量化与机器学习审计</strong><span>32 年零偷看双塔量化与纯时间建仓实证</span></div>
-              <span class="link-arrow">›</span>
-            </a>
-            <a class="link-card" href="./pages/reports/v32-frontier.html">
-              <div><strong>V3.2 五大前沿量化课题实证</strong><span>SMH/NDX 剪刀差、CCC 预警与溢价双杀</span></div>
-              <span class="link-arrow">›</span>
-            </a>
-            <a class="link-card" href="./pages/reports/ib-2027-accuracy.html">
-              <div><strong>投行股市预测 26 年回测与 2027 展望</strong><span>华尔街目标价年均误差与替代估值锚</span></div>
-              <span class="link-arrow">›</span>
-            </a>
-            <a class="link-card" href="./pages/review/index.html">
-              <div><strong>美股历次大跌复盘（纳指 / 标普 / SMH）</strong><span>大跌回撤深度、修复节奏与极端后统计</span></div>
-              <span class="link-arrow">›</span>
-            </a>
-            <a class="link-card" href="./pages/outlook2027/index.html">
-              <div><strong>2027 全球 17 家投行年度展望图表</strong><span>GDP、美联储利率、AI 开支与主要分歧</span></div>
-              <span class="link-arrow">›</span>
-            </a>
-          </div>
-        </details>
-      </div>
-    `;
+    return `<div class="stack more-detail">${panelHtml}</div>`;
   }
 
-  /* ========================================================================
-   * 10. 横屏全屏看图器封装（全系图表一键横屏）
-   * ======================================================================== */
   function openTrendFullscreen() {
     const ch = window.wealthMobileCharts;
     if (!ch) return;
     const renderControls = () => `
-      <div class="chip-row is-scroll">
-        ${[["QQQ", "QQQ"], ["^GSPC", "标普"], ["SMH", "SMH"]].map(([k, l]) =>
-          `<button type="button" class="chip-btn is-sm ${state.trendSymbol === k ? "is-active" : ""}" data-fs-sym="${k}">${l}</button>`
-        ).join("")}
-        ${[["3m", "3月"], ["1y", "1年"], ["3y", "3年"], ["all", "全量"]].map(([k, l]) =>
-          `<button type="button" class="chip-btn is-sm ${state.trendRange === k ? "is-active" : ""}" data-fs-rng="${k}">${l}</button>`
-        ).join("")}
-      </div>
-    `;
+      ${segmented("全屏标的", "fs-sym", state.trendSymbol, [["QQQ", "QQQ"], ["^GSPC","标普"], ["SMH","SMH"]], "compact")}
+      ${segmented("全屏区间", "fs-rng", state.trendRange, marketRanges, "compact")}`;
     ch.openFullscreenChart({
-      title: state.trendSymbol === "SMH" ? "SMH 通道" : (state.trendSymbol === "^GSPC" ? "标普 500" : "QQQ 走势"),
+      title: symbolName(),
       controlsHtml: renderControls(),
-      legendHtml: `<span><i style="background:#0d9488"></i>收盘</span><span><i style="background:#d97706"></i>MA200</span><span><i style="background:#6366f1"></i>MA20</span>${state.trendSymbol === "SMH" && isUnlocked() ? `<span><i style="background:#eab308"></i>成本线</span>` : ""}`,
+      legendHtml: trendLegend(),
       onRender(stageEl, hudEl, isRotatedFn) {
         const rows = getTrendSlice(state.trendSymbol, state.trendRange);
         if (state.trendSymbol === "SMH") {
           const sm = computeSemiSummary();
-          ch.renderSmhChart(stageEl, hudEl, rows, { fullscreen: true, isRotatedFn, sell1: sm.sell1, avgCost: sm.avgCost, showCost: isUnlocked() && sm.avgCost > 0 });
+          ch.renderSmhChart(stageEl, hudEl, rows, { fullscreen: true, isRotatedFn, sell1: sm.sell1, avgCost: sm.avgCost, showCost: canSeeCost() });
         } else {
           ch.renderTrendChart(stageEl, hudEl, rows, { fullscreen: true, isRotatedFn, symbol: state.trendSymbol });
         }
@@ -2756,7 +2581,8 @@
           else if (r) state.trendRange = r.dataset.fsRng;
           else return;
           ctrlEl.innerHTML = renderControls();
-          $("fs-chart-title").textContent = state.trendSymbol === "SMH" ? "SMH 通道" : (state.trendSymbol === "^GSPC" ? "标普 500" : "QQQ 走势");
+          $("fs-chart-title").textContent = symbolName();
+          $("fs-chart-legend").innerHTML = trendLegend();
           rerender();
         };
       },
@@ -2776,7 +2602,7 @@
     ch.openFullscreenChart({
       title: "V3.2 回测净值",
       controlsHtml: renderControls(),
-      legendHtml: `<span><i style="background:#0d9488"></i>V3.2 融资</span><span><i style="background:#94a3b8"></i>纯底仓</span>`,
+      legendHtml: `<span><i style="background:var(--brand)"></i>V3.2 融资</span><span><i style="background:#94a3b8"></i>纯底仓</span>`,
       onRender(stageEl, hudEl, isRotatedFn) {
         ch.renderBacktestChart(stageEl, hudEl, getBacktestSlice(state.backtestRange), { fullscreen: true, isRotatedFn });
       },
@@ -2808,7 +2634,7 @@
     ch.openFullscreenChart({
       title: "历史相似拟合",
       controlsHtml: renderControls(),
-      legendHtml: `<span><i style="background:#0d9488"></i>当前</span><span><i style="background:#6366f1"></i>历史相似</span>`,
+      legendHtml: `<span><i style="background:var(--brand)"></i>当前</span><span><i style="background:var(--ma-short)"></i>历史相似</span>`,
       onRender(stageEl, hudEl, isRotatedFn) {
         const winObj = state.analogs?.assets?.[state.analogAsset]?.windows?.[state.analogWindow];
         ch.renderAnalogsChart(stageEl, hudEl, winObj, state.analogIdx, { fullscreen: true, isRotatedFn });
@@ -2841,7 +2667,7 @@
     ch.openFullscreenChart({
       title: "半凯利 g(L) 曲线",
       controlsHtml: renderControls(),
-      legendHtml: `<span><i style="background:#0d9488"></i>净复利曲线</span><span><i style="background:#d97706"></i>0%基线</span>`,
+      legendHtml: `<span><i style="background:var(--brand)"></i>净复利曲线</span><span><i style="background:var(--warn)"></i>0%基线</span>`,
       onRender(stageEl, hudEl, isRotatedFn) {
         ch.renderKellyChart(stageEl, hudEl, buildKellyModel(state.snapshot, lens, state.oddsKellyScenario), { fullscreen: true, isRotatedFn });
       },
@@ -2862,8 +2688,8 @@
     const payoff = computeRoundPayoff(state.snapshot?.readings?.QQQ?.margin?.extended_replay?.rounds || []);
     if (!ch || !payoff) return;
     ch.openFullscreenChart({
-      title: "71轮 Babe Ruth 右尾图",
-      legendHtml: `<span><i style="background:#dc2626"></i>试错保费</span><span><i style="background:#0d9488"></i>常规盈利</span><span><i style="background:#d97706"></i>前10轮大牛右尾</span>`,
+      title: "各轮融资超额收益",
+      legendHtml: `<span><i style="background:var(--danger)"></i>负超额</span><span><i style="background:var(--brand)"></i>正超额</span><span><i style="background:var(--warn)"></i>前 10 轮超额</span>`,
       onRender(stageEl, hudEl, isRotatedFn) {
         ch.renderWaterfallChart(stageEl, hudEl, payoff.sortedRounds, payoff.ev, { fullscreen: true, isRotatedFn });
       },
@@ -2875,59 +2701,157 @@
     const ddRec = state.analogs?.drawdown_recovery || state.analogs?.assets?.NDX?.drawdown_recovery || null;
     if (!ch || !ddRec?.episodes?.length) return;
     const renderControls = () => `
-      <div class="chip-row is-scroll">
-        ${ddRec.episodes.map((e) => {
-          const act = (state.oddsRecovKey || ddRec.episodes[ddRec.episodes.length - 1].key) === e.key;
-          return `<button type="button" class="chip-btn is-sm ${act ? "is-active" : ""}" data-fs-rk="${esc(e.key)}">${esc(e.key.slice(0, 7))}</button>`;
-        }).join("")}
-      </div>
-    `;
+      <select class="fs-episode" aria-label="选择回撤修复阶段" id="fs-episode">
+        ${ddRec.episodes.map((ep) => `<option value="${esc(ep.key)}" ${(state.oddsRecovKey || ddRec.episodes.at(-1).key) === ep.key ? "selected" : ""}>${esc(ep.label)}</option>`).join("")}
+      </select>`;
     ch.openFullscreenChart({
       title: "回撤修复路径对照",
       controlsHtml: renderControls(),
-      legendHtml: `<span><i style="background:#0d9488"></i>V型</span><span><i style="background:#d97706"></i>W型</span><span><i style="background:#dc2626"></i>L型长熊</span>`,
+      legendHtml: `<span><i style="background:var(--brand)"></i>V型</span><span><i style="background:var(--warn)"></i>W型</span><span><i style="background:var(--danger)"></i>L型长熊</span>`,
       onRender(stageEl, hudEl, isRotatedFn) {
         const key = state.oddsRecovKey || ddRec.episodes[ddRec.episodes.length - 1].key;
         ch.renderRecoveryChart(stageEl, hudEl, ddRec, key, { fullscreen: true, isRotatedFn });
       },
       onBindControls(ctrlEl, rerender) {
-        ctrlEl.onclick = (e) => {
-          const b = e.target.closest("[data-fs-rk]");
-          if (!b) return;
-          state.oddsRecovKey = b.dataset.fsRk;
-          ctrlEl.innerHTML = renderControls();
+        ctrlEl.onchange = (e) => {
+          state.oddsRecovKey = e.target.value;
           rerender();
         };
       },
     });
   }
 
-  /* ========================================================================
-   * 11. 通用底部抽屉（白话小课堂 / 建仓打卡 / 账本管理 / 微信分享 / 锁 / 设置）
-   * ======================================================================== */
+  let sheetReturn = null;
+  let clearSheetTimer;
+  const motion = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function jumpTo(node) {
+    node?.scrollIntoView({ block: "start", behavior: motion() ? "smooth" : "instant" });
+  }
+
   function openSheet(title, subtitle, bodyHtml) {
     const bd = $("sheet-backdrop");
+    const sheet = bd.querySelector(".sheet");
+    clearTimeout(clearSheetTimer);
+    if (!bd.classList.contains("is-open")) sheetReturn = document.activeElement;
     $("sheet-title").textContent = title;
     $("sheet-sub").textContent = subtitle || "";
     $("sheet-body").innerHTML = bodyHtml;
-    bd.classList.add("is-open");
+    sheet.style.removeProperty("--drag");
+    sheet.scrollTop = 0;
+    $("sheet-body").scrollTop = 0;
+    document.body.style.setProperty("--focus-y", `${scrollY + innerHeight * .45}px`);
+    document.body.classList.add("sheet-active");
+    bd.inert = false;
     bd.setAttribute("aria-hidden", "false");
-    document.body.style.overflow = "hidden";
+    bd.classList.add("is-open");
+    sheet.focus({ preventScroll: true });
+    document.querySelectorAll(".app-main,.appbar,.tabbar").forEach(n => { n.inert = true; });
   }
 
-  function closeSheet() {
+  function closeSheet(immediate = false) {
     const bd = $("sheet-backdrop");
-    bd.classList.remove("is-open");
-    bd.setAttribute("aria-hidden", "true");
-    document.body.style.overflow = "";
+    if ($("v2-unlock-pwd") && !isUnlocked()) window.wealthVault?.cancelUnlock?.();
+    const wipe = () => {
+      $("sheet-body").replaceChildren();
+      $("sheet-title").textContent = "";
+      $("sheet-sub").textContent = "";
+    };
+    if (bd.classList.contains("is-open")) {
+      bd.classList.remove("is-open");
+      document.body.classList.remove("sheet-active");
+      document.querySelectorAll(".app-main,.appbar,.tabbar").forEach(n => { n.inert = false; });
+      bd.inert = true;
+      if (sheetReturn?.isConnected) sheetReturn.focus({ preventScroll: true });
+      sheetReturn = null;
+      bd.setAttribute("aria-hidden", "true");
+    }
+    clearTimeout(clearSheetTimer);
+    if (immediate === true || !motion()) wipe();
+    else clearSheetTimer = setTimeout(wipe, 300);
   }
+
+  function confirmInSheet(title, note, action, onConfirm) {
+    openSheet(title, note, `<div class="grid-2">
+      <button type="button" class="btn-secondary" id="action-cancel">取消</button>
+      <button type="button" class="btn-danger" id="action-confirm">${esc(action)}</button></div>`);
+    $("action-cancel").onclick = closeSheet;
+    $("action-confirm").onclick = () => { closeSheet(true); onConfirm(); };
+  }
+
+  function selectBook(btn) {
+    const owner = btn.dataset.jumpOwner || "self";
+    const id = btn.dataset.jumpBook || btn.dataset.bookPick;
+    const market = btn.dataset.jumpMarket;
+    if (!id || !["cn_etf_rmb", "qqqm_usd"].includes(market)) return;
+    if (owner !== "self" && !getManagedMembers().some(m => m.id === owner && !m.storeInvalid)) return;
+    state.entryOwnerScope = owner;
+    state.entryChannel = market;
+    state.entryParamsOpen = false;
+    state.scopeBooks.set(owner, id);
+    saveMarketPref(market);
+    if (owner === "self") {
+      const { store } = ensureQqqmStore(owner);
+      if (Object.hasOwn(store.books, id)) saveQqqmStore(store, owner);
+    }
+    closeSheet();
+    renderApp();
+    window.scrollTo(0, 0);
+  }
+
+  function bindSheet() {
+    const bd = $("sheet-backdrop");
+    const sheet = bd.querySelector(".sheet");
+    let drag = null;
+    bd.addEventListener("click", e => {
+      const btn = e.target.closest("button");
+      if (e.target === bd || btn?.matches(".sheet-close")) return closeSheet();
+      if (btn?.dataset.tipKey) openGlossarySheet(btn.dataset.tipKey);
+      if (btn?.dataset.bookPick) selectBook(btn);
+      if (btn?.dataset.bookAction) openBookAction(btn.dataset.bookAction);
+    });
+    sheet.addEventListener("pointerdown", e => {
+      if (!e.isPrimary || e.target.closest("button") || !e.target.closest(".sheet-head,.sheet-handle")) return;
+      drag = { id: e.pointerId, top: e.clientY, start: performance.now(), offset: 0 };
+      sheet.setPointerCapture(e.pointerId);
+    });
+    sheet.addEventListener("pointermove", e => {
+      if (drag?.id !== e.pointerId) return;
+      drag.offset = Math.max(0, e.clientY - drag.top);
+      sheet.classList.add("dragging");
+      sheet.style.setProperty("--drag", `${drag.offset}px`);
+    });
+    const finish = e => {
+      if (drag?.id !== e.pointerId) return;
+      const speed = drag.offset / Math.max(1, performance.now() - drag.start);
+      const dismiss = drag.offset > 90 || (drag.offset > 35 && speed > .6);
+      drag = null;
+      sheet.classList.remove("dragging");
+      sheet.style.removeProperty("--drag");
+      if (e.type === "pointerup" && dismiss) closeSheet();
+    };
+    ["pointercancel", "pointerup", "lostpointercapture"].forEach(evt => sheet.addEventListener(evt, finish));
+    document.addEventListener("keydown", (e) => {
+      if (!bd.inert && e.key === "Escape") closeSheet();
+    });
+  }
+
+  function openGlossaryIndex() {
+    openSheet("白话小课堂", "查看指标含义、计算依据和适用边界", `<div class="menu-list">
+      ${Object.entries(GLOSSARY_CARDS).map(([key, item]) =>
+        `<button type="button" class="menu-row" data-tip-key="${key}"><span>${esc(item.title)}</span>${icon("arrow", 16)}</button>`
+      ).join("")}
+    </div>`);
+  }
+
+  const ledgerStorageLabel = () => !isUnlocked() ? "访客账本保存在本机，并同步至云端供管理员汇总。"
+    : getActiveEntryOwner().startsWith("cloud:") ? "正在代管云端成员，保存后会更新对方的账本。" : "保存后在本机加密，不上传个人账本。";
 
   function openGlossarySheet(key) {
     const c = GLOSSARY_CARDS[key];
     if (!c) return;
     openSheet(
       c.title,
-      "投研白话小课堂 · 点蒙层空白处关闭",
+      "白话小课堂",
       `
         <div class="glossary-list">
           <div class="glossary-item"><span class="glossary-item-tag">白话含义</span><p>${esc(c.plain)}</p></div>
@@ -2941,42 +2865,52 @@
     $("glossary-ok-btn")?.addEventListener("click", closeSheet);
   }
 
+  const isIsoDay = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+
+  // Legacy exports may omit fill IDs, and the display order is chronological.
+  function fillIndex(book, ctx, row) {
+    if (book.id !== ctx.book.id || JSON.stringify(book.fills) !== JSON.stringify(ctx.book.fills)) {
+      closeSheet();
+      showToast("成交记录已变更，请重新核对");
+      return -1;
+    }
+    return ctx.book.fills.indexOf(row);
+  }
+
   function openFillSheet({ mode = "create", editIdx = -1, trancheIdx = -1 } = {}) {
     const ctx = computeEntryContext();
     const isRmb = ctx.isRmb;
     const existing = mode === "edit" ? ctx.fills[editIdx] : null;
     const tranche = trancheIdx >= 0 ? ctx.remSchedule[trancheIdx] : null;
 
-    const defDate = existing?.date || bjTodayIso();
+    const defDate = existing?.date || ctx.marketToday;
     const defSym = existing?.symbol || tranche?.symbol || (isRmb ? (ctx.pickedCn?.code || ctx.book.etfCode) : "QQQM");
-    const defPx = existing?.fillPrice
-      ? Number(existing.fillPrice)
-      : (isRmb
-          ? (Number(ctx.cnItems.find((x) => x.code === defSym)?.price) || ctx.refPrice || 2.3)
-          : (ctx.refPrice || 270));
+    const quote = isRmb ? Number(ctx.cnItems.find(x => x.code === defSym)?.price) : ctx.refPrice;
+    const defPx = existing?.fillPrice ? Number(existing.fillPrice) : (Number.isFinite(quote) && quote > 0 ? quote : "");
     const defShares = existing?.shares
       ? Number(existing.shares)
       : (tranche ? (isRmb ? Math.max(100, tranche.wholeSh) : Math.max(1, tranche.wholeSh)) : (isRmb ? 1000 : 10));
 
     const symOptions = isRmb
       ? Object.entries(CN_ETF_META).map(([code, name]) =>
-          `<option value="${code}" ${defSym === code ? "selected" : ""}>${code} ${name}</option>`
+          `<option value="${code}" ${defSym === code ? "selected" : ""}>${code} ${name.split("纳指")[0]}</option>`
         ).join("")
-      : `<option value="QQQM" selected>QQQM 美元现货</option>`;
+      : `<option value="QQQM" selected>QQQM 美元</option>`;
 
     openSheet(
       mode === "edit" ? "修改成交打卡记录" : (tranche ? `第 ${tranche.seq} 笔成交打卡` : "手动记一笔成交"),
-      isUnlocked() ? "保存后将自动 AES-256-GCM 加密写入个人保险箱" : "当前为试算模式，刷新后复原，不会污染真实账本",
+      ledgerStorageLabel(),
       `
-        <form id="fill-sheet-form">
+        <form id="fill-sheet-form" novalidate>
           <div class="grid-2">
             <div class="field"><label for="fs-date">实际成交日期</label><input id="fs-date" type="date" class="input num" value="${esc(defDate)}" required></div>
             <div class="field"><label for="fs-sym">成交标的</label><select id="fs-sym" class="input">${symOptions}</select></div>
-            <div class="field"><label for="fs-px">成交均价（${isRmb ? "¥" : "$"}）</label><input id="fs-px" type="number" class="input num" min="0.001" step="${isRmb ? "0.001" : "0.01"}" value="${defPx}" required></div>
-            <div class="field"><label for="fs-sh">成交股数（${isRmb ? "整手100的倍数" : "股"}）</label><input id="fs-sh" type="number" class="input num" min="${isRmb ? "100" : "0.01"}" step="${isRmb ? "100" : "0.01"}" value="${defShares}" required></div>
+            <div class="field"><label for="fs-px">成交均价（${isRmb ? "¥" : "$"}）</label><input id="fs-px" type="number" class="input num" inputmode="decimal" min="${isRmb ? "0.001" : "0.01"}" step="any" placeholder="输入实际均价" value="${defPx}" required></div>
+            <div class="field"><label for="fs-sh">成交股数${isRmb ? "（整手）" : ""}</label><input id="fs-sh" type="number" inputmode="decimal" class="input num" min="${isRmb ? "100" : "0.01"}" step="${isRmb ? "100" : "0.0001"}" value="${defShares}" required></div>
           </div>
           <div class="meta-box" style="margin-bottom:12px;">
-            <div class="meta-row"><span>本次实付金额</span><strong id="fs-calc-amt" class="num">${fmtMoney(defPx * defShares, isRmb, 2)}</strong></div>
+            <div class="meta-row"><span>本次实付金额</span><strong id="fs-calc-amt" class="num">${defPx ? fmtMoney(defPx * defShares, isRmb, 2) : "—"}</strong></div>
             ${tranche ? `<div class="meta-row"><span>原计划预算</span><strong class="num">${fmtMoney(tranche.amount, isRmb)}</strong></div>` : ""}
           </div>
           <p class="form-msg" id="fs-msg"></p>
@@ -2989,7 +2923,7 @@
       const px = Number($("fs-px").value) || 0;
       const sh = Number($("fs-sh").value) || 0;
       const amtEl = $("fs-calc-amt");
-      if (amtEl) amtEl.textContent = fmtMoney(px * sh, isRmb, 2);
+      if (amtEl) amtEl.textContent = px > 0 && sh > 0 && Number.isFinite(px * sh) ? fmtMoney(px * sh, isRmb, 2) : "—";
     };
     $("fs-px")?.addEventListener("input", calcPreview);
     $("fs-sh")?.addEventListener("input", calcPreview);
@@ -2997,28 +2931,37 @@
       if (!isRmb) return;
       const code = $("fs-sym").value;
       const found = ctx.cnItems.find((x) => x.code === code);
-      if (found && Number.isFinite(found.price) && found.price > 0) {
-        $("fs-px").value = found.price.toFixed(3);
-        calcPreview();
-      }
+      $("fs-px").value = Number.isFinite(found?.price) && found.price > 0 ? found.price.toFixed(3) : "";
+      calcPreview();
     });
 
-    $("fill-sheet-form")?.addEventListener("submit", (e) => {
+    $("fill-sheet-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const dt = $("fs-date").value;
       const sym = $("fs-sym").value;
       const px = Number($("fs-px").value);
       const sh = Number($("fs-sh").value);
       const msg = $("fs-msg");
-      if (!dt || !Number.isFinite(px) || px <= 0 || !Number.isFinite(sh) || sh <= 0) {
+      if (!isIsoDay(dt) || !Number.isFinite(px * sh) || px < (isRmb ? .001 : .01) || sh <= 0) {
         msg.className = "form-msg is-err";
         msg.textContent = "请填写有效的日期、成交价与股数";
         return;
       }
+      if (!isRmb && (sh < .01 || Number(sh.toFixed(4)) !== sh)) {
+        msg.textContent = "美元成交至少 0.01 股，最多保留 4 位小数";
+        return;
+      }
+      if (isRmb && sh % 100 !== 0) {
+        msg.className = "form-msg is-err";
+        msg.textContent = "人民币 ETF 的股数须为 100 的整数倍";
+        return;
+      }
       const { store, book } = ensureQqqmStore();
+      if (book.id !== ctx.book.id) { closeSheet(); showToast("账本已变更，请重新填写"); return; }
       if (!Array.isArray(book.fills)) book.fills = [];
       if (mode === "edit" && existing) {
-        const target = book.fills.find((f) => f.id === existing.id) || book.fills[editIdx];
+        const target = book.fills[fillIndex(book, ctx, existing)];
+        if (!target) return;
         if (target) {
           target.date = dt;
           target.symbol = sym;
@@ -3040,10 +2983,10 @@
       if (!book.planStartDate) book.planStartDate = book.fills[0].date;
       book.updatedAt = Date.now();
       store.books[book.id] = book;
-      saveQqqmStore(store);
+      if (!await saveQqqmStore(store)) return;
       closeSheet();
       renderApp();
-      showToast(isUnlocked() ? "✓ 成交已加密记录并重算剩余排期" : "✓ 试算打卡已更新");
+      showToast("已记录成交并更新排期");
     });
   }
 
@@ -3058,7 +3001,7 @@
         <div class="meta-box">
           <div class="meta-row"><span>成交标的</span><strong>${esc(f.symbol)}</strong></div>
           <div class="meta-row"><span>成交日期</span><strong class="num">${esc(f.date)}</strong></div>
-          <div class="meta-row"><span>价格 × 股数</span><strong class="num">${f.fillPrice} × ${f.shares}</strong></div>
+          <div class="meta-row"><span>价格 × 股数</span><strong class="num">${esc(f.fillPrice)} × ${esc(f.shares)}</strong></div>
         </div>
         <div class="grid-2">
           <button type="button" class="btn-secondary" id="cd-cancel">取消</button>
@@ -3067,14 +3010,14 @@
       `
     );
     $("cd-cancel")?.addEventListener("click", closeSheet);
-    $("cd-confirm")?.addEventListener("click", () => {
+    $("cd-confirm")?.addEventListener("click", async () => {
       const { store, book } = ensureQqqmStore();
-      const idx = book.fills.findIndex((x) => x.id === f.id);
-      if (idx >= 0) book.fills.splice(idx, 1);
-      else book.fills.splice(fillIdx, 1);
+      const idx = fillIndex(book, ctx, f);
+      if (idx < 0) return;
+      book.fills.splice(idx, 1);
       book.updatedAt = Date.now();
       store.books[book.id] = book;
-      saveQqqmStore(store);
+      if (!await saveQqqmStore(store)) return;
       closeSheet();
       renderApp();
       showToast("已撤销该笔打卡并重算排期");
@@ -3096,11 +3039,11 @@
         `
       );
       $("bk-del-cancel")?.addEventListener("click", closeSheet);
-      $("bk-del-ok")?.addEventListener("click", () => {
+      $("bk-del-ok")?.addEventListener("click", async () => {
         delete store.books[book.id];
         store.bookOrder = store.bookOrder.filter((id) => id !== book.id);
         store.activeBookId = store.bookOrder.find((id) => store.books[id]?.market === state.entryChannel) || store.bookOrder[0] || "";
-        saveQqqmStore(store);
+        if (!await saveQqqmStore(store)) return;
         closeSheet();
         renderApp();
         showToast("已删除账本");
@@ -3111,16 +3054,16 @@
     const isRename = mode === "rename";
     openSheet(
       isRename ? "重命名账本" : "新建独立建仓账本",
-      isUnlocked() ? "多账本相互隔离，全部端到端加密保存" : "试算模式下仅存于内存，刷新复原",
+      ledgerStorageLabel(),
       `
         <form id="bk-form">
           <div class="field"><label for="bk-name">账本名称</label><input id="bk-name" type="text" class="input" maxlength="24" value="${isRename ? esc(book.name) : (isRmb ? "新人民币纳指计划" : "新美元 QQQM 计划")}" required></div>
-          ${!isRename ? `<div class="field"><label for="bk-amt">初始总预算（${isRmb ? "人民币 ¥" : "美元 $"}）</label><input id="bk-amt" type="number" class="input num" min="1000" step="${isRmb ? 5000 : 1000}" value="${isRmb ? 100000 : 20000}" required></div>` : ""}
+          ${!isRename ? `<div class="field"><label for="bk-amt">初始总预算（${isRmb ? "人民币 ¥" : "美元 $"}）</label><input id="bk-amt" type="number" class="input num" min="1000" inputmode="decimal" step="any" value="${isRmb ? 100000 : 20000}" required></div>` : ""}
           <button type="submit" class="btn-primary">${isRename ? "保存名称" : "创建账本"}</button>
         </form>
       `
     );
-    $("bk-form")?.addEventListener("submit", (e) => {
+    $("bk-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const name = $("bk-name").value.trim().slice(0, 24);
       if (!name) return;
@@ -3141,7 +3084,7 @@
         store.bookOrder.push(nid);
         store.activeBookId = nid;
       }
-      saveQqqmStore(store);
+      if (!await saveQqqmStore(store)) return;
       closeSheet();
       renderApp();
       showToast(isRename ? "已重命名账本" : "✓ 已创建新账本");
@@ -3152,16 +3095,20 @@
     const text = buildWechatShareText(ctx);
     openSheet(
       "微信分享计划文案",
-      "可一键复制发送给家人朋友，或直接长按下方文本框全选复制",
+      "计划包含账本名与金额，分享前请核对。",
       `
         <textarea class="share-textarea" id="wx-share-text" readonly>${esc(text)}</textarea>
         <div class="grid-2">
-          <button type="button" class="btn-secondary" id="wx-close">关闭</button>
+          ${navigator.share ? `<button type="button" class="btn-secondary" id="wx-native">系统分享</button>` : `<button type="button" class="btn-secondary" id="wx-close">关闭</button>`}
           <button type="button" class="btn-primary" id="wx-copy-btn">一键复制文案</button>
         </div>
       `
     );
     $("wx-close")?.addEventListener("click", closeSheet);
+    $("wx-native")?.addEventListener("click", async () => {
+      try { await navigator.share({ text }); }
+      catch (e) { if (e.name !== "AbortError") showToast("分享未完成，可复制文案"); }
+    });
     $("wx-copy-btn")?.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(text);
@@ -3175,56 +3122,50 @@
   }
 
   function parseAnyImportedBooks(rawText) {
-    const obj = JSON.parse(String(rawText || ""));
-    const list = [];
-    const normOne = (src) => {
-      if (!src || typeof src !== "object") return null;
-      const market = src.market === "cn_etf_rmb" ? "cn_etf_rmb" : "qqqm_usd";
-      const defSym = market === "cn_etf_rmb" ? (CN_ETF_META[String(src.etfCode || "")] ? String(src.etfCode) : getDefaultCnCode()) : "QQQM";
-      const fills = Array.isArray(src.fills) ? src.fills.filter((f) => f && Number(f.fillPrice) > 0 && Number(f.shares) > 0).map((f) => ({
-        id: makeFillId(),
-        date: String(f.date || bjTodayIso()).slice(0, 10),
-        symbol: String(f.symbol || defSym),
-        fillPrice: Number(f.fillPrice),
-        shares: Number(f.shares),
-        updatedAt: Date.now(),
-      })) : [];
-      const amt = Number(src.amount);
+    let obj;
+    try { obj = JSON.parse(rawText); } catch { throw new Error("JSON 格式无效，请检查文件或粘贴内容"); }
+    const numeric = v => (typeof v === "number" || (typeof v === "string" && v.trim())) && Number.isFinite(Number(v));
+    const normalize = (src, idx) => {
+      const fail = message => { throw new Error(`第 ${idx + 1} 本账本${message}，未导入任何账本`); };
+      if (!src || Array.isArray(src) || typeof src !== "object" || !numeric(src.amount) || Number(src.amount) < 0) fail("预算无效");
+      const market = src.market ?? "qqqm_usd";
+      if (market !== "cn_etf_rmb" && market !== "qqqm_usd") fail("市场类型无效");
+      const cn = market === "cn_etf_rmb";
+      const code = cn ? String(src.etfCode || getDefaultCnCode()) : "QQQM";
+      if (cn && !Object.hasOwn(CN_ETF_META, code)) fail("标的代码无效");
+      if (src.planStartDate && !isIsoDay(src.planStartDate)) fail("启动日期无效");
+      const rf = src.rfRate === "" || src.rfRate == null ? null : src.rfRate;
+      if (rf !== null && (!numeric(rf) || Number(rf) < 0)) fail("利率无效");
+      if (src.fills != null && !Array.isArray(src.fills)) fail("成交列表无效");
+      const fills = (src.fills || []).map((f, i) => {
+        const date = String(f?.date || "").slice(0, 10);
+        const symbol = String(f?.symbol || code);
+        const px = Number(f?.fillPrice), shares = Number(f?.shares);
+        if (!isIsoDay(date) || !numeric(f?.fillPrice) || !numeric(f?.shares) ||
+            !Number.isFinite(px * shares) || px <= 0 || shares <= 0 ||
+            (cn ? !Object.hasOwn(CN_ETF_META, symbol) || shares % 100 !== 0 : symbol !== "QQQM")) {
+          fail(`第 ${i + 1} 笔成交无效`);
+        }
+        return { id: makeFillId(), date, symbol, fillPrice: px, shares, updatedAt: Date.now() };
+      });
       return {
-        id: makeBookId(),
-        name: String(src.name || "导入账本").trim().slice(0, 24),
-        market,
-        etfCode: defSym,
-        amount: Number.isFinite(amt) && amt >= 0 ? amt : (market === "cn_etf_rmb" ? 100000 : 20000),
-        rfRate: Number.isFinite(Number(src.rfRate)) && src.rfRate !== null ? Number(src.rfRate) : (market === "cn_etf_rmb" ? 1.5 : 3.88),
-        planStartDate: src.planStartDate || null,
-        fills,
-        updatedAt: Date.now(),
+        id: makeBookId(), name: String(src.name || "").trim().slice(0, 24) || "导入账本",
+        market, etfCode: code, amount: Number(src.amount), rfRate: rf === null ? null : Number(rf),
+        planStartDate: src.planStartDate || null, fills, updatedAt: Date.now(),
       };
     };
 
-    if (obj?.book && typeof obj.book === "object") {
-      // 兼容桌面端单本导出格式 wealth-guide-qqqm-book/v2
-      const b = normOne(obj.book);
-      if (b) list.push(b);
-    } else if (obj?.books && typeof obj.books === "object") {
-      // 兼容整份 qqqmStore 批量导入
-      const order = Array.isArray(obj.bookOrder) && obj.bookOrder.length ? obj.bookOrder : Object.keys(obj.books);
-      for (const k of order) {
-        const b = normOne(obj.books[k]);
-        if (b) list.push(b);
-      }
-    } else if (Array.isArray(obj)) {
-      for (const item of obj) {
-        const b = normOne(item?.book || item);
-        if (b) list.push(b);
-      }
+    // Preserve the complete book order, even if a legacy export omitted some IDs.
+    let list;
+    if (obj?.books && typeof obj.books === "object") {
+      const order = Array.isArray(obj.bookOrder) ? obj.bookOrder : [];
+      const keys = new Set([...order, ...Object.keys(obj.books)]);
+      list = Array.from(keys, id => Object.hasOwn(obj.books, id) ? obj.books[id] : null);
     } else {
-      const b = normOne(obj);
-      if (b) list.push(b);
+      list = Array.isArray(obj) ? obj : [obj];
     }
-    if (!list.length) throw new Error("未识别到有效的账本 JSON（支持桌面端单本导出或整份多账本）");
-    return list;
+    if (!list.length) throw new Error("找不到可导入的账本");
+    return list.map((item, i) => normalize(item?.book || item, i));
   }
 
   function openBookIoSheet(mode) {
@@ -3251,7 +3192,7 @@
       }, null, 2);
       openSheet(
         "导出建仓账本 JSON",
-        "与桌面端 QQQM 建仓系统双向兼容，可备份或发给电脑封包",
+        "导出内容为明文，包含预算与成交记录，请妥善保管。",
         `
           <textarea id="book-export-ta" class="share-textarea num" rows="9" readonly>${esc(singleJson)}</textarea>
           <div class="grid-2">
@@ -3295,7 +3236,7 @@
       if (!f) return;
       try { $("book-imp-ta").value = await f.text(); } catch {}
     });
-    $("btn-imp-confirm")?.addEventListener("click", () => {
+    $("btn-imp-confirm")?.addEventListener("click", async () => {
       const msg = $("book-imp-msg");
       try {
         const imported = parseAnyImportedBooks($("book-imp-ta").value);
@@ -3307,10 +3248,10 @@
         }
         state.entryChannel = imported[imported.length - 1].market;
         saveMarketPref(state.entryChannel);
-        saveQqqmStore(cur.store);
+        if (!await saveQqqmStore(cur.store)) return;
         closeSheet();
         renderApp();
-        showToast(`✓ 已导入 ${imported.length} 本建仓账本${isUnlocked() ? "并加密保存" : "（试算沙盒）"}`);
+        showToast(`✓ 已导入 ${imported.length} 本建仓账本`);
       } catch (err) {
         msg.className = "form-msg is-err";
         msg.textContent = err?.message || "JSON 格式无效";
@@ -3362,16 +3303,19 @@
       cred.nickname = nick.slice(0, 20);
       try { localStorage.setItem("wm_sync_device_cred.v1", JSON.stringify(cred)); } catch {}
       const { store } = ensureQqqmStore("self");
-      saveQqqmStore(store, "self");
-      if (st.configured) await window.wealthCloudSync.pushGuestNow(store, cred.nickname);
-      closeSheet(); renderApp(); showToast(`✓ 昵称已设为「${cred.nickname}」`);
+      if (!await saveQqqmStore(store, "self")) return;
+      const result = st.configured ? await window.wealthCloudSync.pushGuestNow(store, cred.nickname) : null;
+      if (isUnlocked() || !e.target.isConnected) return;
+      closeSheet(); renderApp();
+      showToast(result && !result.ok ? "昵称已存本机，待联网同步" : "昵称已保存");
     });
     $("guest-bind-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const msg = $("gb-msg");
       try {
-        await window.wealthCloudSync.bindLogin($("gb-code").value.trim(), $("gb-pwd").value, $("gp-nick").value.trim());
-        closeSheet(); renderApp(); showToast("✓ 已绑定找回名与口令");
+        await window.wealthCloudSync.bindLogin($("gb-code").value.trim(), $("gb-pwd").value, $("gp-nick").value.trim(), ensureQqqmStore("self").store);
+        if (isUnlocked() || !msg.isConnected) return;
+        closeSheet(); renderApp(); showToast("已绑定找回名与口令");
       } catch (err) {
         msg.className = "form-msg is-err";
         msg.textContent = err?.message || "绑定失败";
@@ -3382,6 +3326,11 @@
       const msg = $("gr-msg");
       try {
         const res = await window.wealthCloudSync.recoverByLogin($("gr-code").value.trim(), $("gr-pwd").value);
+        if (isUnlocked()) return;
+        state.scopeBooks.delete("self");
+        if (!msg.isConnected) { renderApp(); return; }
+        const recovered = res.store?.books?.[res.store.activeBookId];
+        if (recovered) state.entryChannel = recovered.market;
         closeSheet(); renderApp(); showToast(`✓ 已找回「${res.nickname}」的账本`);
       } catch (err) {
         msg.className = "form-msg is-err";
@@ -3408,14 +3357,47 @@
     );
     $("cm-rename-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
+      const epoch = sessionEpoch;
       const ok = await window.wealthCloudSync.adminUpdateMember(deviceId, { nickname: $("cm-nick").value.trim() });
+      if (epoch !== sessionEpoch || !e.target.isConnected) return;
       closeSheet(); renderApp(); showToast(ok ? "✓ 已更新成员备注" : "更新失败");
     });
-    $("cm-del-btn")?.addEventListener("click", async () => {
-      const ok = await window.wealthCloudSync.adminDeleteMember(deviceId);
-      if (ok) state.entryOwnerScope = "all";
-      closeSheet(); renderApp(); showToast(ok ? "✓ 已移除该云端设备" : "移除失败");
+    $("cm-del-btn")?.addEventListener("click", () => {
+      confirmInSheet("移除云端记录？", "将移除这台设备的云端账本，操作无法撤销。", "确认移除", async () => {
+        const ok = await window.wealthCloudSync.adminDeleteMember(deviceId);
+        if (!isUnlocked()) return;
+        if (ok) state.entryOwnerScope = "all";
+        renderApp();
+        showToast(ok ? "已移除云端设备记录" : "移除失败");
+      });
     });
+  }
+
+  function openCloudLogin() {
+    if (!getVaultMeta().isAdmin) return;
+    openSheet("连接云端总览", "管理员密码仅发送至已配置的同步服务。个人持仓与加密账本留在本机。", `
+      <form id="cloud-login">
+        <div class="field"><label for="cloud-password">云端管理员密码</label>
+          <input class="input" id="cloud-password" type="password" autocomplete="current-password" required></div>
+        <p class="form-msg is-err" id="cloud-message" role="status"></p>
+        <button type="submit" class="btn-primary">连接云端</button>
+      </form>`);
+    $("cloud-login").onsubmit = async e => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const submit = form.querySelector("button");
+      submit.disabled = true;
+      const res = await window.wealthCloudSync.authAdmin($("cloud-password").value);
+      if (!getVaultMeta().isAdmin) return;
+      if (res.ok) {
+        if (form.isConnected) closeSheet();
+        renderApp();
+        showToast("已连接云端总览");
+      } else if (form.isConnected) {
+        submit.disabled = false;
+        $("cloud-message").textContent = res.reason === "unauthorized" ? "管理员密码未通过验证" : "未能连接同步服务，请检查网络后重试。本机账本仍可使用。";
+      }
+    };
   }
 
   function openVaultSheet() {
@@ -3425,28 +3407,30 @@
       const isMulti = Boolean(st.isMultiAccount);
       openSheet(
         isMulti ? "登录我的加密账本" : "切换个人完整版",
-        isMulti ? "输入专属账号和密码，仅解密属于你自己的数据" : "输入密码解锁全部持仓与账本（支持单密码或专属账号）",
+        isMulti ? "使用专属账号和密码解密本机数据" : "在本机解密个人持仓与账本",
         `
           <form id="v2-unlock-form" autocomplete="on">
-            <div class="field">
+            <div class="field" ${isMulti ? "" : "hidden"}>
               <label for="v2-unlock-acct">${isMulti ? "专属账号" : "账号（当前单密码模式可留空）"}</label>
               <input id="v2-unlock-acct" name="username" type="text" class="input" autocomplete="username" autocapitalize="none" autocorrect="off" placeholder="${isMulti ? "请输入你的专属账号" : "可留空，直接输密码"}" ${isMulti ? "required" : ""}>
             </div>
             <div class="field">
-              <label for="v2-unlock-pwd">密码（支持苹果 Face ID / 华为密码保险箱填充）</label>
+              <label for="v2-unlock-pwd">密码</label>
               <div class="pwd-box">
                 <input id="v2-unlock-pwd" name="password" type="password" class="input" autocomplete="current-password" placeholder="请输入密码" required>
                 <button type="button" class="pwd-eye" id="v2-pwd-eye">显示</button>
               </div>
             </div>
-            <p class="form-msg" id="v2-unlock-msg"></p>
+            ${window.wealthCloudSync?.isConfigured() ? `<label class="cloud-option"><input type="checkbox" id="v2-cloud-opt">
+              <span>同时连接云端总览<small>仅管理员勾选后，将此密码发给同步服务验证。</small></span></label>` : ""}
+            <p class="form-msg" id="v2-unlock-msg" role="status"></p>
             <button type="submit" class="btn-primary" id="v2-unlock-btn">${isMulti ? "登录解锁" : "解锁个人完整版"}</button>
           </form>
         `
       );
       const acctInp = $("v2-unlock-acct");
       const inp = $("v2-unlock-pwd");
-      setTimeout(() => (isMulti ? acctInp : inp)?.focus(), 200);
+      (isMulti ? acctInp : inp)?.focus({ preventScroll: true });
       $("v2-pwd-eye")?.addEventListener("click", () => {
         const show = inp.type === "password";
         inp.type = show ? "text" : "password";
@@ -3461,19 +3445,21 @@
         msg.textContent = "本机安全解密中…";
         try {
           const pwdVal = inp.value;
+          const connect = $("v2-cloud-opt")?.checked;
           const next = await window.wealthVault.unlock(pwdVal, acctInp?.value || "");
           inp.value = "";
-          // 若已部署云同步服务，顺带静默验证管理员 Token 并拉取全员最新账本（失败不影响本地黑卡）
-          if (next.isAdmin && window.wealthCloudSync?.isConfigured?.()) {
-            window.wealthCloudSync.authAdmin(pwdVal).then((r) => {
-              if (r?.ok && window.wealthCloudSync.getCloudMembers().length > 0 && state.tab === "entry") {
-                state.entryOwnerScope = "all";
-                renderApp();
-              }
-            }).catch(() => {});
+          if (!inp.isConnected || $("sheet-backdrop").inert) {
+            window.wealthVault.lock("cancelled");
+            return;
           }
-          if (next.isAdmin && next.managedCount > 0) state.entryOwnerScope = "all";
-          else state.entryOwnerScope = "self";
+          state.entryOwnerScope = "self";
+          if (next.isAdmin && connect && window.wealthCloudSync?.isConfigured()) {
+            window.wealthCloudSync.authAdmin(pwdVal).then((r) => {
+              if (!getVaultMeta().isAdmin) return;
+              if (state.tab === "entry" && state.entryOwnerScope === "all") renderApp();
+              if (!r.ok) showToast("已本机解锁，云端总览未连接");
+            });
+          }
           // 解锁后优先对齐到用户自己的 activeBookId（或有成交的主账本）所在通道，避免默认停在空通道看不到已买记录
           const rawMy = readVaultJson(STORAGE_QQQM, null);
           if (rawMy?.books) {
@@ -3483,8 +3469,10 @@
               saveMarketPref(prefBk.market);
             }
           }
-          closeSheet();
-          showToast(next.isAdmin ? "🔓 已登录管理员全景账户" : `🔓 已登录：${next.ownerLabel}`);
+          state.v32Symbol = getFinancingState().symbol;
+          closeSheet(true);
+          renderApp();
+          showToast("已解锁个人账本");
         } catch (err) {
           msg.className = "form-msg is-err";
           msg.textContent = err?.message || "账号或密码不正确";
@@ -3502,11 +3490,11 @@
       "数据仅在内存解密 · 可随时锁定回标准公开版",
       `
         <div class="meta-box">
-          <div class="meta-row"><span>当前身份</span><strong style="color:var(--ok)">🔓 ${esc(roleLabel)}</strong></div>
+          <div class="meta-row"><span>当前身份</span><strong style="color:var(--ok)">${esc(roleLabel)}</strong></div>
           <div class="meta-row"><span>自动锁定</span><strong class="num">${Math.floor(rem / 60)}分${String(rem % 60).padStart(2, "0")}秒后无操作锁定</strong></div>
           <div class="meta-row"><span>加密级别</span><strong>AES-256-GCM 端到端隔离</strong></div>
         </div>
-        <button type="button" class="btn-danger" id="v2-lock-now">🔒 立即锁定（切回公开正常版）</button>
+        <button type="button" class="btn-danger" id="v2-lock-now">立即锁定</button>
         <div style="margin-top:14px;">
           <label style="font-size:12.5px;font-weight:650;color:var(--ink-2);">自动锁定时长</label>
           <div class="lock-chips" id="v2-lock-mins">
@@ -3518,7 +3506,8 @@
           ${st.permissions?.showSemi ? `<button type="button" class="btn-secondary" id="v2-edit-semi-shortcut">修改持仓数字</button>` : `<button type="button" class="btn-secondary" id="v2-jump-entry-shortcut">管理我的建仓</button>`}
         </div>
         <details class="fold">
-          <summary><span>修改登录密码</span><span>▾</span></summary>
+          <summary>修改本机密码</summary>
+          <small>只更新此设备的加密副本。原始密文和云端管理员密码不会随之改变。</small>
           <form id="v2-rekey-form" style="margin-top:10px;">
             <div class="field"><label>新密码（至少 6 位）</label><input id="v2-rk1" type="password" class="input" minlength="6" required></div>
             <div class="field"><label>确认新密码</label><input id="v2-rk2" type="password" class="input" minlength="6" required></div>
@@ -3528,7 +3517,7 @@
         </details>
       `
     );
-    $("v2-lock-now")?.addEventListener("click", () => { window.wealthVault.lock("manual"); closeSheet(); showToast("🔒 已锁定，切回公开正常版"); });
+    $("v2-lock-now")?.addEventListener("click", () => { window.wealthVault.lock("manual"); closeSheet(); showToast("已锁定，返回公开版"); });
     $("v2-lock-mins")?.addEventListener("click", (e) => {
       const b = e.target.closest("[data-min]");
       if (!b) return;
@@ -3556,24 +3545,34 @@
         $("v2-rk-msg").textContent = "两次密码需一致且至少 6 位";
         return;
       }
-      await window.wealthVault.changePassword(p1);
-      showToast("密码已更新，导出密文可同步至云端");
-      closeSheet();
+      const form = e.currentTarget;
+      const button = form.querySelector("button");
+      button.disabled = true;
+      try {
+        await window.wealthVault.changePassword(p1);
+        showToast("本机密码已更新，远端密文未改变");
+        if (form.isConnected) closeSheet(true);
+      } catch (err) {
+        if (form.isConnected) $("v2-rk-msg").textContent = err.message || "未能更新密码";
+      } finally {
+        button.disabled = false;
+      }
     });
   }
 
   function openSemiEditSheet() {
+    const personal = isUnlocked() && !trialOnly(STORAGE_SEMI);
     const p = getSemiProfile();
     openSheet(
-      isUnlocked() ? "调整我的 SMH 持仓参数" : "自定义试算参数（仅本次预览）",
-      isUnlocked() ? "保存后自动端到端加密记录在本机" : "不会保存明文，解锁完整版后可加密记录",
+      personal ? "调整我的 SMH 持仓参数" : "自定义试算参数（仅本次预览）",
+      personal ? "保存在本机加密账本中" : "试算数据只在当前页面生效",
       `
         <form id="semi-edit-form">
           <div class="grid-2">
-            <div class="field"><label>全家庭总资产 ($)</label><input id="se-fam" type="number" class="input num" value="${Math.round(p.familyTotalWealth)}" min="1000" step="1000" required></div>
-            <div class="field"><label>港美股总权益 ($)</label><input id="se-eq" type="number" class="input num" value="${Math.round(p.totalEquity)}" min="1000" step="1000" required></div>
-            <div class="field"><label>SMH 持仓市值 ($)</label><input id="se-val" type="number" class="input num" value="${Math.round(p.smhValue)}" min="0" step="500" required></div>
-            <div class="field"><label>SMH 持仓均价 ($)</label><input id="se-cost" type="number" class="input num" value="${Math.round(p.smhAvgCost || 0)}" min="0" step="1"></div>
+            <div class="field"><label>全家庭总资产 ($)</label><input id="se-fam" type="number" class="input num" value="${Number(p.familyTotalWealth)}" inputmode="decimal" min="1000" step="any" required></div>
+            <div class="field"><label>港美股总权益 ($)</label><input id="se-eq" type="number" class="input num" value="${Number(p.totalEquity)}" inputmode="decimal" min="1000" step="any" required></div>
+            <div class="field"><label>SMH 持仓市值 ($)</label><input id="se-val" type="number" class="input num" value="${Number(p.smhValue)}" inputmode="decimal" min="0" step="any" required></div>
+            <div class="field"><label>SMH 持仓均价 ($)</label><input id="se-cost" type="number" class="input num" value="${Number(p.smhAvgCost || 0)}" inputmode="decimal" min="0" step="any"></div>
           </div>
           <div class="field">
             <label>税务口径</label>
@@ -3599,7 +3598,7 @@
         useCustom: true,
       });
       closeSheet(); renderApp();
-      showToast(isUnlocked() ? "✓ 持仓已更新并加密保存" : "✓ 已更新本次试算结果");
+      showToast(personal ? "已更新持仓" : "已更新本次试算结果");
     });
   }
 
@@ -3608,7 +3607,7 @@
     const updated = fmtTime(state.snapshot?.updated || state.snapshot?.checked);
     openSheet(
       "外观与添加到桌面",
-      "支持苹果 iPhone 与全系华为手机（含纯血鸿蒙）全屏运行",
+      "添加到主屏幕后可独立打开",
       `
         <div class="stack" style="gap:10px;">
           <div class="meta-box" style="margin:0;">
@@ -3616,7 +3615,7 @@
             <div class="meta-row"><span>自动更新节奏</span><strong>美股收盘后 & 工作日 10:35</strong></div>
           </div>
           <div class="grid-2">
-            <button type="button" class="btn-secondary" id="set-theme-btn">${isDark ? "切换浅色 ☀" : "切换暗夜 ☾"}</button>
+            <button type="button" class="btn-secondary" id="set-theme-btn">${isDark ? "切换浅色" : "切换深色"}</button>
             <button type="button" class="btn-secondary" id="set-sync-btn">同步最新行情 ↻</button>
           </div>
           ${state.deferredInstall ? `<button type="button" class="btn-primary" id="set-install-native">一键安装到手机桌面</button>` : ""}
@@ -3633,11 +3632,13 @@
       const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
       applyTheme(next);
       try { localStorage.setItem(THEME_KEY, next); } catch {}
+      updateThemeSwitch();
       openSettingsSheet();
     });
     $("set-sync-btn")?.addEventListener("click", async () => {
       closeSheet(); showToast("正在拉取云端最新公开行情…");
-      await loadPublicData(true); showToast("✓ 已同步最新公开行情");
+      const updated = await loadPublicData(true);
+      showToast(updated ? "已同步公开行情" : "未能更新，保留上次数据");
     });
     $("set-install-native")?.addEventListener("click", async () => {
       if (!state.deferredInstall) return;
@@ -3680,25 +3681,52 @@
    * 12. 统一渲染、事件绑定与启动
    * ======================================================================== */
   function syncTopChrome() {
-    const titleMap = { today: "今日决策", entry: "纳指建仓", odds: "胜率与赔率", market: "行情与图表", more: "策略与更多" };
-    $("appbar-title").textContent = titleMap[state.tab] || "财富研究";
+    const titleMap = { today: "今日", entry: "建仓", odds: "赔率", market: "行情", more: "更多" };
+    const details = { v32: "两融 V3.2", semi: "半导体 SMH", journal: "决策日志" };
+    const detail = state.tab === "more" && details[state.moreSub];
+    $("appbar-title").textContent = detail || titleMap[state.tab];
+    $("more-back").hidden = !detail;
     const updated = fmtTime(state.snapshot?.updated || state.snapshot?.checked);
-    $("appbar-sub-text").textContent = state.snapshot ? `更新 ${updated}` : "正在加载行情…";
     const validUntil = Date.parse(state.snapshot?.valid_until || "");
     const stale = Number.isFinite(validUntil) && Date.now() > validUntil + 6 * 3600_000;
-    $("appbar-dot")?.classList.toggle("is-warn", stale);
-
-    const meta = getVaultMeta();
-    const unlocked = meta.unlocked;
-    $("btn-lock")?.classList.toggle("is-unlocked", unlocked);
-    const lockText = $("btn-lock-text");
-    if (lockText) lockText.textContent = unlocked ? (meta.isAdmin ? "完整版" : meta.ownerLabel.slice(0, 6)) : "";
-
-    document.querySelectorAll(".tab-btn").forEach((b) => {
+    $("appbar-sub-text").textContent = state.snapshot ? `${stale ? "上次更新" : "更新"} ${updated}` : "更新中";
+    $("appbar-dot").classList.toggle("is-warn", stale);
+    const unlocked = isUnlocked();
+    $("btn-lock").classList.toggle("is-unlocked", unlocked);
+    $("btn-lock").setAttribute("aria-label", unlocked ? "管理账户与锁定" : "解锁个人完整版");
+    $("btn-lock").querySelector(".shackle").setAttribute("d", unlocked ? "M8 10V7a4 4 0 0 1 8 0" : "M8 10V7a4 4 0 0 1 8 0v3");
+    document.querySelectorAll(".tab-btn").forEach((b, i) => {
       const on = b.dataset.tab === state.tab;
       b.classList.toggle("is-active", on);
       b.setAttribute("aria-current", on ? "page" : "false");
+      if (on) b.parentNode.style.setProperty("--active-index", i);
     });
+  }
+
+  function positionSegments(root, previous = {}) {
+    root.querySelectorAll(".seg-bar").forEach(group => {
+      const buttons = [...group.children];
+      const index = Math.max(0, buttons.findIndex(b => b.classList.contains("is-active")));
+      group.style.setProperty("--items", buttons.length);
+      group.style.setProperty("--active-index", index);
+      const old = previous[group.dataset.segment];
+      if (motion() && old !== undefined && old !== index) {
+        group.style.setProperty("--old-index", old);
+        group.classList.add("switching");
+      }
+    });
+  }
+
+  function updateThemeSwitch() {
+    const dark = document.documentElement.dataset.theme === "dark";
+    $("quick-theme")?.setAttribute("aria-checked", String(dark));
+  }
+
+  function updateLockClock() {
+    const node = $("today-lock-clock");
+    if (!node || !isUnlocked()) return;
+    const rem = window.wealthVault.getRemainingLockSeconds();
+    node.textContent = `锁定 ${Math.floor(rem / 60)}:${String(rem % 60).padStart(2, "0")}`;
   }
 
   function renderApp() {
@@ -3709,12 +3737,21 @@
       main.innerHTML = `<div class="card" style="text-align:center;padding:36px 16px;color:var(--muted);">正在加载最新公开市场数据…</div>`;
       return;
     }
+    const previous = Object.fromEntries([...main.querySelectorAll(".seg-bar")].map(group =>
+      [group.dataset.segment, Number(group.style.getPropertyValue("--active-index"))]));
+    const previousTab = main.dataset.view;
+    main.dataset.view = state.tab;
     if (state.tab === "today") main.innerHTML = renderTodayTab();
     else if (state.tab === "entry") main.innerHTML = renderEntryTab();
     else if (state.tab === "odds") main.innerHTML = renderOddsTab();
     else if (state.tab === "market") main.innerHTML = renderMarketTab();
     else main.innerHTML = renderMoreTab();
 
+    positionSegments(main, previous);
+    updateLockClock();
+    if (previousTab && previousTab !== state.tab && motion()) {
+      main.firstElementChild?.animate([{ opacity: .62, transform: "translateY(5px)" }, { opacity: 1, transform: "translateY(0)" }], { duration: 230, easing: "ease-out" });
+    }
     bindDynamicEvents();
     if (state.tab === "market") requestAnimationFrame(mountMarketCharts);
     else if (state.tab === "odds") requestAnimationFrame(mountOddsCharts);
@@ -3739,95 +3776,83 @@
         if (e.target.closest("[data-tip-key]")) return;
         if (e.target.closest("button") && e.target.closest("button") !== el) return;
         const tab = el.dataset.jumpTab, sub = el.dataset.jumpSub;
+        if (tab === "entry" && state.tab === "today") state.entryOwnerScope = "self";
         state.tab = tab;
         if (tab === "market" && sub) state.marketSub = sub;
+        if (el.dataset.symbol) state.trendSymbol = el.dataset.symbol;
         if (tab === "more" && sub) state.moreSub = sub;
         renderApp();
         window.scrollTo({ top: 0, behavior: "instant" });
       });
     });
 
-    // 今日个人黑卡快捷键
-    $("today-lock-btn")?.addEventListener("click", () => { window.wealthVault?.lock("manual"); showToast("🔒 已锁定，切回公开正常版"); });
+    $("brief-info")?.addEventListener("click", openDecisionSheet);
+    $("quote-info")?.addEventListener("click", openDecisionSheet);
+    $("today-lock-btn")?.addEventListener("click", () => { window.wealthVault.lock("manual"); showToast("已锁定，返回公开版"); });
     $("today-edit-semi")?.addEventListener("click", openSemiEditSheet);
-
-    // 管理员视角切换、全景账本跳转 & 账本导入导出
-    main.querySelectorAll("[data-entry-scope]").forEach((b) => {
-      b.addEventListener("click", () => {
-        state.entryOwnerScope = b.dataset.entryScope;
-        renderApp();
-      });
-    });
-    main.querySelectorAll("[data-jump-book]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const ownerId = b.dataset.jumpOwner || "self";
-        const bookId = b.dataset.jumpBook;
-        const market = b.dataset.jumpMarket || "cn_etf_rmb";
-        state.entryOwnerScope = ownerId;
-        state.entryChannel = market;
-        saveMarketPref(market);
-        const { store } = ensureQqqmStore(ownerId);
-        if (store.books[bookId]) {
-          store.activeBookId = bookId;
-          saveQqqmStore(store, ownerId);
-        }
-        renderApp();
-      });
-    });
-    $("btn-book-import")?.addEventListener("click", () => openBookIoSheet("import"));
-    $("btn-book-export")?.addEventListener("click", () => openBookIoSheet("export"));
-    $("btn-guest-profile")?.addEventListener("click", openGuestProfileSheet);
-    $("btn-cloud-refresh")?.addEventListener("click", async () => {
-      showToast("正在同步云端全员账本…");
-      await window.wealthCloudSync?.fetchAdminLedgers?.();
+    main.querySelectorAll("[data-entry-scope]").forEach(b => b.addEventListener("click", () => {
+      state.entryOwnerScope = b.dataset.entryScope;
+      state.entryParamsOpen = false;
       renderApp();
-      showToast(`✓ 已刷新（当前 ${window.wealthCloudSync?.getCloudMembers?.().length || 0} 位云端成员）`);
+      window.scrollTo(0, 0);
+    }));
+    main.querySelectorAll("[data-jump-book]").forEach(b => b.addEventListener("click", () => selectBook(b)));
+    $("btn-book-picker")?.addEventListener("click", openBookPicker);
+    $("btn-book-actions")?.addEventListener("click", openBookMenu);
+    $("entry-share")?.addEventListener("click", () => openShareSheet(computeEntryContext()));
+    $("btn-guest-profile")?.addEventListener("click", openGuestProfileSheet);
+    $("btn-cloud-refresh")?.addEventListener("click", async e => {
+      const cloud = window.wealthCloudSync;
+      if (!cloud.isAdminAuthed()) return openCloudLogin();
+      e.currentTarget.disabled = true;
+      $("cloud-state").textContent = "正在获取云端账本";
+      await cloud.fetchAdminLedgers();
+      if (!getVaultMeta().isAdmin || getActiveEntryOwner() !== "all" || state.tab !== "entry") return;
+      const status = cloud.getStatus();
+      renderApp();
+      showToast(!status.adminAuthed ? "云端登录已过期" : status.adminState === "error" ? "未能更新云端账本" : "已刷新云端账本");
     });
-    $("btn-cloud-member-mgr")?.addEventListener("click", (e) => {
-      openCloudMemberManageSheet(e.currentTarget.dataset.dev);
+    $("btn-cloud-member-mgr")?.addEventListener("click", (e) => openCloudMemberManageSheet(e.currentTarget.dataset.dev));
+    main.querySelectorAll("[data-entry-ch]").forEach(b => b.addEventListener("click", () => {
+      if (b.dataset.entryCh === state.entryChannel) return;
+      state.entryChannel = b.dataset.entryCh;
+      state.entryParamsOpen = false;
+      saveMarketPref(state.entryChannel);
+      renderApp();
+    }));
+    $("toggle-params")?.addEventListener("click", e => {
+      state.entryParamsOpen = !state.entryParamsOpen;
+      e.currentTarget.setAttribute("aria-expanded", state.entryParamsOpen);
+      $("params-panel").hidden = !state.entryParamsOpen;
+      if (state.entryParamsOpen && $("params-panel").getBoundingClientRect().bottom > innerHeight - 110) jumpTo($("params-panel"));
     });
-
-    // 建仓页（双通道 / 多账本 / PK 榜 / 整手预算 / 抽屉打卡 / 微信分享）
-    main.querySelectorAll("[data-entry-ch]").forEach((b) => {
-      b.addEventListener("click", () => {
-        state.entryChannel = b.dataset.entryCh;
-        saveMarketPref(state.entryChannel);
-        renderApp();
-      });
+    $("entry-rhythm")?.addEventListener("click", () => {
+      const ctx = computeEntryContext();
+      openSheet(ctx.regimeLabel, "建仓节奏 · 美股周五锁定", `<p class="sheet-copy">${esc(ctx.regimeBrief)}</p>
+        <div class="meta-box">
+          <div class="meta-row"><span>启动锚点</span><strong>${esc(ctx.effectiveStart)}${ctx.firstFillDate ? " · 已锁定" : ""}</strong></div>
+          <div class="meta-row"><span>最近成交</span><strong>${esc(ctx.lastFillDate || "—")}</strong></div>
+          <div class="meta-row"><span>排期间隔</span><strong>${ctx.stepDays} 个交易日</strong></div>
+        </div>${ctx.switchNote ? `<p class="note">${esc(ctx.switchNote)}</p>` : ""}`);
     });
-    main.querySelectorAll("[data-book-pick]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const { store } = ensureQqqmStore();
-        store.activeBookId = b.dataset.bookPick;
-        saveQqqmStore(store);
-        renderApp();
-      });
+    $("jump-pk")?.addEventListener("click", () => jumpTo($("etf-rank")));
+    $("pk-details")?.addEventListener("click", openEtfDetails);
+    $("toggle-pk")?.addEventListener("click", () => {
+      state.pkExpanded = !state.pkExpanded;
+      const top = $("etf-rank").getBoundingClientRect().top;
+      renderApp();
+      if (!state.pkExpanded && top < 0) jumpTo($("etf-rank"));
     });
-    $("btn-book-new")?.addEventListener("click", () => openBookFormSheet("new"));
-    $("btn-book-rename")?.addEventListener("click", () => openBookFormSheet("rename"));
-    $("btn-book-del")?.addEventListener("click", () => openBookFormSheet("del"));
-    $("btn-book-clone")?.addEventListener("click", () => {
-      const { store, book } = ensureQqqmStore();
-      const nid = makeBookId();
-      store.books[nid] = {
-        ...JSON.parse(JSON.stringify(book)),
-        id: nid, name: `${book.name.slice(0, 18)} 副本`, fills: [], planStartDate: null, updatedAt: Date.now(),
-      };
-      store.bookOrder.push(nid);
-      store.activeBookId = nid;
-      saveQqqmStore(store); renderApp(); showToast("✓ 已复制账本（不含成交）");
-    });
-    $("btn-entry-share")?.addEventListener("click", () => openShareSheet(computeEntryContext()));
-
+    main.querySelectorAll("[data-section]").forEach(b => b.addEventListener("click", () => jumpTo($(`odds-${b.dataset.section}`))));
     main.querySelectorAll("[data-pick-cn]").forEach((card) => {
-      card.addEventListener("click", () => {
+      card.addEventListener("click", async () => {
         if (card.dataset.tradable !== "1") { showToast("该标的当前停牌或待确认，暂不可选为执行标的"); return; }
         const code = card.dataset.pickCn;
         const { store, book } = ensureQqqmStore();
         book.etfCode = code;
         book.updatedAt = Date.now();
         store.books[book.id] = book;
-        saveQqqmStore(store); renderApp();
+        if (!await saveQqqmStore(store)) return; renderApp();
         showToast(`已切换执行标的为 ${code} ${CN_ETF_META[code] || ""}`);
       });
     });
@@ -3837,17 +3862,18 @@
         const amt = Number(b.dataset.entryPreset);
         const inp = $("entry-budget-inp");
         if (inp) inp.value = String(amt);
-        const { store, book } = ensureQqqmStore();
-        book.amount = amt; book.updatedAt = Date.now();
-        store.books[book.id] = book;
-        saveQqqmStore(store); renderApp();
+        main.querySelectorAll("[data-entry-preset]").forEach(btn => btn.classList.toggle("is-active", btn === b));
       });
     });
-    $("entry-params-save")?.addEventListener("click", () => {
+    $("entry-budget-inp")?.addEventListener("input", e => {
+      main.querySelectorAll("[data-entry-preset]").forEach(btn => btn.classList.toggle("is-active", Number(btn.dataset.entryPreset) === e.target.valueAsNumber));
+    });
+    $("entry-params-save")?.addEventListener("click", async () => {
       const amt = Number($("entry-budget-inp")?.value);
       const rf = Number($("entry-rf-inp")?.value);
       const startVal = ($("entry-start-inp")?.value || "").trim();
-      if (!Number.isFinite(amt) || amt < 0) { showToast("请输入有效的预算金额"); return; }
+      if (!$("entry-rf-inp").checkValidity() || rf < 0 || rf > 20) { showToast("年化利率须在 0% 到 20% 之间"); return; }
+      if (!$("entry-budget-inp").checkValidity() || !Number.isFinite(amt) || amt < 0) { showToast("请输入有效的预算金额"); return; }
       const { store, book } = ensureQqqmStore();
       book.amount = amt;
       if (Number.isFinite(rf) && rf >= 0 && rf <= 20) book.rfRate = rf;
@@ -3856,8 +3882,11 @@
       }
       book.updatedAt = Date.now();
       store.books[book.id] = book;
-      saveQqqmStore(store); renderApp();
-      showToast(isUnlocked() ? "✓ 预算、利率与启动锚点已加密保存" : "✓ 已更新试算参数与锚点");
+      state.entryParamsOpen = false;
+      if (!await saveQqqmStore(store)) return;
+      renderApp();
+      jumpTo(main);
+      showToast("计划参数已更新");
     });
     $("entry-manual-fill")?.addEventListener("click", () => openFillSheet({ mode: "create" }));
     main.querySelectorAll("[data-tranche-fill]").forEach((b) => {
@@ -3898,7 +3927,18 @@
     $("btn-fs-analogs")?.addEventListener("click", openAnalogsFullscreen);
 
     // 更多页
-    main.querySelectorAll("[data-more-sub]").forEach((b) => b.addEventListener("click", () => { state.moreSub = b.dataset.moreSub; renderApp(); }));
+    $("more-glossary")?.addEventListener("click", openGlossaryIndex);
+    $("quick-theme")?.addEventListener("click", () => {
+      const mode = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      applyTheme(mode);
+      try { localStorage.setItem(THEME_KEY, mode); } catch {}
+      updateThemeSwitch();
+    });
+    main.querySelectorAll("[data-more-sub]").forEach(b => b.addEventListener("click", () => {
+      state.moreSub = b.dataset.moreSub;
+      renderApp();
+      window.scrollTo(0, 0);
+    }));
     main.querySelectorAll("[data-v32-sym]").forEach((b) => b.addEventListener("click", () => { state.v32Symbol = b.dataset.v32Sym; renderApp(); }));
     main.querySelectorAll("[data-v32-set]").forEach((b) => {
       b.addEventListener("click", () => {
@@ -3911,7 +3951,7 @@
         cur.history.unshift({ symbol: state.v32Symbol, action: status, date: bjTodayIso(), cap });
         cur.history = cur.history.slice(0, 20);
         writeVaultJson(STORAGE_FINANCING, cur);
-        renderApp(); showToast(isUnlocked() ? "✓ 融资状态已加密记录" : "✓ 已切换试算状态");
+        renderApp(); showToast(isUnlocked() && !trialOnly(STORAGE_FINANCING) ? "已更新融资状态" : "已切换试算状态");
       });
     });
     $("btn-fs-smh-direct")?.addEventListener("click", () => { state.trendSymbol = "SMH"; state.trendRange = "1y"; openTrendFullscreen(); });
@@ -3921,10 +3961,12 @@
     $("btn-add-journal")?.addEventListener("click", openJournalAddSheet);
     main.querySelectorAll("[data-j-del]").forEach((b) => {
       b.addEventListener("click", () => {
-        const list = getDecisionJournal();
-        list.splice(Number(b.dataset.jDel), 1);
-        writeVaultJson(STORAGE_JOURNAL, list);
-        renderApp(); showToast("已删除日志");
+        confirmInSheet("删除这条日志？", "删除后无法恢复。", "删除", () => {
+          const list = getDecisionJournal();
+          list.splice(Number(b.dataset.jDel), 1);
+          writeVaultJson(STORAGE_JOURNAL, list);
+          renderApp(); showToast("已删除日志");
+        });
       });
     });
   }
@@ -3940,15 +3982,26 @@
   }
 
   async function loadPublicData(force = false) {
+    if (force && state.snapshot && navigator.onLine === false) return false;
+    const priorPrices = window.wealthGuideV2, priorAnalogs = window.wealthGuideAnalogs;
     const q = force ? `?t=${Date.now()}` : "";
-    await Promise.all([
+    const [pricesOk, analogsOk] = await Promise.all([
       loadScript(`./data/snapshot-public.js${q}`),
       loadScript(`./data/analogs-public.js${q}`),
       window.wealthVault?.fetchRemoteEnvelope?.(force),
     ]);
-    if (window.wealthGuideV2) state.snapshot = window.wealthGuideV2;
-    if (window.wealthGuideAnalogs) state.analogs = window.wealthGuideAnalogs;
+    const prices = window.wealthGuideV2, analogs = window.wealthGuideAnalogs;
+    const fresh = pricesOk && analogsOk && prices?.public_mode && analogs?.assets
+      && prices !== priorPrices && analogs !== priorAnalogs;
+    if (!fresh && state.snapshot) return false;
+    if (prices?.public_mode) state.snapshot = prices;
+    if (analogs?.assets) state.analogs = analogs;
     renderApp();
+    if (!state.snapshot) {
+      $("app-content").innerHTML = '<div class="card">暂时无法读取行情。<button type="button" class="text-btn" id="reload-data">重新加载</button></div>';
+      $("reload-data").onclick = () => loadPublicData(true);
+    }
+    return Boolean(fresh);
   }
 
   function applyTheme(mode) {
@@ -3956,66 +4009,86 @@
     const dark = mode === "dark" || (mode !== "light" && sysDark);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", dark ? "#080d13" : "#0c5f63");
+    if (meta) meta.setAttribute("content", dark ? "#000000" : "#f5f5f7");
   }
 
   function init() {
     try { applyTheme(localStorage.getItem(THEME_KEY)); } catch { applyTheme(null); }
-    if (/MicroMessenger/i.test(navigator.userAgent || "")) {
-      const wb = $("wechat-banner");
-      if (wb) wb.hidden = false;
-    }
-
+    const collapse = () => document.body.classList.toggle("scrolled", window.scrollY > 12);
+    window.addEventListener("scroll", collapse, { passive: true });
+    collapse();
     document.querySelectorAll(".tab-btn").forEach((b) => {
       b.addEventListener("click", () => {
         state.tab = b.dataset.tab;
+        if (state.tab === "more") state.moreSub = "";
         renderApp();
         window.scrollTo({ top: 0, behavior: "instant" });
       });
     });
-
-    $("btn-lock")?.addEventListener("click", openVaultSheet);
-    $("btn-settings")?.addEventListener("click", openSettingsSheet);
-    $("fs-chart-close")?.addEventListener("click", () => window.wealthMobileCharts?.closeFullscreenChart());
-    $("sheet-backdrop")?.addEventListener("click", (e) => {
-      if (e.target === $("sheet-backdrop") || e.target.closest(".sheet-close")) closeSheet();
+    $("more-back").onclick = () => { state.moreSub = ""; renderApp(); window.scrollTo(0, 0); };
+    $("btn-lock").onclick = openVaultSheet;
+    $("fs-chart-close").onclick = () => window.wealthMobileCharts?.closeFullscreenChart();
+    bindSheet();
+    window.addEventListener("wealth-chart-resize", () => {
+      if (state.tab === "market") mountMarketCharts();
+      if (state.tab === "odds") mountOddsCharts();
     });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
-
-    window.addEventListener("wealth-vault-changed", (ev) => {
-      if (!ev?.detail?.unlocked) state.entryOwnerScope = "self";
-      renderApp();
-      if (ev?.detail?.reason === "auto-lock-idle" || ev?.detail?.reason === "auto-lock-background") {
-        showToast("🔒 超时未操作，已自动锁回公开版");
+    window.addEventListener("wealth-chart-closed", () => {
+      if (state.tab === "market" || state.tab === "odds") renderApp();
+    });
+    window.addEventListener("wealth-vault-save-error", () => showToast("本机加密保存失败，请检查存储空间", 5000));
+    window.addEventListener("wealth-vault-changed", ev => {
+      sessionEpoch += 1;
+      savingMember = null;
+      state.entryOwnerScope = "self";
+      state.scopeBooks.clear();
+      state.trials.clear();
+      state.entryParamsOpen = false;
+      if (!ev?.detail?.unlocked) {
+        closeSheet(true);
+        window.wealthMobileCharts?.closeFullscreenChart();
+        $("toast").textContent = "";
+        $("toast").classList.remove("is-show");
+        state.v32Symbol = "QQQ";
       }
+      renderApp();
+      if (ev?.detail?.reason?.startsWith("auto-lock")) showToast("已自动锁定，返回公开版");
+    });
+    window.addEventListener("wealth-guest-changed", () => {
+      if (isUnlocked()) return;
+      sessionEpoch += 1;
+      state.scopeBooks.clear();
+      closeSheet(true);
+      renderApp();
+      showToast("访客账本已切换，请核对后继续");
     });
     window.addEventListener("wealth-cloud-sync-changed", (ev) => {
       // 温和更新未登录状态徽标，不打断正在输入的表单
       const badge = $("guest-sync-badge");
       if (badge && ev?.detail?.syncState) {
-        const map = { local: ["plain", "已存本机"], syncing: ["warn", "同步中…"], synced: ["ok", "云端已同步"], error: ["warn", "待联网重试"] };
+        const map = { local: ["plain", "已存本机"], syncing: ["warn", "同步中…"], synced: ["ok", "云端已同步"], conflict: ["warn", "两端不同 · 保留本机"], error: ["warn", "待联网重试"] };
         const [cls, txt] = map[ev.detail.syncState] || map.local;
-        badge.className = `pill ${cls}`;
+        badge.className = cls;
         badge.textContent = txt;
       }
     });
-    // 若未登录且配置了云同步，启动时静默拉取本设备最新状态
+    // Existing devices can restore a missing guest ledger or retry an interrupted write.
     if (!isUnlocked() && window.wealthCloudSync?.isConfigured?.()) {
       window.wealthCloudSync.pullGuestFromCloud().then((remote) => {
-        if (remote?.store && !window.wealthCloudSync.readGuestStore()) {
-          window.wealthCloudSync.writeGuestStore(remote.store);
-          if (state.tab === "entry") renderApp();
+        if (remote?.applied && !isUnlocked()) {
+          state.scopeBooks.delete("self");
+          if (state.tab === "entry" || state.tab === "today") {
+            if (!$("sheet-backdrop").inert && state.tab === "entry") {
+              closeSheet(true);
+              showToast("已读取更新的云端账本，请核对后继续");
+            }
+            renderApp();
+          }
         }
       }).catch(() => {});
     }
 
-    setInterval(() => {
-      if (isUnlocked() && state.tab === "today") {
-        const btn = $("today-lock-btn");
-        const rem = window.wealthVault?.getRemainingLockSeconds?.() || 0;
-        if (btn) btn.textContent = `锁定 (${Math.floor(rem / 60)}:${String(rem % 60).padStart(2, "0")})`;
-      }
-    }, 1000);
+    setInterval(updateLockClock, 1000);
 
     window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); state.deferredInstall = e; });
 
@@ -4024,13 +4097,24 @@
     }
 
     window.openWealthVaultModal = openVaultSheet;
-    const h = (location.hash || "").replace(/^#/, "");
-    if (h === "tab-entry" || h === "tab-strategy") state.tab = "entry";
+    const h = location.hash.slice(1);
+    if (h === "review" || h === "outlook-2027") {
+      location.replace(h === "review" ? "./pages/review/index.html" : "./pages/outlook2027/index.html");
+      return;
+    }
+    if (["tab-entry", "tab-strategy", "qqqm-builder", "nasdaq-etf-watch"].includes(h)) state.tab = "entry";
     else if (h === "tab-odds") state.tab = "odds";
-    else if (h === "tab-market") state.tab = "market";
-    else if (h === "tab-more-semi") { state.tab = "more"; state.moreSub = "semi"; }
-    else if (h === "tab-more" || h === "tab-reports") state.tab = "more";
-    loadPublicData(false);
+    else if (["tab-market", "market-signals", "leading-technicals", "market-analogs", "v2-valuation-title", "v2-vol-stress-panel"].includes(h)) {
+      state.tab = "market";
+      if (h === "market-analogs") state.marketSub = "analogs";
+    } else if (["tab-more-semi", "semiconductor-lighthouse", "semi-mc-host"].includes(h)) {
+      state.tab = "more"; state.moreSub = "semi";
+    } else if (["tab-more-v32", "financing-round", "round-position-title", "round-macro-title", "round-evidence-title", "v2-state-rules"].includes(h)) {
+      state.tab = "more"; state.moreSub = "v32";
+    } else if (["tab-more", "tab-reports", "v3-reports-section"].includes(h)) state.tab = "more";
+    loadPublicData(false).then(() => {
+      if (["tab-reports", "v3-reports-section"].includes(h) && $("research-library")) $("research-library").open = true;
+    });
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

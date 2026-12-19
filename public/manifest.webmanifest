@@ -7,9 +7,9 @@
   "scope": "./",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
-  "orientation": "portrait-primary",
-  "background_color": "#0b1117",
-  "theme_color": "#0f2e32",
+  "orientation": "any",
+  "background_color": "#f5f5f7",
+  "theme_color": "#f5f5f7",
   "lang": "zh-CN",
   "categories": ["finance", "productivity", "utilities"],
   "icons": [
@@ -46,9 +46,9 @@
       "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "策略执行",
-      "short_name": "策略",
-      "url": "./#tab-strategy",
+      "name": "纳指建仓",
+      "short_name": "建仓",
+      "url": "./#tab-entry",
       "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]

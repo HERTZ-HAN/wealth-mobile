@@ -181,6 +181,36 @@ function testPwaAssets() {
   console.log("✓ [PASS] 苹果 & 华为 PWA 清单、多尺寸 PNG 图标与 Service Worker 完整就绪");
 }
 
+function testPageLinksAndVersions() {
+  const files = ["index.html", ...fs.readdirSync(path.join(PUBLIC_DIR, "pages"), { recursive: true })
+    .filter(name => name.endsWith(".html")).map(name => path.join("pages", name))];
+  const sw = fs.readFileSync(path.join(PUBLIC_DIR, "sw.js"), "utf8");
+  const version = sw.match(/const VERSION = "([^"]+)"/)?.[1];
+  assert.ok(version, "Missing service worker asset version");
+  let links = 0;
+  for (const name of files) {
+    const source = fs.readFileSync(path.join(PUBLIC_DIR, name), "utf8");
+    if (name !== "index.html") {
+      assert.equal((source.match(/class="wm-back-bar"/g) || []).length, 1, name);
+      assert.ok(source.includes("js/reader.js?v=" + version), name);
+      assert.ok(source.includes("css/reader.css?v=" + version), name);
+    }
+    for (const [, href] of source.matchAll(/<(?:a|link|script|img)\b[^>]*?\s(?:href|src)="([^"]+)"/gi)) {
+      if (/^(?:https?:|data:|#|mailto:)/i.test(href) || href.includes("${")) continue;
+      const [relative, query] = href.split(/[?#]/);
+      const target = path.resolve(PUBLIC_DIR, path.dirname(name), decodeURIComponent(relative));
+      assert.ok(target.startsWith(PUBLIC_DIR + path.sep) && fs.statSync(target, { throwIfNoEntry: false })?.isFile(), `${name} -> ${href}`);
+      const asset = path.relative(PUBLIC_DIR, target).split(path.sep).join("/");
+      if (/^(?:js|css)\/[^/]+\.(js|css)$/.test(asset)) {
+        assert.equal(query, "v=" + version, asset);
+        assert.ok(sw.includes('"' + asset + '"'), `Missing offline asset: ${asset}`);
+      }
+      links += 1;
+    }
+  }
+  console.log(`✓ [PASS] ${files.length} pages, ${links} local references and service worker asset versions`);
+}
+
 async function testMultiAccountIsolationAndInterop() {
   const config = {
     updatedAt: "2026-12-19T03:00:00.000Z",
@@ -294,6 +324,7 @@ async function main() {
   await testMultiAccountIsolationAndInterop();
   testPublicSnapshotIntegrity();
   testPwaAssets();
+  testPageLinksAndVersions();
   console.log("\n🎉 全部自动化安全与完整性测试通过！");
 }
 

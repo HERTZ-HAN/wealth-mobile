@@ -560,10 +560,16 @@
     });
 
     $("wm-reset-device-btn")?.addEventListener("click", () => {
-      if (!confirm("确定清除本手机保存的加密覆盖层并锁定回透明版吗？（云端密文不受影响）")) return;
-      window.wealthVault.clearDeviceOverride();
-      closeAllSheets();
-      showToast("已清除本机密文缓存并切回透明版");
+      const msg = $("wm-manage-msg");
+      msg.innerHTML = `确认清除本机的加密备份？未导出的更改将丢失。
+        <button type="button" class="wm-btn-secondary" id="wm-reset-cancel">取消</button>
+        <button type="button" class="wm-btn-danger" id="wm-reset-confirm">确认清除</button>`;
+      $("wm-reset-cancel").onclick = () => { msg.textContent = "已取消"; };
+      $("wm-reset-confirm").onclick = () => {
+        window.wealthVault.clearDeviceOverride();
+        closeAllSheets();
+        showToast("已清除本机密文缓存并切回透明版");
+      };
     });
 
     $("wm-rekey-form")?.addEventListener("submit", async (e) => {

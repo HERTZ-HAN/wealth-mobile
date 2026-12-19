@@ -173,16 +173,13 @@ details table { font-size: 12.5px; margin: 8px 0; }
 @media (max-width: 880px) { .views { grid-template-columns: 1fr; } }
 </style>
 
-<style id="wm-subpage-bar-style">
-.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
-.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
-.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-html,body{max-width:100vw;overflow-x:hidden}
-table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
-</style>
+<link rel="icon" type="image/png" href="../../icons/icon-192.png">
+<link rel="stylesheet" href="../../css/reader.css?v=20261219-v4.0">
+<script src="../../js/reader.js?v=20261219-v4.0"></script>
 </head>
-<body>
-<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more">‹ 返回财富工作台</a><span class="wm-back-title">极端大跌之后怎么走</span></div>
+<body data-reader="review">
+<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more" aria-label="返回更多"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>更多</a><span class="wm-back-title">极端大跌之后怎么走</span><button class="wm-contents" type="button" aria-haspopup="dialog">目录</button></div>
+
 <style>
 .sitenav { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--page); border-bottom: 1px solid var(--border); }
 .sitenav .in { max-width: 1080px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; padding-block: 8px; }
@@ -455,6 +452,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
   });
   const drawAll = () => { drawPaths(); drawHeat(); drawBars(); };
   drawAll();
+  window.addEventListener('wm-resize-chart', drawAll);
   let lastW = document.body.clientWidth, t;
   new ResizeObserver(() => { if (Math.abs(document.body.clientWidth - lastW) < 4) return; lastW = document.body.clientWidth; clearTimeout(t); t = setTimeout(drawAll, 120); }).observe(document.body);
 })();

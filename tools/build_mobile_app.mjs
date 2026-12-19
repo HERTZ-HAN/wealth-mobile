@@ -11,6 +11,7 @@
  */
 
 import fs from "node:fs";
+import { injectMobileBackBar } from "./mobile_reader.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -761,28 +762,6 @@ function buildPublicSnapshots() {
 }
 
 /**
- * 为独立子页面注入移动端适配视口与原生返回顶部栏
- */
-function injectMobileBackBar(html, backHref, titleLabel) {
-  const barCss = `
-<style id="wm-subpage-bar-style">
-.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
-.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
-.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-html,body{max-width:100vw;overflow-x:hidden}
-table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
-</style>`;
-  const barHtml = `<div class="wm-back-bar"><a class="wm-back-btn" href="${backHref}">‹ 返回财富工作台</a><span class="wm-back-title">${titleLabel}</span></div>`;
-  let out = html;
-  if (!/viewport-fit=cover/.test(out)) {
-    out = out.replace(/<meta\s+name="viewport"[^>]*>/i, '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
-  }
-  out = out.replace(/<\/head>/i, `${barCss}\n</head>`);
-  out = out.replace(/<body([^>]*)>/i, `<body$1>\n${barHtml}`);
-  return out;
-}
-
-/**
  * 4. 同步并脱敏子页面（两融测算、6 份专题研报、大跌复盘、2027 投行展望）
  */
 function buildSubPages() {
@@ -860,7 +839,6 @@ function buildSubPages() {
   // (d) 2027 全球投行展望（去除 45MB 大 PDF，仅保留纯静态交互图表页）
   {
     let html = fs.readFileSync(path.join(DESKTOP_ROOT, "2027投行展望整理", "index.html"), "utf8");
-    html = html.replace(/href="pdfs\/[^"]+"/g, 'href="#directory" onclick="alert(\'大体积机构原版 PDF 仅保存在电脑桌面端，手机版已保留全部 17 家机构核心观点与量化图表。\');return false;"');
     html = html.replace(/href="\.\.\/财富工具导览\.html[^"]*"/g, 'href="../../index.html#tab-more"');
     html = injectMobileBackBar(html, "../../index.html#tab-more", "2027 全球投行展望");
     fs.writeFileSync(path.join(outlookDir, "index.html"), html, "utf8");

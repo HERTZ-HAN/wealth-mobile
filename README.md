@@ -1,21 +1,21 @@
-# 财富研究 · 手机正式版 PWA（华为 & 苹果双端通用 · 透明版/完整版真加密隔离）
+# 财富研究 · 手机版 PWA
 
-本目录是由桌面端「财富研究工作台」独立构建而成的 **手机端正式版 PWA 应用**，完全不改动原桌面工作台任何文件。
+[打开正式版](https://hertz-han.github.io/wealth-mobile/)。原生 HTML、CSS、JavaScript，无需安装前端框架。手机端与桌面工作台分别维护。
 
-## 核心特性
+## 五个入口
 
-1. **苹果 iPhone + 全系华为（含纯血鸿蒙 HarmonyOS NEXT）原生级通吃**
-   - 无需苹果 \$99/年开发者账号、无 App Store 金融审核拒审风险、无 7 天自签掉签、无纯血鸿蒙不兼容 APK 问题；
-   - 底部 5 槽固定原生 Tab 导航（`今日` / `建仓` / `半导体` / `市场` / `更多`），全面适配 iPhone 灵动岛/底部安全区与华为手势条；
-   - 添加到桌面即以独立全屏 App 运行，自带 Service Worker 离线缓存与二次秒开。
-2. **真·密码学隐私隔离（公开透明版 vs 个人加密完整版）**
-   - **公开透明版（免密）**：任何人点开链接只能看到纯公开行情信号、回测、估值、历史拟合、脱敏研报与标准演示模板，底层代码与公开数据包零个人持仓信息（由 `tools/audit_privacy.mjs` 自动化门禁守门）；
-   - **个人完整版（密码解锁）**：采用 **PBKDF2-SHA256（310,000 次）+ AES-256-GCM（256-bit）** 端到端认证加密。密码永不上传网络，仅在手机本地内存解密展示你的真实 SMH 持仓与成本、全家庭总资产、账户 A 两融状态、QQQM 多账本与周度决策日志；
-   - 支持 **苹果 Face ID / 华为密码保险箱自动填充**、**一键立即锁定**、**切后台/无操作超时自动清内存锁屏**。
-3. **云端自动更新公开行情**
-   - 内置 `.github/workflows/deploy-and-update.yml` 定时任务，基于纯 Python 3.12 标准库自动更新美股周检、信用双灯与场内 ETF 溢价，即使电脑关机，手机依然每天同步最新公开数据。
+- **今日**汇总两融周检、建仓排期、半导体信号、波动与信用风险。点指标看解释。
+- **建仓**可切换人民币 ETF 和美元 QQQM。点账本名换本，点右侧更多按钮管理、分享或导入导出。登记成交只更新账本。
+- **赔率**展示三账户期望、RBP、半凯利、前视镜和历史盈亏与回撤。
+- **行情**可查收盘、均线、切灯点、回测与历史拟合。点全屏后沿图表长边拖动查值。
+- **更多**收纳策略、日志、测算器、复盘、研报和外观设置。子页面用目录跳转。
 
----
+## 数据与隐私
+
+- 首次打开默认显示公开行情。右上角锁头在本机解密个人保险箱。支持单密码 v1 与分账号 v2，使用 PBKDF2-SHA256（310,000 次）和 AES-256-GCM。解锁后的编辑加密保存在本设备，可导出密文备份。自动锁定或手动锁定会清除解锁会话。
+- 默认解锁只在本机使用密码。管理员选择“同时连接云端总览”时，同一密码还会经 HTTPS 发送至配置的 Cloudflare Worker 验证。也可解锁后在“建仓 → 云端总览”单独输入管理员密码。个人保险箱内容不随管理员登录上传。
+- **访客账本由浏览器本地保存，并同步到 Cloudflare Worker 与 D1，管理员可查看和代管**。访客记录与个人加密账本相互独立。访客找回名和口令用于换机找回。分享文字和单本 JSON 导出均含明文，请自行保管。
+- GitHub Actions 在指定时段更新公开快照。以页面显示的日期为准。首次联网缓存成功后，离线可打开主应用、最近的行情和密文，以及已缓存的文章。云端同步需要联网，浏览器清理网站数据会移除本机记录与缓存。
 
 ## 一、如何加密并同步你的个人持仓（仅你在 Mac 操作）
 
@@ -26,23 +26,27 @@
 2. 首次运行会自动生成本机专属配置文件 `tools/personal-vault.local.json`（已被 `.gitignore` 严格屏蔽，**绝对不会**进入 Git 历史）。
 3. 填入你的真实持仓配置（SMH 成本/市值/总权益、账户 A 两融状态、QQQM 账本、决策日志）后保存。
 4. 再次运行 `./sync_personal_vault.command`，按提示隐藏输入你的主密码，脚本会在本地完成 AES-256-GCM 加密，仅产出密文 `public/data/vault.enc.json` 并通过隐私门禁审计，可选一键推送上线。
-5. **也可以直接在手机端操作**：在手机点击顶部「`🔒 透明版`」→「新建个人加密保险箱」→ 填好主密码和持仓即可立即加密启用，并可随时导出 `vault.enc.json` 密文备份。
+5. 用手机右上角的锁头解锁，在账户管理中导出最新密文。手机端修改主密码仅更新本设备，已发布的密文与云端管理员密码保持原样。
 
 ---
 
 ## 二、常用维护与校验命令
 
 ```bash
-# 从桌面工作台同步最新量化引擎代码并执行全量脱敏
+# Optional rebuild. Reads desktop sources and regenerates the mobile data, vendor files and pages.
 node tools/build_mobile_app.mjs
 
-# 执行隐私零泄露门禁审计（扫描 public/ 全部公开文件）
+# Scan public files before deployment.
 node tools/audit_privacy.mjs
 
-# 执行加密互通、错密拒绝与双模式隔离自动化测试
+# Test encryption, isolation, application assets and internal links.
 node tools/test_vault_and_app.mjs
 
-# 本机手动刷新纯公开行情快照
+# Run UI regression with optional Playwright and the matching browser installed.
+node tools/test_mobile_ui.cjs --chrome
+node tools/test_mobile_ui.cjs --webkit
+
+# Refresh the public snapshot manually.
 /opt/homebrew/opt/python@3.12/bin/python3.12 collector/refresh_public.py
 ```
 

@@ -1,13 +1,5 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0}[hidden]{display:none!important}</style>
-<style id="wm-subpage-bar-style">
-.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
-.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
-.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-html,body{max-width:100vw;overflow-x:hidden}
-table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
-</style>
-</head><body>
-<div class="wm-back-bar"><a class="wm-back-btn" href="../index.html#tab-more">‹ 返回财富工作台</a><span class="wm-back-title">两融担保与压力测算器</span></div><title>两融纳指测算</title>
+<title>两融纳指测算</title>
 <style>
 /* Layout: inputs in a sticky rail on the left, results stacked on the right; one column on phones. */
 :root {
@@ -263,6 +255,12 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
 <script src="../js/vendor/v2-command-palette.js?v=20261214-p0" defer></script>
 <script src="../js/vendor/v2-ambient.js?v=20261126-6575" defer></script>
 
+<link rel="icon" type="image/png" href="../icons/icon-192.png">
+<link rel="stylesheet" href="../css/reader.css?v=20261219-v4.0">
+<script src="../js/reader.js?v=20261219-v4.0"></script>
+</head>
+<body data-reader="calculator">
+<div class="wm-back-bar"><a class="wm-back-btn" href="../index.html#tab-more" aria-label="返回更多"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>更多</a><span class="wm-back-title">两融担保与压力测算器</span><button class="wm-contents" type="button" aria-haspopup="dialog">目录</button></div>
 <div class="wrap">
   <h1>纳指和标普的两融策略</h1>
   <p class="meta">底仓一倍长期不动，只让融资部分按信号开关。结论、规则、回测和测算都在这一页。</p>
@@ -2351,6 +2349,7 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
       if (location.hash === '#financing-observation') $('financing-observation').scrollIntoView();
     };
     window.addEventListener('hashchange', route);
+    window.addEventListener('wm-resize-chart', () => VIEWS[currentView()]());
     route();
 
     if (window.ResizeObserver) {

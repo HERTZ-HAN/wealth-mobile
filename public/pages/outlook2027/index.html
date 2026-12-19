@@ -574,16 +574,13 @@ blockquote.pull footer {
 }
 </style>
 
-<style id="wm-subpage-bar-style">
-.wm-back-bar{position:sticky;top:0;z-index:9999;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px;background:rgba(11,17,23,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.1);color:#f3f6f9;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
-.wm-back-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:rgba(20,184,166,.18);border:1px solid rgba(45,212,191,.35);color:#5eead4!important;text-decoration:none!important;font-weight:600;font-size:13px;white-space:nowrap}
-.wm-back-title{font-weight:600;font-size:13px;color:rgba(243,246,249,.86);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-html,body{max-width:100vw;overflow-x:hidden}
-table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
-</style>
+<link rel="icon" type="image/png" href="../../icons/icon-192.png">
+<link rel="stylesheet" href="../../css/reader.css?v=20261219-v4.0">
+<script src="../../js/reader.js?v=20261219-v4.0"></script>
 </head>
-<body>
-<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more">‹ 返回更多</a><span class="wm-back-title">2027 全球投行展望</span></div>
+<body data-reader="report">
+<div class="wm-back-bar"><a class="wm-back-btn" href="../../index.html#tab-more" aria-label="返回更多"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>更多</a><span class="wm-back-title">2027 全球投行展望</span><button class="wm-contents" type="button" aria-haspopup="dialog">目录</button></div>
+
 
 <nav class="topnav">
   <div class="nav-inner">
@@ -598,8 +595,8 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
       <a href="#ai">AI周期大考</a>
       <a href="#assets">跨资产矩阵</a>
       <a href="#risks">四大尾部风险</a>
-      <a href="#directory">17家机构与PDF库</a>
-      <a href="../投行股市预测准确率回测与QQQ半导体2027展望.html" style="color:var(--accent-text);font-weight:650;">点位准不准 &amp; QQQ/半导体 ↗</a>
+      <a href="#directory">17 家机构与原文</a>
+      <a href="../reports/ib-2027-accuracy.html" style="color:var(--accent-text);font-weight:650;">点位准不准 &amp; QQQ/半导体 ↗</a>
       <button type="button" class="theme-toggle" id="themeToggle" title="切换深色模式" aria-label="切换深色模式">☾</button>
     </div>
   </div>
@@ -611,7 +608,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
   <header class="hero">
     <h1>2027年全球投资展望：增长具韧性，但资本重新定价、AI进入变现大考</h1>
     <p class="deck">本页面系统整理了摩根大通、高盛、摩根士丹利、瑞银、巴克莱、汇丰、PGIM、DWS、景顺等17家全球主流投行与资管机构的2027年度展望。核心结论清晰：基准情景普遍排除全球衰退，但市场逻辑已从2025–2026年的“算力基建狂欢”切换为“万亿美元资本开支的ROIC验证、5%+利率下的债市纪律，以及美联储利率路径的剧烈分歧”。</p>
-    <p class="meta-note">本地资料库状态：项目目录 <code>pdfs/</code> 已自动下载并校验 <strong>13/16 份原始 PDF</strong>（总计约 39.9 MB，表格中可直接点击“打开本地PDF”阅读）；其余 3 份（PGIM、Invesco、Neuberger Berman）因官网反爬校验拦截了命令行下载，表格中已保留直链供你在浏览器中一键保存，Morgan Stanley 为官方网页版原文。</p>
+    <p class="meta-note">文末<a href="#directory">机构索引</a>可按类别和关键词筛选，原文在发布机构网站打开。</p>
 
     <div class="kpi-strip">
       <div class="kpi-item">
@@ -663,11 +660,11 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <ul class="hair-list">
             <li>
               <strong>1. 美联储到底“继续加息”还是“年底转降”？</strong>
-              <a href="https://www.pgim.com/content/dam/pgim/us/en/pgim-center/active/documents/campaigns/PGIM_2027%20Global%20Market%20Outlook.pdf" target="_blank" rel="noopener noreferrer">PGIM</a>最鹰派，预计再加息100bp至5.0%；<a href="./pdfs/16_UBS_Year_Ahead_2027.pdf" target="_blank">瑞银</a>看4.50%后走平；而<a href="./pdfs/05_Goldman_Sachs_Macro_Outlook_2027.pdf" target="_blank">高盛</a>、<a href="./pdfs/10_ING_Global_Outlook_2027.pdf" target="_blank">ING</a>与<a href="./pdfs/11_ABN_AMRO_Global_Economic_Outlook_2027.pdf" target="_blank">荷兰银行</a>预计2027年底重启降息；<a href="https://www.invesco.com/content/dam/invesco/hk/en/pdf/quicklink/invesco-2027-outlook-hk-nov-26-david-chao.pdf" target="_blank" rel="noopener noreferrer">景顺</a>与<a href="./pdfs/03_JPMorgan_AM_Market_Outlook_2027_APAC.pdf" target="_blank">摩根资管（亚太）</a>认为市场对加息定价过度。
+              <a href="https://www.pgim.com/content/dam/pgim/us/en/pgim-center/active/documents/campaigns/PGIM_2027%20Global%20Market%20Outlook.pdf" target="_blank" rel="noopener noreferrer">PGIM</a>最鹰派，预计再加息100bp至5.0%；<a href="https://www.ubs.com/us/en/wealth-management/insights/market-news/article/_jcr_content.503631324.file/PS9jb250ZW50L2RhbS9pbXBvcnRlZC9jaW9yZXNlYXJjaC9wZGYvNDAvMjUvMjcvNS80MDI1Mjc1L2VuLzQwMjUyNzUucGRm/4025275.pdf" target="_blank" rel="noopener noreferrer">瑞银</a>看4.50%后走平；而<a href="https://www.gspublishing.com/content/research/en/reports/2026/11/12/0c0ea955-0dca-4122-bf64-1ba3ee02be8b.pdf" target="_blank" rel="noopener noreferrer">高盛</a>、<a href="https://think.ing.com/uploads/pdf-replacements/Global_Macro_Outlook_2027.pdf" target="_blank" rel="noopener noreferrer">ING</a>与<a href="https://assets.ctfassets.net/1u811bvgvthc/KsAQG92v2oQ85VqoY3B4m/ec19697c768241e49cecc71be5297a88/Global_Outlook_2027.pdf" target="_blank" rel="noopener noreferrer">荷兰银行</a>预计2027年底重启降息；<a href="https://www.invesco.com/content/dam/invesco/hk/en/pdf/quicklink/invesco-2027-outlook-hk-nov-26-david-chao.pdf" target="_blank" rel="noopener noreferrer">景顺</a>与<a href="https://am.jpmorgan.com/content/dam/jpm-am-aem/asiapacific/regional/en/insights/market-insights/market-outlook-2027/MI-Market%20Outlook%202027.pdf" target="_blank" rel="noopener noreferrer">摩根资管（亚太）</a>认为市场对加息定价过度。
             </li>
             <li>
               <strong>2. 股市押注“美国例外论延续”还是“非美/欧洲补涨”？</strong>
-              <a href="https://www.morganstanley.com/insights/articles/stock-market-investment-outlook-2027" target="_blank" rel="noopener noreferrer">摩根士丹利</a>给出最高超配股票建议并看标普500至8,700（+15%），巴克莱与汇丰同样超配美股；<a href="./pdfs/16_UBS_Year_Ahead_2027.pdf" target="_blank">瑞银</a>则将美股降至中性、独选欧元区为首选；景顺明确预判美股跑输非美，DWS力推“新欧洲”。
+              <a href="https://www.morganstanley.com/insights/articles/stock-market-investment-outlook-2027" target="_blank" rel="noopener noreferrer">摩根士丹利</a>给出最高超配股票建议并看标普500至8,700（+15%），巴克莱与汇丰同样超配美股；<a href="https://www.ubs.com/us/en/wealth-management/insights/market-news/article/_jcr_content.503631324.file/PS9jb250ZW50L2RhbS9pbXBvcnRlZC9jaW9yZXNlYXJjaC9wZGYvNDAvMjUvMjcvNS80MDI1Mjc1L2VuLzQwMjUyNzUucGRm/4025275.pdf" target="_blank" rel="noopener noreferrer">瑞银</a>则将美股降至中性、独选欧元区为首选；景顺明确预判美股跑输非美，DWS力推“新欧洲”。
             </li>
             <li>
               <strong>3. 美元走向：利差支撑走强 vs 周期性回落</strong>
@@ -835,7 +832,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
     <h2>AI周期大考：万亿资本开支继续爬坡，但焦点切换至现金流与信用风险</h2>
     <div class="measure">
       <p>17份报告无一例外把AI置于2027年核心位置，但论调已明显从2025–2026年的“不计成本扩产”转向冷静审视。<strong>高盛</strong>给出最犀利的量化警示：AI仅贡献美国GDP增长的21%，却贡献了美国资本开支增量的62%、标普500盈利增量的62%以及市值增量的92%（峰值）——这意味着<strong>AI资本开支增速脉冲一旦在2027上半年见顶，对金融市场的冲击将远大于对实体经济的冲击</strong>。</p>
-      <p><strong>融资结构变化是2027年的新暗礁。</strong><a href="./pdfs/01_JPMorgan_AM_Investment_Outlook_2027.pdf" target="_blank">摩根资管（全球）</a>与<a href="./pdfs/12_DWS_10_Investment_Themes_2027.pdf" target="_blank">DWS</a>均指出，五大美国超大规模云厂商（Alphabet、Amazon、Meta、Microsoft、Oracle）汇总自由现金流已转负并大举发债，AI相关发债已占2026年美元IG发行量20%以上；而商业模式单一、高杠杆的“新云厂商（neoclouds，如CoreWeave）”信用利差已率先剧烈走阔。<a href="./pdfs/15_Columbia_Threadneedle_Multi_Asset_Outlook_2027.pdf" target="_blank">哥伦比亚天利</a>还独到警示，中国低价开源大模型虽利好全社会生产率普及，但可能直接侵蚀美国云巨头的资本回报率（ROIC）。</p>
+      <p><strong>融资结构变化是2027年的新暗礁。</strong><a href="https://cdn.jpmorganfunds.com/content/dam/jpm-am-aem/global/en/insights/market-insights/investment-outlook-2027.pdf" target="_blank" rel="noopener noreferrer">摩根资管（全球）</a>与<a href="https://download.dws.com/download/asset/29c632d9-e4f8-43c6-b082-7c5e68cefd64" target="_blank" rel="noopener noreferrer">DWS</a>均指出，五大美国超大规模云厂商（Alphabet、Amazon、Meta、Microsoft、Oracle）汇总自由现金流已转负并大举发债，AI相关发债已占2026年美元IG发行量20%以上；而商业模式单一、高杠杆的“新云厂商（neoclouds，如CoreWeave）”信用利差已率先剧烈走阔。<a href="https://docs.columbiathreadneedle.com/documents/Multi-Asset%20Investment%20Outlook%202027%20-%20Technological%20tailwind,%20geopolitical%20headwind.pdf?inline=true" target="_blank" rel="noopener noreferrer">哥伦比亚天利</a>还独到警示，中国低价开源大模型虽利好全社会生产率普及，但可能直接侵蚀美国云巨头的资本回报率（ROIC）。</p>
     </div>
 
     <figure>
@@ -896,7 +893,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr>
             <td>美股与全球股票</td>
             <td>盈利增速从2026年约27%–36%放缓至11%–16%，估值扩张空间有限，需降低头部集中度（前十占比约40%）。</td>
-            <td><a href="https://www.morganstanley.com/insights/articles/stock-market-investment-outlook-2027" target="_blank" rel="noopener noreferrer">摩根士丹利</a>看标普500至<strong>8,700</strong>（+15%）；<a href="./pdfs/16_UBS_Year_Ahead_2027.pdf" target="_blank">瑞银</a>看<strong>8,200</strong>（中性）；摩根大通私行看上行15%–20%。行业共识偏好电力/电网、工业、医疗保健、国防与网络安全。</td>
+            <td><a href="https://www.morganstanley.com/insights/articles/stock-market-investment-outlook-2027" target="_blank" rel="noopener noreferrer">摩根士丹利</a>看标普500至<strong>8,700</strong>（+15%）；<a href="https://www.ubs.com/us/en/wealth-management/insights/market-news/article/_jcr_content.503631324.file/PS9jb250ZW50L2RhbS9pbXBvcnRlZC9jaW9yZXNlYXJjaC9wZGYvNDAvMjUvMjcvNS80MDI1Mjc1L2VuLzQwMjUyNzUucGRm/4025275.pdf" target="_blank" rel="noopener noreferrer">瑞银</a>看<strong>8,200</strong>（中性）；摩根大通私行看上行15%–20%。行业共识偏好电力/电网、工业、医疗保健、国防与网络安全。</td>
             <td>瑞银独选<strong>欧元区</strong>（斯托克50目标7,000），景顺看美股跑输非美，DWS力推“新欧洲”；巴克莱则低配欧元区与日本、超配美股。</td>
           </tr>
           <tr>
@@ -963,8 +960,8 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
   </section>
 
   <section id="directory" class="sec">
-    <h2>17家投行与资管机构2027年观点全览与本地PDF原文库</h2>
-    <p class="measure">支持按机构类别一键筛选或输入关键词（如“黄金”“法国”“欧元区”“降息”“AI”“沃什”）实时检索。点击绿色标签可直接打开已下载至本地 <code>pdfs/</code> 目录的原始 PDF 文件。</p>
+    <h2>17家投行与资管机构2027年观点全览与机构原文</h2>
+    <p class="measure">支持按机构类别一键筛选或输入关键词（如“黄金”“法国”“欧元区”“降息”“AI”“沃什”）实时检索。点击原文链接可访问机构网站。</p>
 
     <div class="controls">
       <div class="filter-group" id="filterGroup">
@@ -972,7 +969,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
         <button class="filter-btn" data-filter="us-bank">美系顶级投行 (6)</button>
         <button class="filter-btn" data-filter="eu-bank">欧英银行与私行 (6)</button>
         <button class="filter-btn" data-filter="am">全球资管机构 (5)</button>
-        <button class="filter-btn" data-filter="local">已下载本地PDF (13)</button>
+        <button class="filter-btn" data-filter="local">PDF 来源 (13)</button>
       </div>
       <input type="search" id="searchInput" class="search-input" placeholder="搜索机构、观点或关键词（如：黄金、法国、8700）">
     </div>
@@ -982,7 +979,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
         <thead>
           <tr>
             <th style="width:15%;">机构</th>
-            <th style="width:20%;">报告原文与本地PDF</th>
+            <th style="width:20%;">机构原文</th>
             <th style="width:20%;">宏观与央行核心判断</th>
             <th style="width:23%;">资产配置与AI核心立场</th>
             <th style="width:22%;">最具特色 / 反共识观点</th>
@@ -992,8 +989,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="us-bank" data-local="yes">
             <td>01. J.P. Morgan AM（全球）</td>
             <td><strong>Investment Outlook 2027</strong><br>
-              <a class="pill pill-local" href="./pdfs/01_JPMorgan_AM_Investment_Outlook_2027.pdf" target="_blank">打开本地PDF (2.32MB)</a>
-              <a class="pill pill-web" href="https://cdn.jpmorganfunds.com/content/dam/jpm-am-aem/global/en/insights/market-insights/investment-outlook-2027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://cdn.jpmorganfunds.com/content/dam/jpm-am-aem/global/en/insights/market-insights/investment-outlook-2027.pdf" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>政府与企业“渴望支出”支撑增长；柴油与食品通胀具粘性但工资受控，央行仅小幅警告性加息。</td>
             <td>看好美债、德债、欧洲边缘国债与IG/HY票息；AI从“建设”转向“铺开”，看好欧股与基建/中小PE。</td>
@@ -1002,8 +998,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="us-bank" data-local="yes">
             <td>02. J.P. Morgan Private Bank</td>
             <td><strong>Outlook 2027: The Price of Progress</strong><br>
-              <a class="pill pill-local" href="./pdfs/02_JPMorgan_Private_Bank_Outlook_2027.pdf" target="_blank">打开本地PDF (4.10MB)</a>
-              <a class="pill pill-web" href="https://assets.jpmprivatebank.com/content/dam/jpm-pb-aem/global/en/custom/outlook-2027/documents/2027-annual-outlook.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://assets.jpmprivatebank.com/content/dam/jpm-pb-aem/global/en/custom/outlook-2027/documents/2027-annual-outlook.pdf" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>37家央行中17家在加息；预计Fed于26年12月与27Q1加息，ECB加至3.0%，收益率27H1见顶。</td>
             <td>美股隐含15%–20%上行；IG债破6%极香；看好黄金、基建、对冲基金、私募与国防/能源安全。</td>
@@ -1012,8 +1007,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="us-bank" data-local="yes">
             <td>03. J.P. Morgan AM（亚太）</td>
             <td><strong>Market Outlook 2027: Stay BID</strong><br>
-              <a class="pill pill-local" href="./pdfs/03_JPMorgan_AM_Market_Outlook_2027_APAC.pdf" target="_blank">打开本地PDF (1.22MB)</a>
-              <a class="pill pill-web" href="https://am.jpmorgan.com/content/dam/jpm-am-aem/asiapacific/regional/en/insights/market-insights/market-outlook-2027/MI-Market%20Outlook%202027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://am.jpmorgan.com/content/dam/jpm-am-aem/asiapacific/regional/en/insights/market-insights/market-outlook-2027/MI-Market%20Outlook%202027.pdf" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>美GDP放缓至~2%；Fed全年“长期按兵不动”（市场定价过鹰+34bp）；BoJ维持1.25%并暗示续加。</td>
             <td>“拓宽、收益、分散”：拓宽至美工业/材料、欧资本品、日、中科技与反内卷；黄金回调后长期逻辑完好。</td>
@@ -1022,8 +1016,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="us-bank" data-local="yes">
             <td>04. Goldman Sachs（全球市场）</td>
             <td><strong>Global Markets Outlook 2027: Growing Pains</strong><br>
-              <a class="pill pill-local" href="./pdfs/04_Goldman_Sachs_Global_Markets_Outlook_2027.pdf" target="_blank">打开本地PDF (0.85MB)</a>
-              <a class="pill pill-web" href="https://www.gspublishing.com/content/research/en/reports/2026/11/12/20639be2-7e87-4525-a462-ece229e47acb.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://www.gspublishing.com/content/research/en/reports/2026/11/12/20639be2-7e87-4525-a462-ece229e47acb.pdf" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>市场对美英加息定价过鹰；Fed于27年底–28年初转降；10Y美债27年底降至4.6%。</td>
             <td>标普盈利增速从36%降至11%；全面看多久期与英债（Gilts）；信用利差温和走阔，看欧债与结构化信贷；美元跌约3%。</td>
@@ -1032,8 +1025,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="us-bank" data-local="yes">
             <td>05. Goldman Sachs（宏观）</td>
             <td><strong>Macro Outlook 2027: Steady Baseline, Downside Risks</strong><br>
-              <a class="pill pill-local" href="./pdfs/05_Goldman_Sachs_Macro_Outlook_2027.pdf" target="_blank">打开本地PDF (1.38MB)</a>
-              <a class="pill pill-web" href="https://www.gspublishing.com/content/research/en/reports/2026/11/12/0c0ea955-0dca-4122-bf64-1ba3ee02be8b.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://www.gspublishing.com/content/research/en/reports/2026/11/12/0c0ea955-0dca-4122-bf64-1ba3ee02be8b.pdf" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>全球GDP 2.8%、美2.4%、欧0.9%、中4.5%；核心PCE从3.2%降至2.4%；Fed再加2次、ECB加1次后27年底转降。</td>
             <td>全球AI投资增至$1.8T（增速脉冲27H1见顶）；布油年底$78（风险情景$132）；看好债券恢复对冲价值。</td>
@@ -1042,8 +1034,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="eu-bank" data-local="yes">
             <td>06. Barclays Private Bank</td>
             <td><strong>Outlook 2027: Until the Music Stops</strong><br>
-              <a class="pill pill-local" href="./pdfs/06_Barclays_Private_Bank_Outlook_2027.pdf" target="_blank">打开本地PDF (3.07MB)</a>
-              <a class="pill pill-web" href="https://privatebank.barclays.com/content/dam/privatebank-barclays-com/en-gb/private-bank/documents/insights/2026/outlook-2027/Barclays_Private_Bank_Outlook_2027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://privatebank.barclays.com/content/dam/privatebank-barclays-com/en-gb/private-bank/documents/insights/2026/outlook-2027/Barclays_Private_Bank_Outlook_2027.pdf" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>全球GDP 3.2%、美2.1%、欧1.3%、中4.0%；Fed跨年前后加1–2次后暂停；ECB 26年12月最后加息；BoE 27Q1再加1次。</td>
             <td>股票中性（超配美、低配欧/日），标普盈利+16.1%；超配科技/医疗/能源；中段久期；偏好IG、低配HY；保留黄金敞口。</td>
@@ -1061,8 +1052,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="eu-bank" data-local="yes">
             <td>08. HSBC Private Bank</td>
             <td><strong>Think Future 2027</strong><br>
-              <a class="pill pill-local" href="./pdfs/08_HSBC_Think_Future_2027.pdf" target="_blank">打开本地PDF (1.40MB)</a>
-              <a class="pill pill-web" href="https://www.hsbc.com.my/content/dam/hsbc/en/docs/wealth-insights/market-outlook/investment-outlook/think-future-2027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://www.hsbc.com.my/content/dam/hsbc/en/docs/wealth-insights/market-outlook/investment-outlook/think-future-2027.pdf" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>全球GDP 2.7%、美2.3%、欧1.0%、中<strong>4.7%</strong>（唯一看升）；利率更高更久但市场对Fed加息定价过高。</td>
             <td>看多美股及日/韩/港，中国采“创新+高股息”；全球超配科技与AI电力基建；美元/英镑IG 5–7年、欧元IG 7–10年；亚洲HY优于IG。</td>
@@ -1071,8 +1061,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="eu-bank" data-local="yes">
             <td>09. Banco Santander</td>
             <td><strong>The Year Ahead 2027: From Resilience to Growth</strong><br>
-              <a class="pill pill-local" href="./pdfs/09_Santander_The_Year_Ahead_2027.pdf" target="_blank">打开本地PDF (12.44MB)</a>
-              <a class="pill pill-web" href="https://www.santander.com/content/dam/santander-com/es/contenido-paginas/sala-de-comunicacion/the-year-ahead-2027/the-year-ahead-2027-report.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://www.santander.com/content/dam/santander-com/es/contenido-paginas/sala-de-comunicacion/the-year-ahead-2027/the-year-ahead-2027-report.pdf" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>全球GDP 3.4%、美2.2%、欧1.4%、西2.2%、英0.9%；通胀27年缓降、28年回归目标；中性利率r*结构性上移。</td>
             <td>宏观政策报告（无股市点位）；剖析高债息与股市新高并存的“市场悖论”；测算2026–2030全球50万亿欧元融资需求与30万亿缺口。</td>
@@ -1081,8 +1070,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="eu-bank" data-local="yes">
             <td>10. ING（荷兰国际）</td>
             <td><strong>Global Outlook 2027: Power Play</strong><br>
-              <a class="pill pill-local" href="./pdfs/10_ING_Global_Outlook_2027.pdf" target="_blank">打开本地PDF (3.13MB)</a>
-              <a class="pill pill-web" href="https://think.ing.com/uploads/pdf-replacements/Global_Macro_Outlook_2027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://think.ing.com/uploads/pdf-replacements/Global_Macro_Outlook_2027.pdf" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>美GDP 2.3%、欧1.2%、中4.5%、日1.0%；Fed先升至4.25%再于4Q27降至4.0%；ECB/BoE均于4Q27转降；BoJ升至1.75%。</td>
             <td>10Y美债先冲5.25%–5.5%后年底回至4.75%；看弱美元（EUR/USD 1.18、USD/JPY 152）；布油均值$77、TTF气价48欧元。</td>
@@ -1091,8 +1079,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="eu-bank" data-local="yes">
             <td>11. ABN AMRO（荷兰银行）</td>
             <td><strong>Global Outlook 2027: How resilient is resilience?</strong><br>
-              <a class="pill pill-local" href="./pdfs/11_ABN_AMRO_Global_Economic_Outlook_2027.pdf" target="_blank">打开本地PDF (0.57MB)</a>
-              <a class="pill pill-web" href="https://assets.ctfassets.net/1u811bvgvthc/KsAQG92v2oQ85VqoY3B4m/ec19697c768241e49cecc71be5297a88/Global_Outlook_2027.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://assets.ctfassets.net/1u811bvgvthc/KsAQG92v2oQ85VqoY3B4m/ec19697c768241e49cecc71be5297a88/Global_Outlook_2027.pdf" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>美GDP 2.3%、欧1.0%（潜在增速降至0.7%）、中4.5%；Fed 27年12月首降至3.75%–4.00%，ECB/BoE 4Q27转降。</td>
             <td>10Y美债年底4.65%、德债3.15%（牛陡）；下调EUR/USD至1.12；布油年底$75；美中欧AI开支$1.3T。</td>
@@ -1101,8 +1088,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="am" data-local="yes">
             <td>12. DWS（德意志资管）</td>
             <td><strong>CIO Special: 10 Themes for the Year Ahead</strong><br>
-              <a class="pill pill-local" href="./pdfs/12_DWS_10_Investment_Themes_2027.pdf" target="_blank">打开本地PDF (0.49MB)</a>
-              <a class="pill pill-web" href="https://download.dws.com/download/asset/29c632d9-e4f8-43c6-b082-7c5e68cefd64" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://download.dws.com/download/asset/29c632d9-e4f8-43c6-b082-7c5e68cefd64" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>新兴市场占PPP GDP 61%；欧洲潜在增速1%–1.5%；沃什任下“美联储随时救市”终结，30Y美债5.5%重塑锚定。</td>
             <td>警示美股前10占40%；力推<strong>“新欧洲”</strong>（工业/银行/半导体/公用事业占斯托克600达40%）；美地产选工业物流与服务零售、避传统写字楼。</td>
@@ -1130,8 +1116,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="am" data-local="yes">
             <td>15. Columbia Threadneedle（天利）</td>
             <td><strong>Multi-Asset Investment Outlook 2027</strong><br>
-              <a class="pill pill-local" href="./pdfs/15_Columbia_Threadneedle_Multi_Asset_Outlook_2027.pdf" target="_blank">打开本地PDF (4.41MB)</a>
-              <a class="pill pill-web" href="https://docs.columbiathreadneedle.com/documents/Multi-Asset%20Investment%20Outlook%202027%20-%20Technological%20tailwind,%20geopolitical%20headwind.pdf?inline=true" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://docs.columbiathreadneedle.com/documents/Multi-Asset%20Investment%20Outlook%202027%20-%20Technological%20tailwind,%20geopolitical%20headwind.pdf?inline=true" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>美GDP 2.1%、欧1.2%、中4.4%、印度6.6%；市场定价Fed加48bp、ECB加50bp、BoJ加65bp；若中东缓和27年重燃降息预期。</td>
             <td>CMA 5–15年预期新兴市场股票（6.0%–6.8%）优于发达市场（5.0%–5.4%）；利差首选EM本币债；另类首选<strong>巨灾债券</strong>与直接贷款。</td>
@@ -1140,8 +1125,7 @@ table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:to
           <tr data-cat="eu-bank" data-local="yes">
             <td>16. UBS（瑞银CIO）</td>
             <td><strong>Year Ahead 2027: Sustaining Resilience</strong><br>
-              <a class="pill pill-local" href="./pdfs/16_UBS_Year_Ahead_2027.pdf" target="_blank">打开本地PDF (4.50MB)</a>
-              <a class="pill pill-web" href="https://www.ubs.com/us/en/wealth-management/insights/market-news/article/_jcr_content.503631324.file/PS9jb250ZW50L2RhbS9pbXBvcnRlZC9jaW9yZXNlYXJjaC9wZGYvNDAvMjUvMjcvNS80MDI1Mjc1L2VuLzQwMjUyNzUucGRm/4025275.pdf" target="_blank" rel="noopener noreferrer">在线原链</a>
+              <a class="pill pill-web" href="https://www.ubs.com/us/en/wealth-management/insights/market-news/article/_jcr_content.503631324.file/PS9jb250ZW50L2RhbS9pbXBvcnRlZC9jaW9yZXNlYXJjaC9wZGYvNDAvMjUvMjcvNS80MDI1Mjc1L2VuLzQwMjUyNzUucGRm/4025275.pdf" target="_blank" rel="noopener noreferrer">查看原文</a>
             </td>
             <td>全球GDP 3.5%、美2.3%、欧1.2%、中4.6%；Fed升至4.5%、ECB 3.0%、BoJ 1.75%；10Y美债年底4.75%。</td>
             <td>美/亚/EM股票全降至中性，<strong>独选欧元区</strong>（7,000）；标普8,200；偏好2–10年中短久期、EM/美HY债；黄金<strong>$5,000</strong>、铜$15,500、布油$80。</td>

@@ -19,3 +19,4 @@ collector/v2-analogs-data.js
 collector/refresh.lock
 *.bak
 node_modules/
+cloud/.wrangler/
