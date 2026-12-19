@@ -709,65 +709,124 @@
     const rfPct = (rfRaw !== null && rfRaw !== undefined && rfRaw !== "" && Number.isFinite(Number(rfRaw)) && Number(rfRaw) >= 0) ? Number(rfRaw) : sysDefRf;
     const rfDec = rfPct / 100;
 
-    // 使用与桌面端 100% 同构公式动态重算剩余排期
-    const remCount = calcRemainingTranches(fills.length, remCash, budget, targetTranches);
-    const anchorDate = (book.planStartDate && /^\d{4}-\d{2}-\d{2}$/.test(book.planStartDate))
-      ? book.planStartDate
-      : (fills.length ? fills[fills.length - 1].date : bjTodayIso());
-
+    // 使用与桌面端 v2-qqqm.js 100% 逐行同构的锚点与剩余排期公式
+    const marketToday = isRmb ? bjTodayIso() : new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+    const marketRefCloseDay = isRmb ? (cn.quote_day || marketToday) : (qm.as_of || marketToday);
+    const firstFillDate = fills.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(fills[0].date || "")) ? String(fills[0].date).slice(0, 10) : null;
+    const lastFillDate = fills.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(fills[fills.length - 1].date || "")) ? String(fills[fills.length - 1].date).slice(0, 10) : null;
+    const validPlanStart = book.planStartDate && /^\d{4}-\d{2}-\d{2}$/.test(book.planStartDate) ? book.planStartDate : null;
+    // 核心对齐：已有成交时严格以首笔成交日为启动锚点、以最近成交日为后续顺延起点，绝不被历史遗留 planStartDate 覆盖！
+    const effectiveStart = firstFillDate || validPlanStart || (/^\d{4}-\d{2}-\d{2}$/.test(marketRefCloseDay) ? marketRefCloseDay : marketToday);
+    const anchorDate = fills.length > 0 ? (lastFillDate || effectiveStart) : effectiveStart;
+    const doneN = fills.length;
     const remSchedule = [];
     let totalInterest = 0;
-    let poolLeft = remCash;
     const lot = isRmb ? 100 : 1;
-    const firstTdOffset = fills.length === 0 ? 0 : stepDays;
+    const baseRem = (overSpent <= 0.005 && remCash >= 0.05 && refPrice > 0)
+      ? calcRemainingTranches(doneN, remCash, budget, targetTranches)
+      : 0;
 
-    for (let k = 0; k < remCount; k += 1) {
-      const isFirst = fills.length === 0 && k === 0;
-      let trCash;
-      if (isFirst && isDefense) {
-        trCash = Math.min(poolLeft, budget * 0.16);
-      } else if (k === remCount - 1) {
-        trCash = poolLeft;
+    if (!isPaused && baseRem > 0) {
+      if (isRmb) {
+        const minLotCost = Math.ceil(refPrice * 1000 - 1e-8) / 10;
+        const totalLots = minLotCost > 0 ? Math.floor((remCash + 1e-8) / minLotCost) : 0;
+        const remCount = totalLots > 0 ? Math.max(1, Math.min(baseRem, totalLots)) : 0;
+        let lotsLeft = totalLots;
+        for (let k = 0; k < remCount; k += 1) {
+          const legsAfter = remCount - 1 - k;
+          let lots;
+          if (k === remCount - 1) {
+            lots = lotsLeft;
+          } else {
+            const firstPct = isDefense ? 0.16 : 0.25;
+            const w = doneN === 0
+              ? (k === 0 ? firstPct : (1 - firstPct) / Math.max(1, remCount - 1))
+              : 1 / remCount;
+            const targetLots = Math.round(totalLots * w);
+            lots = Math.max(1, Math.min(lotsLeft - legsAfter, targetLots));
+          }
+          lotsLeft -= lots;
+          if (lots <= 0) continue;
+          const wholeSh = lots * 100;
+          const trCash = +(wholeSh * refPrice).toFixed(2);
+          const tdWait = doneN === 0 ? k * stepDays : (k + 1) * stepDays;
+          const execDate = addTradingDays(anchorDate, tdWait, true);
+          const waitCalDays = Math.round((tdWait / 5) * 7);
+          const estInterest = tdWait > 0 ? trCash * rfDec * (waitCalDays / 365) : 0;
+          totalInterest += estInterest;
+          remSchedule.push({
+            seq: doneN + k + 1,
+            amount: trCash,
+            pctOfTotal: budget > 0 ? (trCash / budget) * 100 : 0,
+            tdWait,
+            execDate,
+            isDue: execDate < marketToday,
+            isTodayDue: execDate === marketToday,
+            exactSh: wholeSh,
+            wholeSh,
+            lotCount: lots,
+            oddCash: 0,
+            estInterest,
+            symbol: pickedCn?.code || book.etfCode,
+          });
+        }
       } else {
-        trCash = poolLeft / (remCount - k);
+        const firstPct = isDefense ? 0.16 : 0.25;
+        let allocatedSoFar = 0;
+        for (let k = 0; k < baseRem; k += 1) {
+          let trCash;
+          if (doneN === 0) {
+            const w = k === 0 ? firstPct : (1 - firstPct) / Math.max(1, baseRem - 1);
+            trCash = k === baseRem - 1
+              ? Math.max(0, +(remCash - allocatedSoFar).toFixed(2))
+              : Math.floor(remCash * w * 100) / 100;
+          } else {
+            trCash = k === baseRem - 1
+              ? Math.max(0, +(remCash - allocatedSoFar).toFixed(2))
+              : Math.floor((remCash / baseRem) * 100) / 100;
+          }
+          allocatedSoFar = +(allocatedSoFar + trCash).toFixed(2);
+          const exactSh = refPrice > 0 ? trCash / refPrice : 0;
+          if (trCash < 0.05 || exactSh < 0.01) continue;
+          const tdWait = doneN === 0 ? k * stepDays : (k + 1) * stepDays;
+          const execDate = addTradingDays(anchorDate, tdWait, false);
+          const waitCalDays = Math.round((tdWait / 5) * 7);
+          const estInterest = tdWait > 0 ? trCash * rfDec * (waitCalDays / 365) : 0;
+          totalInterest += estInterest;
+          remSchedule.push({
+            seq: doneN + k + 1,
+            amount: trCash,
+            pctOfTotal: budget > 0 ? (trCash / budget) * 100 : 0,
+            tdWait,
+            execDate,
+            isDue: execDate < marketToday,
+            isTodayDue: execDate === marketToday,
+            exactSh,
+            wholeSh: Math.floor(exactSh),
+            lotCount: Math.floor(exactSh),
+            oddCash: 0,
+            estInterest,
+            symbol: "QQQM",
+          });
+        }
       }
-      const pctOfTotal = budget > 0 ? (trCash / budget) * 100 : 0;
-      const tdWait = firstTdOffset + k * stepDays;
-      const execDate = addTradingDays(anchorDate, tdWait, isRmb);
-      const exactSh = refPrice > 0 ? trCash / refPrice : 0;
-      const wholeSh = isRmb ? Math.floor(exactSh / 100) * 100 : Math.floor(exactSh);
-      const actualEstAmt = isRmb ? wholeSh * refPrice : trCash;
-      const oddCash = isRmb ? Math.max(0, trCash - actualEstAmt) : 0;
-      const estInterest = tdWait > 0 ? trCash * rfDec * (tdWait / 252) : 0;
-      totalInterest += estInterest;
-      poolLeft = Math.max(0, poolLeft - trCash);
-
-      remSchedule.push({
-        seq: fills.length + k + 1,
-        amount: trCash,
-        pctOfTotal,
-        tdWait,
-        execDate,
-        exactSh,
-        wholeSh,
-        lotCount: isRmb ? Math.round(wholeSh / 100) : wholeSh,
-        oddCash,
-        estInterest,
-        symbol: isRmb ? (pickedCn?.code || book.etfCode) : "QQQM",
-      });
     }
+    const remCount = remSchedule.length;
 
     return {
       qm, dh, core, lock, live, cn, cnItems, pickedCn, cheapestCn,
       store, book, isRmb, usdPrice, refPrice, lot,
       macroState, isPaused, isDefense, targetTranches, stepDays,
-      regimeLabel: isDefense ? "防守 · 24周 7笔" : "顺风 · 6周 4笔",
-      regimeTone: isDefense ? "warn" : "ok",
-      regimeBrief: isDefense
-        ? "跌破年线防守线或触发保护，拉长至 24 周按月慢接（首笔 16%，此后每 20 交易日 14%），余钱放短债吃息。"
-        : "年线与双灯顺风，按 6 周分 4 笔双周等额建仓（每 10 交易日 25%）。",
+      regimeLabel: isPaused ? "数据核验暂停" : (isDefense ? "防守 · 24周 7笔" : "顺风 · 6周 4笔"),
+      regimeTone: isPaused ? "danger" : (isDefense ? "warn" : "ok"),
+      regimeBrief: isPaused
+        ? "宏观双灯或核心行情数据待核验，按 Fail-Closed 暂停自动排期，历史成交完整保留。"
+        : (isDefense
+          ? "跌破年线防守线或触发保护，拉长至 24 周按月慢接（首笔 16%，此后每 20 交易日 14%），余钱放短债吃息。"
+          : "年线与双灯顺风，按 6 周分 4 笔双周等额建仓（每 10 交易日 25%）。"),
       fills, spent, totalShares, marketVal, avgFill, pnl, pnlPct, hasAllPrices,
-      budget, remCash, overSpent, progressPct, rfPct, rfDec, anchorDate,
+      budget, remCash, overSpent, progressPct, rfPct, rfDec,
+      effectiveStart, firstFillDate, lastFillDate, anchorDate, marketToday,
       remCount, remSchedule, totalInterest,
     };
   }
@@ -1598,8 +1657,10 @@
             </div>
           </div>
           <div class="field" style="margin-top:8px;margin-bottom:0;">
-            <label for="entry-start-inp">启动锚点日期（留空自动从首笔成交/下个交易日排期）</label>
-            <input id="entry-start-inp" type="date" class="input num" value="${esc(ctx.book.planStartDate || "")}">
+            <label for="entry-start-inp">${ctx.firstFillDate
+              ? `启动锚点日期（已按首笔成交日锁定 · 后续从 ${esc(ctx.lastFillDate)} 顺延）`
+              : "启动锚点日期（未成交前可自定，留空取最近交易日）"}</label>
+            <input id="entry-start-inp" type="date" class="input num" value="${esc(ctx.effectiveStart || "")}" ${ctx.firstFillDate ? "disabled" : ""}>
           </div>
           <div class="preset-grid">
             ${presets.map(([amt, lbl]) =>
@@ -1643,7 +1704,7 @@
           const fwdPe = Number(f.fwd_pe);
           const pePrem = Number(f.pe_prem_vs_spx);
           const g1Ok = Number.isFinite(dev) ? dev > -2.0 : null;
-          const g2Red = (Number.isFinite(baaChg) && baaChg >= 0.30) || (Number.isFinite(nfciChg) && nfciChg >= 0.15);
+          const g2Red = Boolean(f.macro_red) || (Number.isFinite(baaChg) && baaChg >= 0.25) || (Number.isFinite(nfciChg) && nfciChg >= 0.12);
           const g2Stale = f.macro_state === "stale";
           const g3Red = (Number.isFinite(baaPct) && baaPct >= 3.00) || (Number.isFinite(nfciV) && nfciV >= 0.25);
           const g4Red = (Number.isFinite(fwdPe) && fwdPe >= 32) || (Number.isFinite(pePrem) && pePrem >= 1.65);
@@ -1662,7 +1723,7 @@
                 <div class="metric-tile">
                   <div class="metric-tile-top"><span>双灯变化</span><span style="color:${g2Stale ? "var(--warn)" : (g2Red ? "var(--danger)" : "var(--ok)")};font-weight:700;">${g2Stale ? "暂用旧值" : (g2Red ? "转紧" : "温和")}</span></div>
                   <strong class="num" style="font-size:14.5px;">${Number.isFinite(baaChg) ? (baaChg > 0 ? "+" : "") + baaChg.toFixed(2) + "pp" : "—"}</strong>
-                  <small class="num">红线 +0.30 / NFCI ${Number.isFinite(nfciChg) ? (nfciChg > 0 ? "+" : "") + nfciChg.toFixed(3) : "—"}</small>
+                  <small class="num">红线 +0.25 / NFCI ${Number.isFinite(nfciChg) ? (nfciChg > 0 ? "+" : "") + nfciChg.toFixed(3) : "—"} (红线 +0.12)</small>
                 </div>
                 <div class="metric-tile">
                   <div class="metric-tile-top"><span>绝对信用</span><span style="color:${g3Red ? "var(--danger)" : "var(--ok)"};font-weight:700;">${g3Red ? "冻结" : "安全"}</span></div>
@@ -1688,16 +1749,20 @@
           ${ctx.remSchedule.length ? `
             <div class="check-list">
               ${ctx.remSchedule.map((tr) => `
-                <div class="tranche-row">
+                <div class="tranche-row" style="${tr.isDue ? "border-color:rgba(217,119,6,0.55);background:rgba(217,119,6,0.06);" : (tr.isTodayDue ? "border-color:var(--brand);background:var(--brand-soft);" : "")}">
                   <div style="min-width:0;">
-                    <strong>第 ${tr.seq} 笔 · ${tr.pctOfTotal.toFixed(0)}% <span class="num" style="color:var(--brand)">(${fmtMoney(tr.amount, isRmb)})</span></strong>
+                    <strong style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;">
+                      <span>第 ${tr.seq} 笔 · ${tr.pctOfTotal.toFixed(0)}%</span>
+                      <span class="num" style="color:var(--brand)">(${fmtMoney(tr.amount, isRmb)})</span>
+                      ${tr.isDue ? `<span class="pill warn" style="padding:1px 6px;font-size:10px;">已到期·待核</span>` : (tr.isTodayDue ? `<span class="pill ok" style="padding:1px 6px;font-size:10px;">今日执行</span>` : `<span class="pill plain" style="padding:1px 6px;font-size:10px;">未到期</span>`)}
+                    </strong>
                     <small class="num">
                       ${esc(tr.execDate)} · ${isRmb ? `${tr.wholeSh} 股（${tr.lotCount} 手）` : `约 ${tr.wholeSh >= 1 ? tr.wholeSh : tr.exactSh.toFixed(2)} 股`} ${esc(tr.symbol)}
                       ${isRmb && tr.oddCash >= 1 ? ` · <span style="white-space:nowrap">零头 ${fmtMoney(tr.oddCash, true)}</span>` : ""}
                       ${tr.estInterest >= 1 ? ` · <span style="white-space:nowrap">息 +${fmtMoney(tr.estInterest, isRmb)}</span>` : ""}
                     </small>
                   </div>
-                  <button type="button" class="tranche-btn" data-tranche-fill="${tr.seq - ctx.fills.length - 1}">打卡</button>
+                  <button type="button" class="tranche-btn" data-tranche-fill="${tr.seq - ctx.fills.length - 1}">${tr.isDue ? "补打卡" : "打卡"}</button>
                 </div>
               `).join("")}
             </div>
@@ -1708,7 +1773,7 @@
         <section class="card card-compact">
           <div class="card-head">
             <span class="eyebrow">已打卡成交记录（共 ${ctx.fills.length} 笔）</span>
-            <span class="pill ${unlocked ? "ok" : "plain"}">${unlocked ? "AES-256 加密保存" : "试算沙盒"}</span>
+            <span class="pill ${unlocked ? "ok" : "plain"}">${unlocked ? "AES-256 加密保存" : "本机自动保存"}</span>
           </div>
           ${ctx.fills.length ? `
             <div class="check-list">
@@ -3711,7 +3776,9 @@
       const { store, book } = ensureQqqmStore();
       book.amount = amt;
       if (Number.isFinite(rf) && rf >= 0 && rf <= 20) book.rfRate = rf;
-      book.planStartDate = /^\d{4}-\d{2}-\d{2}$/.test(startVal) ? startVal : null;
+      if (!Array.isArray(book.fills) || book.fills.length === 0) {
+        book.planStartDate = /^\d{4}-\d{2}-\d{2}$/.test(startVal) ? startVal : null;
+      }
       book.updatedAt = Date.now();
       store.books[book.id] = book;
       saveQqqmStore(store); renderApp();
