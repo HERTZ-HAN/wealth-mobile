@@ -5,8 +5,8 @@
  * - App Shell（1 个 CSS + 3 个核心 JS + 图标）缓存秒开；
  * - 公开行情快照与密文保险箱严格网络优先（Network-First），断网回退缓存。
  */
-const CACHE_NAME = "wealth-mobile-v34-shell-20261219";
-const DATA_CACHE = "wealth-mobile-v34-data-20261219";
+const CACHE_NAME = "wealth-mobile-v35-shell-20261219";
+const DATA_CACHE = "wealth-mobile-v35-data-20261219";
 
 const SHELL_ASSETS = [
   "./",
@@ -17,6 +17,7 @@ const SHELL_ASSETS = [
   "./icons/icon-512.png",
   "./css/mobile-v2.css",
   "./js/vault-core.js",
+  "./js/cloud-sync.js",
   "./js/mobile-charts.js",
   "./js/mobile-app-v2.js",
 ];

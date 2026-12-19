@@ -288,7 +288,12 @@
    * ======================================================================== */
   const isUnlocked = () => Boolean(window.wealthVault?.isUnlocked?.());
   const getVaultMeta = () => window.wealthVault?.getStatus?.() || { unlocked: false, isAdmin: false, role: "guest", managedCount: 0, ownerLabel: "透明访客版", permissions: { showPersonalCard: false, showV32: false, showSemi: false } };
-  const getManagedMembers = () => (getVaultMeta().isAdmin ? (window.wealthVault?.getManagedAccounts?.() || []) : []);
+  const getManagedMembers = () => {
+    if (!getVaultMeta().isAdmin) return [];
+    const localM = window.wealthVault?.getManagedAccounts?.() || [];
+    const cloudM = window.wealthCloudSync?.getCloudMembers?.() || [];
+    return [...localM, ...cloudM];
+  };
   const getActiveEntryOwner = () => {
     const meta = getVaultMeta();
     if (!meta.unlocked || !meta.isAdmin) return "self";
@@ -348,6 +353,9 @@
     if (scopeId && scopeId !== "self" && scopeId !== "all") {
       const m = getManagedMembers().find((x) => x.id === scopeId);
       return m?.qqqmStore || null;
+    }
+    if (!isUnlocked() && window.wealthCloudSync) {
+      return window.wealthCloudSync.readGuestStore();
     }
     return readVaultJson(STORAGE_QQQM, null);
   }
@@ -440,7 +448,16 @@
     const owner = overrideScope || getActiveEntryOwner();
     const effectiveScope = owner === "all" ? "self" : owner;
     if (effectiveScope !== "self" && getVaultMeta().isAdmin) {
+      if (String(effectiveScope).startsWith("cloud:")) {
+        const deviceId = String(effectiveScope).slice(6);
+        window.wealthCloudSync?.adminUpdateMember?.(deviceId, { store });
+        return;
+      }
       window.wealthVault?.updateManagedAccountStore?.(effectiveScope, store);
+      return;
+    }
+    if (!isUnlocked() && window.wealthCloudSync) {
+      window.wealthCloudSync.writeGuestStore(store);
       return;
     }
     writeVaultJson(STORAGE_QQQM, store);
@@ -1354,10 +1371,19 @@
     const activeOwner = getActiveEntryOwner();
     const activeMember = activeOwner !== "self" && activeOwner !== "all" ? members.find((m) => m.id === activeOwner) : null;
 
-    // 管理员多账号视角切换条（仅管理员且存在托管成员时显示）
+    const syncSt = window.wealthCloudSync?.getStatus?.() || { configured: false, syncState: "local", nickname: "本机访客" };
+    const syncBadgeMap = {
+      local: { cls: "plain", txt: "已存本机" },
+      syncing: { cls: "warn", txt: "同步中…" },
+      synced: { cls: "ok", txt: "云端已同步" },
+      error: { cls: "warn", txt: "待联网重试" },
+    };
+    const sb = syncBadgeMap[syncSt.syncState] || syncBadgeMap.local;
+
+    // 管理员多账号视角切换条（管理员且存在本地托管或云端上报成员时显示；也可一键刷新云端）
     const selfRawCount = Object.keys(readScopedQqqmRaw("self")?.books || {}).length;
     const totalAllCount = selfRawCount + members.reduce((acc, m) => acc + Object.keys(m.qqqmStore?.books || {}).length, 0);
-    const scopeBarHtml = (isAdmin && members.length > 0) ? `
+    const scopeBarHtml = (isAdmin && (members.length > 0 || syncSt.configured)) ? `
       <div class="owner-scope-bar" role="tablist" aria-label="成员视角切换">
         <button type="button" class="scope-pill ${activeOwner === "all" ? "is-active" : ""}" data-entry-scope="all">全部总览 (${totalAllCount})</button>
         <button type="button" class="scope-pill ${activeOwner === "self" ? "is-active" : ""}" data-entry-scope="self">我自己 (${selfRawCount})</button>
@@ -1365,7 +1391,21 @@
           const mc = Object.keys(m.qqqmStore?.books || {}).length;
           return `<button type="button" class="scope-pill ${activeOwner === m.id ? "is-active" : ""}" data-entry-scope="${esc(m.id)}">${esc(m.displayName)} (${mc})</button>`;
         }).join("")}
+        ${syncSt.configured ? `<button type="button" class="scope-pill" id="btn-cloud-refresh" style="border-style:dashed;">↻ 刷新云端</button>` : ""}
       </div>
+    ` : "";
+
+    // 未登录亲友端极简身份条（打开免注册即用，刷新不丢，可选改昵称与换机找回）
+    const guestSyncBarHtml = !unlocked ? `
+      <section class="card card-compact" style="padding:9px 12px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="min-width:0;display:flex;align-items:center;gap:6px;">
+            <span style="font-size:12.5px;font-weight:650;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">我的账本：${esc(syncSt.nickname)}</span>
+            <span class="pill ${sb.cls}" id="guest-sync-badge" style="padding:2px 7px;font-size:10px;flex-shrink:0;">${sb.txt}</span>
+          </div>
+          <button type="button" class="mini-action-btn" id="btn-guest-profile" style="flex-shrink:0;">昵称 / 找回</button>
+        </div>
+      </section>
     ` : "";
 
     // 若管理员切到「全部总览」，展示全部成员 + 全部币种账本全景卡片，点击任意一张直达对应详情
@@ -1439,8 +1479,8 @@
     ` : "";
 
     const ledgerTitle = activeMember
-      ? `正在代管：${esc(activeMember.displayName)} 的账本`
-      : (unlocked ? `🔓 ${esc(vaultMeta.ownerLabel || "我的独立加密账本")}` : "独立账本试算（解锁后加密保存）");
+      ? `正在代管：${esc(activeMember.displayName)}${activeMember.isCloud ? ` <button type="button" class="mini-action-btn" id="btn-cloud-member-mgr" data-dev="${esc(activeMember.deviceId)}" style="margin-left:4px;height:22px;padding:0 7px;font-size:10.5px;">改备注/移除</button>` : ""}`
+      : (unlocked ? `🔓 ${esc(vaultMeta.ownerLabel || "我的独立加密账本")}` : "独立账本（本机自动保存）");
 
     // 6 只人民币场内纳指 ETF 溢价 PK 榜
     const cnPkHtml = isRmb ? `
@@ -1507,6 +1547,7 @@
     return `
       <div class="stack">
         ${scopeBarHtml}
+        ${guestSyncBarHtml}
         <!-- 双通道切换（附带当前视角下各通道账本数量） -->
         <div class="seg-bar" role="tablist" aria-label="建仓通道">
           <button type="button" class="seg-btn ${isRmb ? "is-active" : ""}" data-entry-ch="cn_etf_rmb">🇨🇳 人民币 ETF${cnCount ? ` (${cnCount})` : ""}</button>
@@ -3137,6 +3178,106 @@
     });
   }
 
+  function openGuestProfileSheet() {
+    const st = window.wealthCloudSync?.getStatus?.();
+    if (!st) return;
+    openSheet(
+      "我的昵称与换机找回",
+      st.configured ? "无需注册也能用，改昵称方便汇总；绑定找回口令后换手机不丢数据" : "当前数据已自动保存在本机浏览器（刷新不丢），云端同步接入后自动同步",
+      `
+        <form id="guest-nick-form">
+          <div class="field">
+            <label for="gp-nick">我的昵称（如：妈妈、大伯、自己小名）</label>
+            <input id="gp-nick" type="text" class="input" maxlength="20" value="${esc(st.nickname || "")}" placeholder="请输入昵称" required>
+          </div>
+          <button type="submit" class="btn-primary">保存昵称${st.configured ? "并同步" : ""}</button>
+        </form>
+        ${st.configured ? `
+          <details class="fold" style="margin-top:12px;">
+            <summary><span>绑定找回名 + 口令（防换机/清缓存丢失）</span><span>▾</span></summary>
+            <form id="guest-bind-form" style="margin-top:10px;">
+              <div class="field"><label for="gb-code">专属找回名（2~24位中英文/数字）</label><input id="gb-code" type="text" class="input" value="${esc(st.syncCode || "")}" placeholder="如：mama2026" required></div>
+              <div class="field"><label for="gb-pwd">同步口令（至少 4 位）</label><input id="gb-pwd" type="password" class="input" minlength="4" required></div>
+              <p class="form-msg" id="gb-msg"></p>
+              <button type="submit" class="btn-secondary">绑定到云端</button>
+            </form>
+          </details>
+          <details class="fold" style="margin-top:8px;">
+            <summary><span>换了新手机？从云端找回我的账本</span><span>▾</span></summary>
+            <form id="guest-rec-form" style="margin-top:10px;">
+              <div class="field"><label for="gr-code">之前绑定的找回名</label><input id="gr-code" type="text" class="input" required></div>
+              <div class="field"><label for="gr-pwd">同步口令</label><input id="gr-pwd" type="password" class="input" required></div>
+              <p class="form-msg" id="gr-msg"></p>
+              <button type="submit" class="btn-secondary">立即找回</button>
+            </form>
+          </details>
+        ` : ""}
+      `
+    );
+    $("guest-nick-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const nick = $("gp-nick").value.trim();
+      if (!nick) return;
+      const cred = window.wealthCloudSync.getOrCreateDeviceCred();
+      cred.nickname = nick.slice(0, 20);
+      try { localStorage.setItem("wm_sync_device_cred.v1", JSON.stringify(cred)); } catch {}
+      const { store } = ensureQqqmStore("self");
+      saveQqqmStore(store, "self");
+      if (st.configured) await window.wealthCloudSync.pushGuestNow(store, cred.nickname);
+      closeSheet(); renderApp(); showToast(`✓ 昵称已设为「${cred.nickname}」`);
+    });
+    $("guest-bind-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = $("gb-msg");
+      try {
+        await window.wealthCloudSync.bindLogin($("gb-code").value.trim(), $("gb-pwd").value, $("gp-nick").value.trim());
+        closeSheet(); renderApp(); showToast("✓ 已绑定找回名与口令");
+      } catch (err) {
+        msg.className = "form-msg is-err";
+        msg.textContent = err?.message || "绑定失败";
+      }
+    });
+    $("guest-rec-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = $("gr-msg");
+      try {
+        const res = await window.wealthCloudSync.recoverByLogin($("gr-code").value.trim(), $("gr-pwd").value);
+        closeSheet(); renderApp(); showToast(`✓ 已找回「${res.nickname}」的账本`);
+      } catch (err) {
+        msg.className = "form-msg is-err";
+        msg.textContent = err?.message || "找回失败";
+      }
+    });
+  }
+
+  function openCloudMemberManageSheet(deviceId) {
+    const member = getManagedMembers().find((m) => m.deviceId === deviceId);
+    if (!member) return;
+    openSheet(
+      "管理云端成员备注",
+      `设备 ${deviceId}`,
+      `
+        <form id="cm-rename-form">
+          <div class="field"><label for="cm-nick">备注昵称</label><input id="cm-nick" type="text" class="input" maxlength="20" value="${esc(member.displayName)}" required></div>
+          <button type="submit" class="btn-primary">保存备注</button>
+        </form>
+        <div style="margin-top:14px;">
+          <button type="button" class="btn-danger" id="cm-del-btn">移除此设备记录</button>
+        </div>
+      `
+    );
+    $("cm-rename-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const ok = await window.wealthCloudSync.adminUpdateMember(deviceId, { nickname: $("cm-nick").value.trim() });
+      closeSheet(); renderApp(); showToast(ok ? "✓ 已更新成员备注" : "更新失败");
+    });
+    $("cm-del-btn")?.addEventListener("click", async () => {
+      const ok = await window.wealthCloudSync.adminDeleteMember(deviceId);
+      if (ok) state.entryOwnerScope = "all";
+      closeSheet(); renderApp(); showToast(ok ? "✓ 已移除该云端设备" : "移除失败");
+    });
+  }
+
   function openVaultSheet() {
     const st = window.wealthVault?.getStatus?.();
     if (!st) return;
@@ -3179,8 +3320,18 @@
         msg.className = "form-msg";
         msg.textContent = "本机安全解密中…";
         try {
-          const next = await window.wealthVault.unlock(inp.value, acctInp?.value || "");
+          const pwdVal = inp.value;
+          const next = await window.wealthVault.unlock(pwdVal, acctInp?.value || "");
           inp.value = "";
+          // 若已部署云同步服务，顺带静默验证管理员 Token 并拉取全员最新账本（失败不影响本地黑卡）
+          if (next.isAdmin && window.wealthCloudSync?.isConfigured?.()) {
+            window.wealthCloudSync.authAdmin(pwdVal).then((r) => {
+              if (r?.ok && window.wealthCloudSync.getCloudMembers().length > 0 && state.tab === "entry") {
+                state.entryOwnerScope = "all";
+                renderApp();
+              }
+            }).catch(() => {});
+          }
           if (next.isAdmin && next.managedCount > 0) state.entryOwnerScope = "all";
           else state.entryOwnerScope = "self";
           // 解锁后优先对齐到用户自己的 activeBookId（或有成交的主账本）所在通道，避免默认停在空通道看不到已买记录
@@ -3485,6 +3636,16 @@
     });
     $("btn-book-import")?.addEventListener("click", () => openBookIoSheet("import"));
     $("btn-book-export")?.addEventListener("click", () => openBookIoSheet("export"));
+    $("btn-guest-profile")?.addEventListener("click", openGuestProfileSheet);
+    $("btn-cloud-refresh")?.addEventListener("click", async () => {
+      showToast("正在同步云端全员账本…");
+      await window.wealthCloudSync?.fetchAdminLedgers?.();
+      renderApp();
+      showToast(`✓ 已刷新（当前 ${window.wealthCloudSync?.getCloudMembers?.().length || 0} 位云端成员）`);
+    });
+    $("btn-cloud-member-mgr")?.addEventListener("click", (e) => {
+      openCloudMemberManageSheet(e.currentTarget.dataset.dev);
+    });
 
     // 建仓页（双通道 / 多账本 / PK 榜 / 整手预算 / 抽屉打卡 / 微信分享）
     main.querySelectorAll("[data-entry-ch]").forEach((b) => {
@@ -3686,6 +3847,25 @@
         showToast("🔒 超时未操作，已自动锁回公开版");
       }
     });
+    window.addEventListener("wealth-cloud-sync-changed", (ev) => {
+      // 温和更新未登录状态徽标，不打断正在输入的表单
+      const badge = $("guest-sync-badge");
+      if (badge && ev?.detail?.syncState) {
+        const map = { local: ["plain", "已存本机"], syncing: ["warn", "同步中…"], synced: ["ok", "云端已同步"], error: ["warn", "待联网重试"] };
+        const [cls, txt] = map[ev.detail.syncState] || map.local;
+        badge.className = `pill ${cls}`;
+        badge.textContent = txt;
+      }
+    });
+    // 若未登录且配置了云同步，启动时静默拉取本设备最新状态
+    if (!isUnlocked() && window.wealthCloudSync?.isConfigured?.()) {
+      window.wealthCloudSync.pullGuestFromCloud().then((remote) => {
+        if (remote?.store && !window.wealthCloudSync.readGuestStore()) {
+          window.wealthCloudSync.writeGuestStore(remote.store);
+          if (state.tab === "entry") renderApp();
+        }
+      }).catch(() => {});
+    }
 
     setInterval(() => {
       if (isUnlocked() && state.tab === "today") {

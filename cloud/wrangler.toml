@@ -1,0 +1,13 @@
+name = "wealth-mobile-sync"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://hertz-han.github.io"
+
+# 首次部署时通过 `npx wrangler d1 create wealth-mobile-ledgers` 创建后，
+# 将返回的 database_id 填入下方即可启用。
+[[d1_databases]]
+binding = "DB"
+database_name = "wealth-mobile-ledgers"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
