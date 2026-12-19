@@ -520,6 +520,46 @@
     return cur.toISOString().slice(0, 10);
   }
 
+  function countTradingDays(startIso, endIso, isRmb) {
+    if (!startIso || !endIso || endIso <= startIso) return 0;
+    const check = isRmb ? isCnTradingDay : isUsTradingDay;
+    const cur = new Date(`${startIso}T12:00:00Z`);
+    let count = 0;
+    let guard = 0;
+    while (guard < 600) {
+      cur.setUTCDate(cur.getUTCDate() + 1);
+      guard += 1;
+      const iso = cur.toISOString().slice(0, 10);
+      if (iso > endIso) break;
+      if (check(iso)) count += 1;
+    }
+    return count;
+  }
+
+  function resolveLastRegimeSwitch(qm, targetCode) {
+    if (!targetCode || targetCode === "P") return null;
+    const markers = Array.isArray(qm?.signal_markers_full) && qm.signal_markers_full.length
+      ? qm.signal_markers_full
+      : (Array.isArray(qm?.signal_markers) ? qm.signal_markers : []);
+    for (let i = markers.length - 1; i >= 0; i -= 1) {
+      const m = markers[i];
+      if (m && m.quad === targetCode && /^\d{4}-\d{2}-\d{2}$/.test(String(m.date || ""))) {
+        return { date: String(m.date).slice(0, 10), type: m.type || "", quad: m.quad, label: m.label || "" };
+      }
+    }
+    const wk = Array.isArray(qm?.history_weekly_full) && qm.history_weekly_full.length
+      ? qm.history_weekly_full
+      : (Array.isArray(qm?.history_weekly) ? qm.history_weekly : []);
+    for (let i = wk.length - 1; i >= 1; i -= 1) {
+      const cur = wk[i];
+      const prev = wk[i - 1];
+      if (cur?.[10] === targetCode && prev?.[10] && prev[10] !== targetCode && /^\d{4}-\d{2}-\d{2}$/.test(String(cur[0] || ""))) {
+        return { date: String(cur[0]).slice(0, 10), type: targetCode === "G" ? "B1" : "C", quad: targetCode, label: "" };
+      }
+    }
+    return null;
+  }
+
   function calcRemainingTranches(doneN, remCash, totalBudget, targetTranches) {
     if (!(remCash > 1e-6) || !(totalBudget > 0) || !(targetTranches > 0)) return 0;
     if (doneN <= 0) return targetTranches;
@@ -726,6 +766,33 @@
       ? calcRemainingTranches(doneN, remCash, budget, targetTranches)
       : 0;
 
+    // 切灯衔接校验（方案 A，经 27 年配对回测与 33 次独立 R→G 事件检验优于重置冷静期）：
+    // 若上笔成交后发生过周五切灯，且距上笔成交已满新档步长，则下一笔夹逼到「切灯后首个交易日」，
+    // 后续笔数从该执行日按新步长顺延——避免回溯标成「已到期·待核」误导为漏单。
+    const lastSwitch = !isPaused ? resolveLastRegimeSwitch(qm, lockCode) : null;
+    const lastSwitchDate = lastSwitch?.date || null;
+    const switchedAfterFill = Boolean(doneN > 0 && lastFillDate && lastSwitchDate && lastSwitchDate > lastFillDate && !isPaused);
+    const tdSinceLastFillAtSwitch = switchedAfterFill ? countTradingDays(lastFillDate, lastSwitchDate, isRmb) : 0;
+    const switchNextDate = switchedAfterFill ? addTradingDays(lastSwitchDate, 1, isRmb) : null;
+    const rawFirstDate = switchedAfterFill && stepDays > 0 ? addTradingDays(anchorDate, stepDays, isRmb) : null;
+    const isSwitchClamp = Boolean(switchedAfterFill && stepDays > 0 && tdSinceLastFillAtSwitch >= stepDays && rawFirstDate < switchNextDate);
+    const switchNote = isSwitchClamp
+      ? `${lastSwitchDate.slice(5)} 由防守切回绿灯（距上笔已满 ${tdSinceLastFillAtSwitch}≥${stepDays} 交易日），第 ${doneN + 1} 笔将于 ${switchNextDate} 衔接执行（非漏单）`
+      : (switchedAfterFill
+        ? `${lastSwitchDate.slice(5)} 切换至${isDefense ? "防守 24 周慢接" : "绿灯 6 周顺风"}，已按每 ${stepDays} 交易日重算排期`
+        : "");
+
+    const calcLegTiming = (k) => {
+      if (isSwitchClamp) {
+        const execDate = k === 0 ? switchNextDate : addTradingDays(switchNextDate, k * stepDays, isRmb);
+        const tdWait = countTradingDays(lastSwitchDate, execDate, isRmb);
+        return { execDate, tdWait, isSwitchTriggered: k === 0 };
+      }
+      const tdWait = doneN === 0 ? k * stepDays : (k + 1) * stepDays;
+      const execDate = addTradingDays(anchorDate, tdWait, isRmb);
+      return { execDate, tdWait, isSwitchTriggered: false };
+    };
+
     if (!isPaused && baseRem > 0) {
       if (isRmb) {
         const minLotCost = Math.ceil(refPrice * 1000 - 1e-8) / 10;
@@ -749,8 +816,7 @@
           if (lots <= 0) continue;
           const wholeSh = lots * 100;
           const trCash = +(wholeSh * refPrice).toFixed(2);
-          const tdWait = doneN === 0 ? k * stepDays : (k + 1) * stepDays;
-          const execDate = addTradingDays(anchorDate, tdWait, true);
+          const { execDate, tdWait, isSwitchTriggered } = calcLegTiming(k);
           const waitCalDays = Math.round((tdWait / 5) * 7);
           const estInterest = tdWait > 0 ? trCash * rfDec * (waitCalDays / 365) : 0;
           totalInterest += estInterest;
@@ -760,6 +826,7 @@
             pctOfTotal: budget > 0 ? (trCash / budget) * 100 : 0,
             tdWait,
             execDate,
+            isSwitchTriggered,
             isDue: execDate < marketToday,
             isTodayDue: execDate === marketToday,
             exactSh: wholeSh,
@@ -788,8 +855,7 @@
           allocatedSoFar = +(allocatedSoFar + trCash).toFixed(2);
           const exactSh = refPrice > 0 ? trCash / refPrice : 0;
           if (trCash < 0.05 || exactSh < 0.01) continue;
-          const tdWait = doneN === 0 ? k * stepDays : (k + 1) * stepDays;
-          const execDate = addTradingDays(anchorDate, tdWait, false);
+          const { execDate, tdWait, isSwitchTriggered } = calcLegTiming(k);
           const waitCalDays = Math.round((tdWait / 5) * 7);
           const estInterest = tdWait > 0 ? trCash * rfDec * (waitCalDays / 365) : 0;
           totalInterest += estInterest;
@@ -799,6 +865,7 @@
             pctOfTotal: budget > 0 ? (trCash / budget) * 100 : 0,
             tdWait,
             execDate,
+            isSwitchTriggered,
             isDue: execDate < marketToday,
             isTodayDue: execDate === marketToday,
             exactSh,
@@ -817,6 +884,7 @@
       qm, dh, core, lock, live, cn, cnItems, pickedCn, cheapestCn,
       store, book, isRmb, usdPrice, refPrice, lot,
       macroState, isPaused, isDefense, targetTranches, stepDays,
+      lastSwitchDate, switchedAfterFill, isSwitchClamp, switchNote,
       regimeLabel: isPaused ? "数据核验暂停" : (isDefense ? "防守 · 24周 7笔" : "顺风 · 6周 4笔"),
       regimeTone: isPaused ? "danger" : (isDefense ? "warn" : "ok"),
       regimeBrief: isPaused
@@ -853,9 +921,11 @@
     }
     if (ctx.remSchedule.length) {
       lines.push("", `剩余 ${ctx.remSchedule.length} 笔排期（参考价 ${isRmb ? "¥" + fmt3(ctx.refPrice) : "$" + fmt2(ctx.refPrice)}）：`);
+      if (ctx.switchNote) lines.push(`  说明：${ctx.switchNote}`);
       ctx.remSchedule.forEach((tr) => {
         const qty = isRmb ? `${tr.wholeSh}股(${tr.lotCount}手)` : `约${tr.wholeSh >= 1 ? tr.wholeSh : tr.exactSh.toFixed(2)}股`;
-        lines.push(`  第${tr.seq}笔｜${tr.execDate}｜${fmtMoney(tr.amount, isRmb)} (${tr.pctOfTotal.toFixed(0)}%)｜${qty}`);
+        const tag = tr.isSwitchTriggered && !tr.isDue ? "（切灯触发）" : "";
+        lines.push(`  第${tr.seq}笔｜${tr.execDate}${tag}｜${fmtMoney(tr.amount, isRmb)} (${tr.pctOfTotal.toFixed(0)}%)｜${qty}`);
       });
       lines.push(`待买闲钱放${isRmb ? "货基/银华日利 511880" : "SGOV/BIL 短债 ETF"}（按 ${ctx.rfPct.toFixed(2)}% 年化约增收 ${fmtMoney(ctx.totalInterest, isRmb)}）`);
     } else if (ctx.remCash < 1 && ctx.budget > 0) {
@@ -1746,15 +1816,20 @@
             <span class="eyebrow">剩余排期（${isRmb ? "100股整手 · " : ""}跳过休市日）</span>
             <span class="pill plain num">共 ${ctx.remSchedule.length} 笔 · 每 ${ctx.stepDays} 交易日</span>
           </div>
+          ${ctx.switchNote ? `
+            <div style="margin:-2px 0 9px;padding:7px 10px;border-radius:10px;background:${ctx.isSwitchClamp ? "var(--brand-soft)" : "rgba(148,163,184,0.12)"};border:1px solid ${ctx.isSwitchClamp ? "rgba(13,148,136,0.28)" : "var(--line)"};font-size:11.5px;line-height:1.45;color:var(--ink-2);">
+              <strong style="color:${ctx.isSwitchClamp ? "var(--brand)" : "var(--ink)"};">${ctx.isSwitchClamp ? "切灯衔接" : "节奏切换"}：</strong>${esc(ctx.switchNote)}
+            </div>
+          ` : ""}
           ${ctx.remSchedule.length ? `
             <div class="check-list">
               ${ctx.remSchedule.map((tr) => `
-                <div class="tranche-row" style="${tr.isDue ? "border-color:rgba(217,119,6,0.55);background:rgba(217,119,6,0.06);" : (tr.isTodayDue ? "border-color:var(--brand);background:var(--brand-soft);" : "")}">
+                <div class="tranche-row" style="${tr.isDue ? "border-color:rgba(217,119,6,0.55);background:rgba(217,119,6,0.06);" : ((tr.isTodayDue || tr.isSwitchTriggered) ? "border-color:var(--brand);background:var(--brand-soft);" : "")}">
                   <div style="min-width:0;">
                     <strong style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;">
                       <span>第 ${tr.seq} 笔 · ${tr.pctOfTotal.toFixed(0)}%</span>
                       <span class="num" style="color:var(--brand)">(${fmtMoney(tr.amount, isRmb)})</span>
-                      ${tr.isDue ? `<span class="pill warn" style="padding:1px 6px;font-size:10px;">已到期·待核</span>` : (tr.isTodayDue ? `<span class="pill ok" style="padding:1px 6px;font-size:10px;">今日执行</span>` : `<span class="pill plain" style="padding:1px 6px;font-size:10px;">未到期</span>`)}
+                      ${tr.isDue ? `<span class="pill warn" style="padding:1px 6px;font-size:10px;">已到期·待核</span>` : (tr.isSwitchTriggered ? `<span class="pill ok" style="padding:1px 6px;font-size:10px;">切灯触发</span>` : (tr.isTodayDue ? `<span class="pill ok" style="padding:1px 6px;font-size:10px;">今日执行</span>` : `<span class="pill plain" style="padding:1px 6px;font-size:10px;">未到期</span>`))}
                     </strong>
                     <small class="num">
                       ${esc(tr.execDate)} · ${isRmb ? `${tr.wholeSh} 股（${tr.lotCount} 手）` : `约 ${tr.wholeSh >= 1 ? tr.wholeSh : tr.exactSh.toFixed(2)} 股`} ${esc(tr.symbol)}
