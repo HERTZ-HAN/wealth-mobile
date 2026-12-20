@@ -333,6 +333,58 @@
   }
 
 
+  // Actual rounds use a Gaussian kernel. A three-quantile outline is schematic only.
+  // Neither curve is used to derive a probability or a payoff ratio.
+  function returnDistribution(id, { p20, p50, p80 }, rounds = null) {
+    if (![p20, p50, p80].every(finite) || p20 > p50 || p50 > p80) return "";
+    const values = rounds?.sortedRounds.map(r => r.excess) || [];
+    const observed = values.length > 0;
+    const bell = z => Math.exp(-.5 * z * z);
+    const spread = Math.max(1, p80 - p20);
+    const bandwidth = Math.max(.5, .35 * spread * Math.pow(Math.max(values.length, 1), -.2));
+    const height = v => observed
+      ? values.reduce((sum, n) => sum + bell((v - n) / bandwidth), 0)
+      : bell(.8416 * (v - p50) / Math.max(.5, v < p50 ? p50 - p20 : p80 - p50));
+    const lo = Math.max(id === "v32" ? -Infinity : -100,
+      Math.min(-1, observed ? values[0] - 2 * bandwidth : p20 - spread));
+    const hi = Math.max(1, observed ? values.at(-1) + 2 * bandwidth : p80 + spread);
+    const ticks = niceTicks(lo, hi, 7);
+    const left = 2, right = 318, base = 84;
+    const x = v => left + (v - lo) / (hi - lo) * (right - left);
+    const sides = [[lo, 0], [0, hi]].map(([a, b]) => {
+      const steps = Math.max(2, Math.ceil((x(b) - x(a)) / 2));
+      return Array.from({ length: steps + 1 }, (_, i) => {
+        const v = a + (b - a) * i / steps;
+        return [x(v), height(v)];
+      });
+    });
+    const peak = Math.max(...sides.flat().map(p => p[1]));
+    if (!(peak > 0)) return "";
+    const curves = sides.map((side, i) => {
+      const tone = i ? "var(--gain)" : "var(--loss)";
+      const name = `dist-${id}-${i}`;
+      const d = "M" + side.map(([a, b]) => px(a) + " " + px(base - b / peak * 75)).join(" L");
+      return `<defs><linearGradient id="${name}" x2="0" y2="${base}" gradientUnits="userSpaceOnUse">
+        <stop stop-color="${tone}" stop-opacity=".38"/><stop offset="1" stop-color="${tone}" stop-opacity=".09"/>
+      </linearGradient></defs>
+      <path class="area" d="${d} V${base} H${px(side[0][0])} Z" fill="url(#${name})"/>
+      ${path(d, tone, 2.1)}`;
+    }).join("");
+    const unit = id === "v32" ? "个百分点" : "%";
+    const label = (observed ? "已结束轮次的超额收益分布" : "按第 20、50、80 百分位绘制的收益示意")
+      + `，中位数 ${signed(p50, unit)}，虚线为零`;
+    return `<svg viewBox="0 0 320 107" role="img" aria-label="${esc(label)}">
+      ${curves}
+      ${line(left, base, right, base, "var(--line-strong)")}
+      ${line(x(0), 2, x(0), base + 3, muted, 1, 'stroke-dasharray="3 3"')}
+      ${ticks.map(n => {
+        const label = signed(n, id === "v32" ? "" : "%", Number.isInteger(n) ? 0 : 1);
+        const inset = label.length * 3.6 + 2;
+        return text(clamp(x(n), inset, 320 - inset), 102, label, "middle", n ? muted : "var(--ink)");
+      }).join("")}
+    </svg>`;
+  }
+
   function renderKellyChart(stage, hud, model, opts = {}) {
     if (!stage) return;
     const curve = model?.curve;
@@ -348,18 +400,21 @@
     const highlight = safeW > 0 ? `<rect x="${px(left)}" y="${px(top)}" width="${px(safeW)}" height="${px(Math.max(0, height))}" fill="var(--ok)" opacity=".085" rx="5"/>` : "";
     const markers = curve.filter(p => [0,35,65,75].includes(p.marginPct))
       .map(p => dot(x(p.marginPct), y(p.g), p.g >= base ? "var(--ok)" : "var(--danger)")).join("");
-    const svg = highlight + grid + line(left, y(0), end, y(0), "var(--warn)", .9)
+    const curvePath = series(curve, r => r.g, r => r.marginPct);
+    const svg = highlight + grid
+      + `<path d="${curvePath} V${px(y(base))} H${px(left)}Z" fill="var(--brand)" opacity=".075"/>`
+      + line(left, y(0), end, y(0), "var(--warn)", .9)
       + line(left, y(base), end, y(base), muted, .8, 'stroke-dasharray="4 3"')
       + (half > 0 && half <= max ? line(x(half), top, x(half), bottom, "var(--ok)", 1, 'stroke-dasharray="3 4"') : "")
-      + path(series(curve, r => r.g, r => r.marginPct), primary, 2.3) + markers
+      + path(curvePath, primary, 2.3) + markers
       + labels([0, 35, 75, 110, 150], v => v + "%");
     mount(stage, hud, opts, plot, {
       label: "融资比例与年化净复利", svg, initial: curve.findIndex(r => r.marginPct === 65),
       points: curve.map(p => [p.marginPct, p.g]),
       read(i) {
         const p = curve[i];
-        return pair(`<span>融资 <b>${p.marginPct}%</b> · ${fmt(p.L)}×</span><b>净复利 ${signed(p.g)}/年</b>`,
-          `<span>方差税 <b>−${fmt(p.drag, 1)}%</b></span><span>较底仓 <b>${signed(p.g - base, "pp")}</b></span>`);
+        return pair(`<span>融资 <b>${p.marginPct}%</b> · ${fmt(p.L)}×</span><b>年化复利 ${signed(p.g)}</b>`,
+          `<span>波动损耗 <b>−${fmt(p.drag, 1)}%</b></span><span>较底仓 <b>${signed(p.g - base, " 个百分点")}</b></span>`);
       },
     });
   }
@@ -368,7 +423,7 @@
     if (!stage) return;
     if (!rows?.length) return empty(stage, hud);
     if (deferIfUnmeasured(stage, () => renderWaterfallChart(stage, hud, rows, mean, opts))) return;
-    const plot = layout(stage, [0, rows.length], [0, ...rows.map(r => r.excess)], { format: v => fmt(v, 0) + "pp" });
+    const plot = layout(stage, [0, rows.length], [0, ...rows.map(r => r.excess)], { format: v => fmt(v, 0) });
     if (!plot) return;
     const { x, y, grid, left, end, top, height, W, H, width } = plot;
     const tail = rows.findIndex(r => r.isTopTail);
@@ -376,7 +431,7 @@
     const zero = y(0);
     const bars = rows.map((r, i) => {
       const pos = y(r.excess);
-      const color = r.excess <= 0 ? "danger" : r.isTopTail ? "warn" : "brand";
+      const color = r.excess <= 0 ? "loss" : r.isTopTail ? "gold" : "gain";
       return `<rect class="wf-bar" x="${px(x(i + .5) - barWidth / 2)}" width="${px(barWidth)}" y="${px(Math.min(zero, pos))}"
         height="${px(Math.max(.8, Math.abs(zero - pos)))}" rx="1" fill="var(--${color})"/>`;
     }).join("");
@@ -384,13 +439,13 @@
     const svg = grid + (tailW > 0 ? `<rect x="${px(x(tail))}" y="${px(top)}" width="${px(tailW)}" height="${px(Math.max(0, height))}" fill="var(--warn)" opacity=".07"/>` : "")
       + line(left, zero, end, zero, "var(--line-strong)") + bars
       + (finite(mean) ? line(left, y(mean), end, y(mean), muted, .95, 'stroke-dasharray="3 3"') : "")
-      + text(left, H - 5, "最低超额", "start") + text((W - 36) / 2, H - 5, "均值 " + signed(mean, "pp"))
+      + text(left, H - 5, "最低超额", "start") + text((W - 36) / 2, H - 5, "均值 " + signed(mean, " 个百分点"))
       + text(end, H - 5, "最高超额", "end");
     mount(stage, hud, opts, plot, {
       label: "各轮融资超额收益从低到高排列", svg, points: rows.map((r, i) => [i + .5, r.excess]),
       read(i) {
         const r = rows[i];
-        return pair(`<span>排名 ${rows.length - i} / ${rows.length}</span><b>超额 ${signed(r.excess, "pp")}</b>`,
+        return pair(`<span>排名 ${rows.length - i} / ${rows.length}</span><b>超额 ${signed(r.excess, " 个百分点")}</b>`,
           `<span>${esc(r.start_date)} 至 ${esc(r.end_date)}</span><span>${r.days != null ? "持仓 " + r.days + " 天" : ""}</span>`);
       },
     });
@@ -492,6 +547,6 @@
 
   window.wealthMobileCharts = Object.freeze({
     renderTrendChart, renderSmhChart, renderBacktestChart, renderAnalogsChart,
-    renderKellyChart, renderWaterfallChart, renderRecoveryChart, openFullscreenChart, closeFullscreenChart,
+    returnDistribution, renderKellyChart, renderWaterfallChart, renderRecoveryChart, openFullscreenChart, closeFullscreenChart,
   });
 })();

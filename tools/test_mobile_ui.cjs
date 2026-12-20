@@ -177,7 +177,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       const area =
         document.querySelector("#sheet-backdrop.is-open,#fs-chart-overlay.is-open,dialog[open]") || document.body;
       for (const x of area.querySelectorAll(
-        "button,input,textarea,select,.seg-bar,.tabbar,.sheet,.wm-back-title,.menu-row,.tranche-row,.hero-value,.stat,.appbar-inner",
+        "button,input,textarea,select,.seg-bar,.tabbar,.sheet,.wm-back-title,.menu-row,.tranche-row,.hero-value,.stat,.appbar-inner,.ev-metric,.plan-dates,.rbp-table,.ev-detail summary",
       )) {
         const r = x.getBoundingClientRect();
         if (
@@ -193,7 +193,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
         if (x.closest(".fs-chart-shell,.tabbar,.appbar") && (r.top < -0.8 || r.bottom > innerHeight + 0.8))
           bad.push("vertical " + id);
         if (
-          x.matches("button,.seg-bar,.stat,.hero-value") &&
+          x.matches("button,.seg-bar,.stat,.hero-value,.ev-metric,.plan-dates,.rbp-table,.ev-detail summary") &&
           x.clientWidth > 0 &&
           x.scrollWidth > x.clientWidth + 1
         )
@@ -375,7 +375,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       const qm = window.wealthGuideV2Core.qqqm_system;
       qm.stale = false;
       qm.data_health.ok = true;
-      qm.weekly_lock.locked_regime_code = "G";
+      Object.assign(qm.weekly_lock, { locked_regime_code: "G", lock_date: "2026-12-18", next_review_date: "2026-12-24" });
       qm.signal_markers_full = [{ date: "2026-12-18", quad: "G" }];
     });
     if (privateMode) await unlock();
@@ -385,11 +385,66 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await aboveTabBar(".day-focus");
     if (privateMode && width < height) await aboveTabBar(".owner-vault-card");
     check(!(await text(".day-focus")).includes("待核 12-18"), "spurious deadline");
+    const todayPlan = await text("#today-plan");
+    check(todayPlan.includes("10 个交易日") && !todayPlan.includes("溢价"), "buying cadence must lead");
+    check(!(await p.locator(".today-view .price-list").count()), "quote list obscures today's priorities");
+    if (!privateMode) {
+      check(/6 周分 4 笔/.test(todayPlan) && todayPlan.includes("试算") && todayPlan.includes("25%"), "preview cadence missing");
+      check(await p.locator("#today-plan time").count() === 4, "four planned dates");
+    } else {
+      const dates = await p.locator("#today-plan time").evaluateAll(nodes => nodes.map(n => n.dateTime));
+      check(dates.slice(-3).join() === "2026-12-21,2027-01-06,2027-01-21", "timeline must agree with the active book");
+    }
     if (privateMode) {
       check((await text("#today-plan")).includes("切灯触发"), "personal schedule missing");
       await tap("#today-mask-btn");
       check(!(await text(".owner-vault-card")).includes("520.00") && (await text(".owner-vault-card")).includes("••••"), "amount visibility");
       await tap("#today-mask-btn");
+    }
+    await tap("#today-review");
+    check((await text("#sheet-body")).includes("2026-12-24") && (await text("#sheet-body")).includes("10 个交易日"), "review timing");
+    await layout("next review");
+    await sheetClose();
+    if (!privateMode && width === 390) {
+      // Beijing is already on the 25th while the US review day is still the 24th.
+      await p.clock.setFixedTime(new Date("2026-12-24T17:00:00Z"));
+      await tab("today");
+      check((await text("#today-review")).includes("下次建仓周检"), "review rolled before New York midnight");
+      await p.clock.setFixedTime(new Date("2026-12-25T05:01:00Z"));
+      await tab("today");
+      check((await text("#today-review")).includes("最近建仓周检"), "expired review still in the future");
+      await tap("#today-review");
+      check((await text("#sheet-body")).includes("待更新") && !(await text("#sheet-body")).includes("2026-12-24"),
+        "expired review date shown as upcoming in the sheet");
+      await sheetClose();
+      await p.clock.setFixedTime(new Date("2026-12-19T06:00:00Z"));
+      const modify = (code, price) => p.evaluate(({ code, price }) => {
+        const qm = wealthGuideV2Core.qqqm_system;
+        qm.weekly_lock.locked_regime_code = code;
+        if (price) qm.cn_etfs.items.forEach(row => { row.price = price; });
+      }, { code, price });
+      await modify("R");
+      await tab("today");
+      check((await text("#today-plan")).includes("24 周分 7 笔") && (await text("#today-plan")).includes("20 个交易日"), "defense cadence");
+      check(await p.locator("#today-plan time").count() === 7, "seven planned dates");
+      await modify("P");
+      await tab("today");
+      check((await text("#today-plan")).includes("暂停排期") && !await p.locator("#today-plan time").count(), "paused plan shows a date");
+      const prices = await p.evaluate(() => wealthGuideV2Core.qqqm_system.cn_etfs.items.map(row => row.price));
+      await modify("G", 160);
+      await tab("today");
+      check((await text("#today-plan")).includes("按整手分配") && !(await text("#today-plan")).includes("25%"), "six-lot allocation");
+      await modify("G", 400);
+      await tab("today");
+      check((await text("#today-plan")).includes("按预算可买 2 笔"), "limited budget");
+      await modify("G", 1500);
+      await tab("today");
+      check((await text("#today-plan")).includes("暂无可排期份额"), "less than one lot");
+      await tap("#today-review");
+      check((await text("#sheet-body")).includes("暂无排期"), "review shows a date without any lots");
+      await sheetClose();
+      await p.evaluate(values => wealthGuideV2Core.qqqm_system.cn_etfs.items.forEach((row, i) => { row.price = values[i]; }), prices);
+      await tab("today");
     }
     for (const signal of ["credit", "trend"]) {
       await tap("[data-signal=" + signal + "]");
@@ -404,6 +459,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await tap("#today-plan");
     await ensure(".ledger");
     await aboveTabBar("#entry-manual-fill");
+    check((await text("#entry-rhythm")).includes("10 个交易日"), "cadence missing on ledger");
     if (privateMode) check((await text("#btn-book-picker")).includes(names[0]), "wrong plan opened");
     else {
       check((await text(".schedule-card h2")).includes("试算") && (await text(".tranche-head")).includes("预计首笔"), "trial deadline");
@@ -486,6 +542,9 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await fill("#entry-start-inp", "2026-12-19");
     await tap("#entry-params-save");
     check((await text(".tranche-head time")) === "2026-12-21", "weekend roll");
+    await tap("#entry-rhythm");
+    check((await text("#sheet-body")).includes("2026-12-21"), "review must use the actual first trading day");
+    await sheetClose();
     await tap(".tranche-btn");
     await layout("fill");
     await fill("#fs-date", "2026-12-18");
@@ -565,16 +624,31 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     check((await text(".fills")).includes("1.25 股"), "fractional");
     await tab("research");
     check((await p.locator(".ev-card").count()) === 3, "EV cards");
+    const cardText = await text(".ev-card");
+    check(cardText.includes("胜率") && cardText.includes("赔率 Ω"), "payoff metric labels");
+    check(!cardText.includes("历史盈利占比") && !cardText.includes("Omega Ω"), "obsolete payoff labels");
+    check(await p.locator(".ev-card .return-density svg").count() === 3, "three return distributions");
+    check(await p.locator(".ev-card .return-density path.area").count() === 6, "both sides of each distribution");
+    check(!(await p.locator(".ev-card .conf-bars,.ev-card .mini-progress").count()), "sample dominates results");
+    await tap('.ev-card [data-tip-key="win_rate"]');
+    check((await text("#sheet-body")).includes("跑赢同期纯底仓"), "relative win rate definition");
+    await sheetClose();
+    await tap('.ev-card [data-tip-key="omega_ratio"]');
+    check((await text("#sheet-body")).includes("总和"), "Omega definition");
+    await sheetClose();
     await tap(".ev-detail summary");
     await layout("EV detail");
     const halted = await p.evaluate(() => wealthGuideV2Core.readings.QQQ.weekly.at(-1).volatility >= 30);
     if (halted) check((await text(".ev-focus .hero-value")) === "0% 禁开", "misleading finance headline");
     await tap("#btn-toggle-opt-a");
     check((await text(".scenario-note")).includes("模拟"), "scenario not labelled");
-    check((await text(".ev-card")).includes("盈利占比估计"), "adjusted estimate labelled as a raw sample");
+    check((await text(".ev-card")).includes("估算") && !(await p.locator('.ev-card [data-source="rounds"]').count()), "adjusted estimate labelled as a raw sample");
     await tap("#btn-toggle-opt-a");
     await tap("[data-rbp-asset=SMH]");
     await layout("RBP SMH");
+    check((await text(".rbp-table")).includes("平均最大回撤") && (await text(".rbp-table")).includes("赔率 Ω"), "similar markets units");
+    await tap("#odds-rbp summary");
+    await layout("RBP evidence");
     await tap("[data-rbp-asset=NDX]");
     await ensure("#kelly-stage svg");
     const live = await text("#kelly-hud");
@@ -584,6 +658,13 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       check(sc === "live" || live !== (await text("#kelly-hud")), "Kelly curve");
       await layout("Kelly " + sc);
     }
+    await tap("#odds-kelly summary");
+    check((await text("#odds-kelly")).includes("波动损耗"), "Kelly table");
+    await layout("Kelly table");
+    for (const i of [0, 1]) {
+      await tap(".lens-card summary", i);
+      await layout("valuation and volatility");
+    }
     await fsChart("kelly", '[data-fs-ks="option"]');
     check(!replayRequests, "early replay download");
     await tap("[data-res-sub=history]");
@@ -591,12 +672,17 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await aboveTabBar("#bt-stage");
     check(replayRequests === 1, "replay loading");
     check((await p.locator(".wf-bar").count()) === 71, "71 rounds");
+    await tap("#odds-rounds summary");
+    await layout("closed round differences");
     await tap("[data-recov-key]");
     await fsChart("wf");
     await fsChart("recov");
     await tab("market");
     await ensure("#trend-stage svg");
     await aboveTabBar("#trend-stage");
+    check(await p.locator(".market-view .price-row").count() === 3, "quote list moved to market");
+    await tap('.price-row[data-symbol="SMH"]');
+    await ensure('[data-trend-sym="SMH"].is-active');
     for (const sym of ["QQQ", "^GSPC", "SMH"]) {
       await tap('[data-trend-sym="' + sym + '"]');
       for (const range of ["3m", "1y", "3y", "all"]) {
@@ -688,6 +774,32 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       await tab("research");
       await tap("[data-res-sub=odds]");
       check((await text(".ev-focus .hero-value")) === "0% 禁开", "volatility threshold inclusive");
+      const raw = await p.evaluate(() => {
+        const xs = wealthGuideV2Core.readings.QQQ.margin.extended_replay.rounds
+          .filter(r => r.status !== "open" && Number.isFinite(r.excess_vs_base)).map(r => r.excess_vs_base);
+        const pos = xs.filter(n => n > 0), neg = xs.filter(n => n < 0);
+        const sum = a => a.reduce((x, y) => x + y, 0);
+        return { n: xs.length, wins: pos.length, win: (pos.length * 100 / xs.length).toFixed(1), omega: (-sum(pos) / sum(neg)).toFixed(2) };
+      });
+      check((await text(".ev-card")).includes(raw.win + "%") && (await text(".ev-card")).includes(raw.omega), "closed rounds matching");
+      check((await text('[data-source="rounds"]')).includes(raw.wins + " 轮") && (await text(".ev-card")).includes(raw.n + " 轮"), "relative return context");
+      await tap(".ev-detail summary");
+      await tap('[data-anchor="odds-rounds"]');
+      await ensure("#wf-stage svg");
+      check((await text("#odds-rounds")).includes(raw.omega), "inconsistent historical Omega");
+      await p.evaluate(() => {
+        wealthGuideV2Core.vol_stress.series.vix.value = null;
+        const qm = wealthGuideV2Core.qqqm_system;
+        qm.weekly_lock.locked_regime_code = "R";
+        qm.towers.odds_score = null;
+        window.wealthMobileCharts = { ...window.wealthMobileCharts, returnDistribution: undefined };
+      });
+      await tap("[data-res-sub=odds]");
+      check((await text(".return-density")).includes("曲线暂不可用"), "older chart script blocks research");
+      const defense = await text('[data-card="qqqm"]');
+      check(defense.includes("评分待核") && defense.includes("全期参考") && defense.includes("7 笔")
+        && !defense.includes("中度回调"), "missing score must not select a conditional bucket");
+      check((await p.locator(".lens-card").last().textContent()).includes("暂无期权波动率"), "missing VIX rendered as zero");
       await tap("[data-res-sub=library]");
       await tap('button[data-detail="journal"]');
       await tap("#more-back");

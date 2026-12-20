@@ -184,7 +184,9 @@ function testPublicSnapshotIntegrity() {
   const summary = core.readings.QQQ.margin.extended_replay;
   const full = data.readings.QQQ.margin.extended_replay;
   assert.equal(summary.series, undefined);
-  assert.equal(summary.rounds.length, full.rounds.length);
+  assert.ok(full.rounds.length > 0);
+  assert.deepEqual(summary.rounds, full.rounds);
+  assert.deepEqual(replay.extended_replay.rounds, full.rounds);
   assert.equal(replay.extended_replay.series.length, full.series.length);
   assert.ok(full.series.length > 10000);
   console.log("✓ [PASS] Core snapshot, deferred replay and full snapshot agree");
