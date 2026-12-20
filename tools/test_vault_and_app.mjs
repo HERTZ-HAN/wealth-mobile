@@ -195,11 +195,30 @@ function testPublicSnapshotIntegrity() {
 
 function testPwaAssets() {
   const manifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, "manifest.webmanifest"), "utf8"));
+  const home = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
+  const sw = fs.readFileSync(path.join(PUBLIC_DIR, "sw.js"), "utf8");
+  const version = sw.match(/const VERSION = "([^"]+)"/)?.[1];
+  assert.equal(manifest.name, "Easy赚");
+  assert.equal(manifest.short_name, manifest.name);
+  assert.ok(home.includes(`<title>${manifest.name}</title>`));
+  assert.ok(home.includes(`name="apple-mobile-web-app-title" content="${manifest.name}"`));
+  assert.equal(manifest.id, "./");
+  assert.equal(manifest.start_url, "./?source=pwa");
   assert.equal(manifest.display, "standalone");
-  for (const icon of manifest.icons) {
-    const iconFile = path.resolve(PUBLIC_DIR, icon.src);
+  const appleIcon = home.match(/rel="apple-touch-icon"[^>]*href="([^"]+)"/)?.[1];
+  assert.ok(appleIcon, "Missing home screen icon");
+  const icons = [...manifest.icons, ...manifest.shortcuts.flatMap(item => item.icons),
+    { src: appleIcon, sizes: "180x180" }];
+  for (const icon of icons) {
+    const [file, query] = icon.src.split("?");
+    assert.equal(query, "v=" + version, icon.src);
+    assert.ok(sw.includes('"' + file.replace(/^\.\//, "") + '"'), "Missing offline icon: " + file);
+    const iconFile = path.resolve(PUBLIC_DIR, file);
     assert.equal(fs.existsSync(iconFile), true, `缺少 PWA 图标文件: ${icon.src}`);
-    assert.ok(fs.statSync(iconFile).size > 1000, `PWA 图标体积异常: ${icon.src}`);
+    const png = fs.readFileSync(iconFile);
+    assert.equal(png.toString("ascii", 1, 4), "PNG");
+    assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, icon.sizes, file);
+    assert.ok(png.length > 1000, `PWA 图标体积异常: ${icon.src}`);
   }
   assert.equal(fs.existsSync(path.join(PUBLIC_DIR, "icons", "icon-180.png")), true, "缺少苹果 iOS 180px 桌面图标");
   assert.equal(fs.existsSync(path.join(PUBLIC_DIR, "sw.js")), true, "缺少 Service Worker");
@@ -230,7 +249,7 @@ function testPageLinksAndVersions() {
       const target = path.resolve(PUBLIC_DIR, path.dirname(name), decodeURIComponent(relative));
       assert.ok(target.startsWith(PUBLIC_DIR + path.sep) && fs.statSync(target, { throwIfNoEntry: false })?.isFile(), `${name} -> ${href}`);
       const asset = path.relative(PUBLIC_DIR, target).split(path.sep).join("/");
-      if (/^(?:js|css)\/[^/]+\.(js|css)$/.test(asset)) {
+      if (/^(?:(?:js|css)\/[^/]+\.(js|css)|icons\/[^/]+\.png)$/.test(asset)) {
         assert.equal(query, "v=" + version, asset);
         assert.ok(sw.includes('"' + asset + '"'), `Missing offline asset: ${asset}`);
       }

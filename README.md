@@ -1,4 +1,4 @@
-# 财富研究 · 手机版 PWA
+# Easy赚 · 手机版 PWA
 
 [打开正式版](https://hertz-han.github.io/wealth-mobile/)。原生 HTML、CSS、JavaScript，无需安装前端框架。手机端与桌面工作台分别维护。
 

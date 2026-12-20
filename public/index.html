@@ -3,19 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>财富研究</title>
-<meta name="description" content="查看纳指融资周检、分批建仓计划与半导体信号，浏览美股行情、历史回测和研报。">
+<title>Easy赚</title>
+<meta name="application-name" content="Easy赚">
+<meta name="description" content="用量化信号跟踪指数长期投资，查看纳指分批建仓计划、融资周检、半导体信号和历史回测。">
 
 <!-- 苹果 iOS & 华为 HarmonyOS / Android PWA 全屏应用配置 -->
 <meta name="theme-color" content="#f5f5f7">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="财富研究">
+<meta name="apple-mobile-web-app-title" content="Easy赚">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
-<link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png?v=20261220-v4.3.1">
+<link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png?v=20261220-v4.3.1">
 
 <script>
 (() => {
@@ -27,11 +28,11 @@
   } catch {}
 })();
 </script>
-<link rel="stylesheet" href="./css/mobile-v2.css?v=20261220-v4.3.0">
-<script src="./js/vault-core.js?v=20261220-v4.3.0" defer></script>
-<script src="./js/cloud-sync.js?v=20261220-v4.3.0" defer></script>
-<script src="./js/mobile-charts.js?v=20261220-v4.3.0" defer></script>
-<script src="./js/mobile-app-v2.js?v=20261220-v4.3.0" defer></script>
+<link rel="stylesheet" href="./css/mobile-v2.css?v=20261220-v4.3.1">
+<script src="./js/vault-core.js?v=20261220-v4.3.1" defer></script>
+<script src="./js/cloud-sync.js?v=20261220-v4.3.1" defer></script>
+<script src="./js/mobile-charts.js?v=20261220-v4.3.1" defer></script>
+<script src="./js/mobile-app-v2.js?v=20261220-v4.3.1" defer></script>
 </head>
 <body>
 
@@ -41,7 +42,8 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
     </button>
     <div class="appbar-left">
-      <h1 id="appbar-title">今日</h1>
+      <img id="app-mark" src="./icons/icon-180.png?v=20261220-v4.3.1" width="32" height="32" alt="">
+      <h1 id="appbar-title">Easy赚</h1>
       <button type="button" class="appbar-sub" id="btn-refresh-bar" aria-label="查看数据时间并刷新">
         <i id="appbar-dot" aria-hidden="true"></i>
         <span id="appbar-sub-text">更新中</span>

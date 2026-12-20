@@ -1,13 +1,13 @@
 "use strict";
 
-const CACHE_NAME = "wealth-mobile-v430-shell-20261220";
-const DATA_CACHE = "wealth-mobile-v430-data-20261220";
+const CACHE_NAME = "wealth-mobile-v431-shell-20261220";
+const DATA_CACHE = "wealth-mobile-v431-data-20261220";
 const ROOT = new URL("./", self.location.href);
-const VERSION = "20261220-v4.3.0";
+const VERSION = "20261220-v4.3.1";
 const SHELL_ASSETS = [
-  "index.html", "manifest.webmanifest",
-  "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
-  ...["css/mobile-v2.css", "js/vault-core.js", "js/cloud-sync.js", "js/mobile-charts.js",
+  "index.html", "manifest.webmanifest", "favicon.ico",
+  ...["icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
+    "css/mobile-v2.css", "js/vault-core.js", "js/cloud-sync.js", "js/mobile-charts.js",
     "js/mobile-app-v2.js", "css/reader.css", "js/reader.js"].map(file => `${file}?v=${VERSION}`),
 ];
 // 仅预缓存轻量核心首屏包与拟合/密文；超重历史回测包改为按需懒加载并缓存

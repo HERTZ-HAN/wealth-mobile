@@ -2356,7 +2356,7 @@
           ${report("ib-2027-accuracy", "投行预测有多准", "历年目标价误差与 2027 年预测")}
         </div>
       </section>
-      <small class="version-label">财富研究 4.3.0</small>
+      <small class="version-label">Easy赚 4.3.1</small>
     </div>`;
   }
 
@@ -3833,15 +3833,15 @@
             <button type="button" class="btn-secondary" id="set-theme-btn">${isDark ? "切换浅色模式" : "切换深色模式"}</button>
             <button type="button" class="btn-primary" id="set-sync-btn">刷新行情</button>
           </div>
-          ${state.deferredInstall ? `<button type="button" class="btn-primary" id="set-install-native">一键安装到手机桌面</button>` : ""}
+          ${state.deferredInstall ? `<button type="button" class="btn-primary" id="set-install-native">安装 Easy赚</button>` : ""}
           <div class="menu-list" style="box-shadow:none;margin-inline:calc(-1 * var(--inset));border:0;">
             ${menuRow("lock", meta.unlocked ? "管理个人账户与锁定" : "解锁个人完整版", 'id="set-vault-btn"', meta.unlocked ? "已解锁 · 内存加密会话" : "查看持仓和加密账本")}
             ${menuRow("info", "金融术语", 'id="set-glossary-btn"', "指标与计算方法")}
           </div>
           <div class="meta-box" style="margin:0;line-height:1.65;">
-            <strong style="display:block;margin-bottom:4px;">添加到手机桌面（独立全屏 App）：</strong>
-            <div>1. <strong>苹果 iPhone（Safari）</strong>：点底部「分享」→ 下滑选「添加到主屏幕」。</div>
-            <div style="margin-top:4px;">2. <strong>安卓 / 华为浏览器</strong>：点底部菜单「≡ / ⋯」→「添加到桌面」。</div>
+            <strong style="display:block;margin-bottom:4px;">把 Easy赚 添加到手机桌面</strong>
+            <div>iPhone 在 Safari 的「分享」中选「添加到主屏幕」。</div>
+            <div style="margin-top:4px;">安卓或华为手机在浏览器菜单中选「添加到桌面」。</div>
           </div>
         </div>
       `
@@ -3900,9 +3900,10 @@
    * 12. 统一渲染、事件绑定与启动
    * ======================================================================== */
   function syncTopChrome() {
-    const titleMap = { today: "今日", exec: "建仓", market: "行情", research: "研究" };
+    const titleMap = { today: document.title, exec: "建仓", market: "行情", research: "研究" };
     const detailMap = { v32: "纳指融资", semi: "半导体", journal: "决策日志" };
-    $("appbar-title").textContent = detailMap[state.detail] || titleMap[state.tab] || "今日";
+    $("appbar-title").textContent = detailMap[state.detail] || titleMap[state.tab] || document.title;
+    $("app-mark")?.toggleAttribute("hidden", state.tab !== "today" || !!state.detail);
     $("more-back").hidden = !state.detail;
     const updated = fmtTime(state.snapshot?.updated || state.snapshot?.checked);
     const validUntil = Date.parse(state.snapshot?.valid_until || "");

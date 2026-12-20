@@ -1,4 +1,4 @@
-/* Wealth Research · native mobile surfaces */
+/* Easy赚 · native mobile surfaces */
 :root {
   color-scheme: light;
   --bg: #f5f5f7;
@@ -232,12 +232,15 @@ h2 small { margin-left: 3px; white-space: nowrap; }
 .appbar-inner { height: var(--bar); display: flex; align-items: center; gap: 8px; transition: height .26s var(--ease); }
 .appbar-left { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding-left: 3px; }
 #appbar-title { font-size: 29px; font-weight: 700; letter-spacing: -.033em; white-space: nowrap; line-height: 1.2; transition: font-size .25s var(--ease); }
+#app-mark { border-radius: 22%; flex: none; margin-right: -2px; }
+:where(#app-mark:not([hidden])) + #appbar-title { font-size: 25px; }
 .appbar-sub {
   display: inline-flex; align-items: center; gap: 4px; font-size: 12px; line-height: 1.3;
   color: var(--muted); min-height: 32px; padding: 2px 6px; margin-left: -6px; border-radius: 10px;
   transition: opacity .2s, background-color .2s;
 }
 .appbar-sub:active { background: var(--surface-soft); }
+#appbar-sub-text { word-break: keep-all; text-wrap: balance; }
 #appbar-dot.is-warn { display: inline-block; width: 6px; height: 6px; background: var(--warn); border-radius: 50%; margin-right: 2px; flex: none; }
 .appbar-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .back-btn:not([hidden]) + .appbar-left { padding-left: 0; }
@@ -261,6 +264,7 @@ h2 small { margin-left: 3px; white-space: nowrap; }
 }
 .scrolled .appbar-inner { height: 52px; }
 .scrolled #appbar-title { font-size: 19px; }
+.scrolled #app-mark { width: 24px; height: 24px; }
 .scrolled .lock-btn::before, .scrolled .prefs-btn::before, .scrolled .back-btn::before { background: transparent; box-shadow: none; border-color: transparent; }
 .app-main::after { content: ""; pointer-events: none; position: fixed; bottom: 0; inset-inline: 0; height: calc(var(--nav-height) + var(--nav-gap) + 18px); background: linear-gradient(transparent, var(--bg) 92%); z-index: 30; }
 .sheet-active .app-main::after { display: none; }
@@ -889,6 +893,7 @@ form .meta-box { margin: 0 !important; }
 @media (max-height: 500px) and (orientation: landscape) {
   :root { --bar: 50px; --nav-height: 51px; --nav-gap: max(6px,var(--safe-bottom)); }
   #appbar-title { font-size: 22px; }
+  #app-mark { width: 26px; height: 26px; }
   .scrolled .appbar-inner { height: 46px; }
   .tab-btn { flex-direction: row; gap: 6px; }
   .tab-btn span { font-size: 13px; }
@@ -1020,7 +1025,10 @@ form .meta-box { margin: 0 !important; }
   .ev-detail summary, .ev-detail summary span { font-size: 12px; }
   .hud-secondary { font-size: 11px; }
   .appbar-left { gap: 7px; }
-  .appbar-sub { font-size: 11px; }
+  #app-mark { width: 24px; height: 24px; }
+  :where(#app-mark:not([hidden])) + #appbar-title { font-size: 21px; }
+  .appbar-sub { font-size: 11px; padding-right: 0; }
+  .appbar-actions { gap: 0; }
   .input { padding-inline: 7px; }
   input[type=date] { padding-inline: 3px; }
   select.input { padding-left: 6px; letter-spacing: -.028em; }
