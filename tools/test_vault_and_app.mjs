@@ -366,6 +366,41 @@ async function testMultiAccountIsolationAndInterop() {
   console.log("✓ [PASS] v2 多账号端到端隔离加密（匿名哈希键 / 管理员全景 / 成员严格隔离 / Web Crypto 互通）");
 }
 
+function testQqqmWeeklyReview() {
+  // Exercise both views in memory without starting the app or accessing a vault.
+  const source = fs.readFileSync(path.join(PUBLIC_DIR, "js", "mobile-app-v2.js"), "utf8");
+  const app = vm.runInNewContext(source.replace(/\}\)\(\);\s*$/, `
+    usTodayIso = () => "2026-12-23";
+    let body;
+    openSheet = (title, subtitle, html) => { body = html; };
+    return { planSummary, sheet(ctx) { openPaceSheet(ctx); return body; } };
+  })();`), { document: { readyState: "loading", addEventListener() {} } });
+  const next = { execDate: "2026-12-21", seq: 1, isDue: true };
+  const lock = { next_review_date: "2026-12-24", daily_preview_code: "R", midweek_pending_switch: true };
+  const ctx = { book: { planStartDate: next.execDate }, fills: [], remSchedule: [next], qm: {}, lock, stepDays: 10 };
+  assert.match(app.planSummary(ctx).note, /原定 12月21日.*周中触防守预警.*暂缓补买.*12月24日/);
+  assert.match(app.sheet(ctx), /2026-12-24（周四·节假日提前）/);
+  assert.match(app.sheet(ctx), /周中预览.*盘后触防守（待 12月24日 周四确认）/);
+  assert.match(app.sheet(ctx), /周中不闪切.*暂缓.*复核收盘确认后再按最新档位执行/);
+  next.isDue = false;
+  assert.doesNotMatch(app.planSummary(ctx).note, /暂缓补买/);
+  next.isDue = true;
+  ctx.isDefense = true;
+  Object.assign(lock, { daily_preview_code: "G", next_review_date: "2027-01-08" });
+  assert.match(app.planSummary(ctx).note, /周中达顺风预览.*1月8日/);
+  assert.match(app.sheet(ctx), /盘后达顺风（待 1月8日 周五确认）/);
+  assert.doesNotMatch(app.sheet(ctx), /节假日提前/);
+  lock.next_review_date = "2026-12-18";
+  assert.doesNotMatch(app.planSummary(ctx).note + app.sheet(ctx), /12月18日|待 —|undefined/);
+  ctx.isPaused = true;
+  assert.equal(app.planSummary(ctx).title, "暂停排期");
+  assert.doesNotMatch(app.sheet(ctx), /周中预览|暂缓补买/);
+  ctx.isPaused = false;
+  lock.midweek_pending_switch = false;
+  assert.doesNotMatch(app.planSummary(ctx).note + app.sheet(ctx), /周中预览|暂缓补买/);
+  console.log("✓ [PASS] QQQM weekly review dates, midweek previews and overdue reminders");
+}
+
 async function main() {
   await testNodeToWebCryptoInterop();
   testTamperAndWrongPasswordRejection();
@@ -373,6 +408,7 @@ async function main() {
   testPublicSnapshotIntegrity();
   testPwaAssets();
   testPageLinksAndVersions();
+  testQqqmWeeklyReview();
   console.log("\n🎉 全部自动化安全与完整性测试通过！");
 }
 

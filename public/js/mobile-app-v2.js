@@ -1386,7 +1386,13 @@
     const date = shortDay(next.execDate);
     const title = next.isDue ? `核对第 ${next.seq} 笔` : `${next.isTodayDue ? "今天" : date} · 第 ${next.seq} 笔`;
     const status = next.isDue ? `原定 ${date}` : next.isSwitchTriggered ? "切灯触发" : `还剩 ${ctx.remCount} 笔`;
-    return { title, note: `${cadence} · ${status}`, label: `${fund} · ${mode}`, schedule: true };
+    let note = `${cadence} · ${status}`;
+    if (next.isDue && ctx.lock?.midweek_pending_switch) {
+      const review = nextReviewDate(ctx.lock);
+      const preview = ctx.lock.daily_preview_code === "R" ? "触防守预警" : "达顺风预览";
+      note = `${status} · 周中${preview}，建议暂缓补买，待${review ? shortDay(review) : "本次复核"}收盘确认后按最新档位执行`;
+    }
+    return { title, note, label: `${fund} · ${mode}`, schedule: true };
   }
 
   function planTimeline(ctx) {
@@ -1554,6 +1560,13 @@
       : ctx.isPaused ? "暂停" : ctx.remSchedule[0]?.execDate || "暂无排期";
     const dev = ctx.lock.locked_dev200_pct;
     const credit = ({ green: "正常", red: "预警" })[ctx.macroState] || "待核";
+    const review = nextReviewDate(ctx.lock);
+    const day = review ? new Date(review + "T12:00:00Z").getUTCDay() : null;
+    const weekday = review ? "周" + "日一二三四五六"[day] : "";
+    const reviewLabel = !review ? "待更新" : day === 5 ? review : `${review}（${weekday}·节假日提前）`;
+    const pending = !ctx.isPaused && ctx.lock.midweek_pending_switch;
+    const preview = ctx.lock.daily_preview_code === "R" ? "盘后触防守" : "盘后达顺风";
+    const confirmText = review ? `待 ${shortDay(review)} ${weekday}确认` : "待复核日期更新";
     const row = (name, value) => `<div class="meta-row"><span>${name}</span><strong>${esc(value)}</strong></div>`;
     openSheet(ctx.regimeLabel, "纳指建仓 · 美东收盘后周检", `<p class="sheet-copy">${esc(ctx.regimeBrief)}</p>
       <div class="meta-box">
@@ -1561,8 +1574,10 @@
         ${row("建仓变化", reviewTransition(ctx))}
         ${row("QQQM 距 200 日线", fmtPct(dev))}
         ${row("信用环境", credit)}
-        ${row("下次复核", nextReviewDate(ctx.lock) || "待更新")}
+        ${row("下次复核", reviewLabel)}
+        ${pending ? row("周中预览", `${preview}（${confirmText}）`) : ""}
       </div>
+      ${pending ? '<p class="note">周中不闪切。若原定计划日漏买且遇周中反向预警，建议暂缓补买，待本次复核收盘确认后再按最新档位执行。</p>' : ""}
       <div class="meta-box">
         ${row(isPreview(ctx) ? "试算首笔" : "首笔日期", first)}
         ${row("最近成交", ctx.lastFillDate || "—")}
