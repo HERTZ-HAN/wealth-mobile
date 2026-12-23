@@ -11,10 +11,12 @@ import json
 from math import isfinite
 import os
 from pathlib import Path
+import re
 import ssl
 import sys
 import time
 from urllib.error import HTTPError
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 
@@ -23,10 +25,18 @@ FRED_API_OBS = "https://api.stlouisfed.org/fred/series/observations"
 STALE_DAYS = 14
 _SSL_CTX = ssl.create_default_context()
 _SSL_CTX.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0x80)
-_USER_AGENT = (
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-)
+_USER_AGENT = "WealthGuideV2/1.0"
+_API_KEY_PARAM_RE = re.compile(r"(api_key=)[^&\s'\"]+", re.IGNORECASE)
+
+
+def _redact_secret(text: str, secret: str = "") -> str:
+    redacted = _API_KEY_PARAM_RE.sub(r"\1***", str(text))
+    if secret:
+        redacted = redacted.replace(secret, "***")
+        encoded = quote(secret, safe="")
+        if encoded != secret:
+            redacted = redacted.replace(encoded, "***")
+    return redacted
 
 
 @dataclass(frozen=True)
@@ -81,17 +91,48 @@ def parse_fred(data, symbol):
     return FredSeries(days, tuple(observed[day] for day in days))
 
 
-def _fetch_fred_via_api(symbol: str, api_key: str, timeout: int = 15) -> bytes:
-    url = (
-        f"{FRED_API_OBS}?series_id={symbol}"
-        f"&api_key={api_key}&file_type=json&sort_order=asc"
-    )
+def _fetch_fred_via_api(symbol: str, api_key: str, timeout: int = 20) -> bytes:
+    limit = 16_000_000
+    params = urlencode({
+        "series_id": symbol,
+        "api_key": api_key,
+        "file_type": "json",
+        "sort_order": "asc",
+    })
+    url = f"{FRED_API_OBS}?{params}"
     req = Request(url, headers={"User-Agent": _USER_AGENT, "Accept": "application/json"})
-    with urlopen(req, timeout=timeout, context=_SSL_CTX) as response:
-        payload = json.load(response)
-    observations = payload.get("observations") or []
+    raw = None
+    last_err = None
+    for attempt in range(2):
+        if attempt > 0:
+            time.sleep(0.8 * attempt)
+        try:
+            with urlopen(req, timeout=timeout, context=_SSL_CTX) as response:
+                raw = response.read(limit + 1)
+            break
+        except HTTPError as error:
+            last_err = error
+            if error.code in (400, 401, 403, 404):
+                break
+        except (OSError, HTTPException) as error:
+            last_err = error
+    if raw is None:
+        raise OSError(_redact_secret(str(last_err), api_key)) from None
+    if len(raw) > limit:
+        raise ValueError(f"{symbol} API response exceeded the expected size")
+    payload = json.loads(raw.decode("utf-8-sig"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"Unexpected {symbol} API payload")
+    if payload.get("error_code") is not None or payload.get("error_message"):
+        detail = _redact_secret(str(payload.get("error_message") or payload.get("error_code")), api_key)
+        raise ValueError(f"FRED API error for {symbol}: {detail}")
+    observations = payload.get("observations")
+    if not isinstance(observations, list):
+        raise ValueError(f"Missing {symbol} observations list")
     lines = [f"observation_date,{symbol}"]
     for row in observations:
+        if not isinstance(row, dict):
+            raise ValueError(f"Invalid {symbol} observation entry")
         d_s = str(row.get("date") or "").strip()
         v_s = str(row.get("value") or "").strip()
         if d_s:
@@ -101,11 +142,13 @@ def _fetch_fred_via_api(symbol: str, api_key: str, timeout: int = 15) -> bytes:
 
 def fetch_fred(symbol):
     api_key = (os.environ.get("FRED_API_KEY") or "").strip()
+    api_error = None
     if api_key:
         try:
             return _fetch_fred_via_api(symbol, api_key)
-        except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
-            print(f"[FRED] 官方 API 获取 {symbol} 失败，尝试回退公开 CSV: {error}", file=sys.stderr)
+        except (OSError, HTTPException, ValueError, KeyError, TypeError, UnicodeDecodeError) as error:
+            api_error = _redact_secret(str(error), api_key)
+            print(f"[FRED] 官方 API 获取 {symbol} 失败，尝试回退公开 CSV: {api_error}", file=sys.stderr)
 
     limit = 2_000_000
     last_error = None
@@ -131,7 +174,9 @@ def fetch_fred(symbol):
             last_error = error
             if attempt < 2:
                 time.sleep(0.8 * (attempt + 1))
-    raise OSError(f"Unable to refresh {symbol}: {last_error}") from last_error
+    csv_error = _redact_secret(str(last_error), api_key)
+    detail = f"CSV: {csv_error}; API: {api_error[:120]}" if api_error else csv_error
+    raise OSError(f"Unable to refresh {symbol}: {detail}") from None
 
 
 def collect_fred(cache_dir: Path, as_of: date):
@@ -157,7 +202,7 @@ def collect_fred(cache_dir: Path, as_of: date):
             temporary.replace(path)
             return FredFeed(series, True, None)
         except (OSError, ValueError, csv.Error) as error:
-            err_msg = str(error)
+            err_msg = _redact_secret(str(error), (os.environ.get("FRED_API_KEY") or "").strip())
             fallback_note = (
                 f"回退上次有效观测 {cached.days[-1].isoformat()}={cached.values[-1]}"
                 if cached is not None
@@ -201,7 +246,7 @@ def series_light(week, spec, feed, as_of):
     if as_of is not None and not feed.fetched:
         result.update(state="stale", reason="fetch_failed")
         if getattr(feed, "error", None):
-            result["error_detail"] = str(feed.error)[:180]
+            result["error_detail"] = _redact_secret(str(feed.error))[:180]
         if result["date"] is not None:
             result["fallback_from_cache"] = True
     return result

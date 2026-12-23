@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
+from guide_sessions import confirmed_close_from_meta, last_source_close
 from v2_etfs import BEIJING, SECIDS, positive_number
 from v2_financing import V32_PREMIUM_MIN_READINGS, V32_PREMIUM_WINDOW
 
@@ -100,22 +101,33 @@ def _fetch_yahoo_daily(symbol, *, tz, require_volume=False, range_str="6mo"):
                 timeout=8,
             ))
             result = raw["chart"]["result"][0]
+            meta = result.get("meta") or {}
             if symbol == "CNY=X":
-                tz = ZoneInfo((result.get("meta") or {}).get("exchangeTimezoneName") or "Europe/London")
+                tz = ZoneInfo(meta.get("exchangeTimezoneName") or "Europe/London")
             timestamps = result.get("timestamp") or []
             quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
             closes = quote.get("close") or []
             volumes = quote.get("volume") or []
             dedup = {}
+            bar_days = set()
             for idx, (ts, close) in enumerate(zip(timestamps, closes)):
+                day = datetime.fromtimestamp(ts, tz).date()
+                bar_days.add(day)
                 if require_volume:
                     vol = volumes[idx] if idx < len(volumes) else None
                     if positive_number(vol) is None:
                         continue
                 num = positive_number(close)
                 if num is not None:
-                    day = datetime.fromtimestamp(ts, tz).date()
                     dedup[day] = num
+            if symbol == "%5ENDX":
+                try:
+                    source_close = last_source_close(meta)
+                except ValueError:
+                    source_close = None
+                confirmed = confirmed_close_from_meta(meta, dedup, bar_days=bar_days, max_delay_seconds=7200)
+                if confirmed is not None and (source_close is None or confirmed[0] <= source_close):
+                    dedup[confirmed[0]] = confirmed[1]
             return positive_series(dedup.items())
         except FEED_ERRORS as err:
             last_err = err
@@ -182,7 +194,7 @@ def fetch_ndx(start, end):
         raw = json.loads(fetch_text(
             "https://api.nasdaq.com/api/quote/NDX/historical",
             {"assetclass": "index", "fromdate": start.isoformat(), "todate": end.isoformat(), "limit": 150},
-            referer="https://www.nasdaq.com/", origin="https://www.nasdaq.com",
+            referer="https://www.nasdaq.com/", origin="https://www.nasdaq.com", timeout=4,
         ))
         rows = raw["data"]["tradesTable"]["rows"]
         return positive_series((datetime.strptime(row["date"], "%m/%d/%Y").date(),

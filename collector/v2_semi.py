@@ -9,15 +9,19 @@ from http.client import HTTPException
 import json
 import math
 from pathlib import Path
+import ssl
 from statistics import mean, stdev
+import time as _time
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from guide_sessions import expected_close as _last_complete_close, last_source_close
+from guide_sessions import confirmed_close_from_meta, expected_close as _last_complete_close, last_source_close
 import v32_macro
 
 NY = ZoneInfo("America/New_York")
+_SSL_CTX = ssl.create_default_context()
+_SSL_CTX.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0x80)
 SEMI_SYMBOLS = ("SMH", "SOXX", "XLK", "VGT", "QQQ")
 HYPERSCALER_SYMBOLS = ("MSFT", "AMZN", "META", "GOOGL")
 PILLAR_SYMBOLS = ("NVDA", "TSM", "AVGO")
@@ -83,31 +87,50 @@ def _round2(val):
 
 def fetch_yahoo_5y(symbol: str, *, opens=None) -> dict[date, float]:
     """Fetch 5-year daily close bars via Yahoo Finance (short UA per skill spec)."""
-    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
-        url = f"https://{host}/v8/finance/chart/{quote(symbol, safe='')}?range=5y&interval=1d&includePrePost=false"
-        req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        try:
-            with urlopen(req, timeout=12) as resp:
-                result = json.load(resp)["chart"]["result"][0]
-            source_close = last_source_close(result.get("meta") or {})
-            ts = result.get("timestamp") or []
-            closes = (result.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
-            bars = {}
-            for t, c in zip(ts, closes):
-                if type(c) in (int, float) and math.isfinite(c) and c > 0:
+    is_index = symbol.startswith("^")
+    for attempt in range(2):
+        if attempt > 0:
+            _time.sleep(0.6 * attempt)
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            url = f"https://{host}/v8/finance/chart/{quote(symbol, safe='')}?range=5y&interval=1d&includePrePost=false"
+            req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            try:
+                with urlopen(req, timeout=15, context=_SSL_CTX) as resp:
+                    result = json.load(resp)["chart"]["result"][0]
+                meta = result.get("meta") or {}
+                source_close = last_source_close(meta)
+                ts = result.get("timestamp") or []
+                q0 = (result.get("indicators", {}).get("quote") or [{}])[0]
+                closes = q0.get("close") or []
+                raw_opens = q0.get("open") or []
+                bars = {}
+                local_opens = {}
+                bar_days = set()
+                for idx, (t, c) in enumerate(zip(ts, closes)):
                     day = datetime.fromtimestamp(t, NY).date()
-                    if day <= source_close:
+                    bar_days.add(day)
+                    if idx < len(raw_opens):
+                        ov = raw_opens[idx]
+                        if type(ov) in (int, float) and math.isfinite(ov) and ov > 0:
+                            local_opens[day] = float(ov)
+                    if type(c) in (int, float) and math.isfinite(c) and c > 0 and day <= source_close:
                         bars[day] = float(c)
-            if len(bars) >= 210:
-                if opens is not None:
-                    raw = result["indicators"]["quote"][0].get("open") or []
-                    if len(raw) == len(ts):
-                        opens.update({datetime.fromtimestamp(t, NY).date(): float(value)
-                                      for t, value in zip(ts, raw)
-                                      if type(value) in (int, float) and math.isfinite(value) and value > 0})
-                return bars
-        except (OSError, ValueError, KeyError, IndexError, TypeError, HTTPException):
-            continue
+                # Yahoo 日线 bar 收盘价滞后为 None 时，使用严格校验过的常规收盘价补齐
+                confirmed = confirmed_close_from_meta(
+                    meta,
+                    bars,
+                    opens=None if is_index else local_opens,
+                    bar_days=bar_days if is_index else None,
+                    max_delay_seconds=7200 if is_index else 5,
+                )
+                if confirmed is not None and confirmed[0] <= source_close:
+                    bars[confirmed[0]] = confirmed[1]
+                if len(bars) >= 210:
+                    if opens is not None:
+                        opens.update(local_opens)
+                    return bars
+            except (OSError, ValueError, KeyError, IndexError, TypeError, HTTPException):
+                continue
     raise ValueError(f"Unable to fetch 5y daily bars for {symbol}")
 
 
@@ -1135,7 +1158,7 @@ def collect_semiconductor(previous, snapshot, fred_feeds, now, *, cache_dir: Pat
                 and previous.get("credit_ladder", {}).get("macro_state") == macro_state
                 and timedelta(0) <= now - datetime.fromisoformat(checked) < timedelta(hours=1)):
             return previous
-        with ThreadPoolExecutor(max_workers=10) as pool:
+        with ThreadPoolExecutor(max_workers=5) as pool:
             smh_opens = {}
             etf_futs = {sym: pool.submit(fetch_yahoo_5y, sym, opens=smh_opens if sym == "SMH" else None)
                         for sym in ALL_FETCH_SYMBOLS}

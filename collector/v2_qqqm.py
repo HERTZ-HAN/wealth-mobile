@@ -24,12 +24,14 @@ import json
 import math
 from pathlib import Path
 import re
+import ssl
 import statistics as _stats
+import time as _time
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from guide_sessions import (GRACE, US_MARKET_HOLIDAYS, _is_us_trading_day, closing_tick,
+from guide_sessions import (GRACE, US_MARKET_HOLIDAYS, _is_us_trading_day, closing_tick, confirmed_close_from_meta,
                             expected_close, last_source_close, next_confirmation, us_regular_close_time, us_week_lock_day)
 import v32_macro
 try:
@@ -39,6 +41,8 @@ except ImportError:
 
 NY = ZoneInfo("America/New_York")
 BJ = ZoneInfo("Asia/Shanghai")
+_SSL_CTX = ssl.create_default_context()
+_SSL_CTX.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0x80)
 NFCI_PUBLIC_LAUNCH = "2011-05-25"  # 芝加哥联储 NFCI 首次公开发布日期（此前历史回测严格禁用 NFCI）
 RISK_KEYS = ("vol20", "dev200", "baa_chg20", "vol_ratio")
 
@@ -242,15 +246,18 @@ def _resolve_vix3m_csv(data_dir: Path) -> Path | None:
     return _resolve_vol_cache_csv(data_dir, "VIX3M_History.csv")
 
 
-def _fetch_yahoo_json(url: str, timeout: int = 10) -> dict:
-    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
-        u = url.replace("{host}", host)
-        req = Request(u, headers={"User-Agent": "Mozilla/5.0"})
-        try:
-            with urlopen(req, timeout=timeout) as resp:
-                return json.load(resp)["chart"]["result"][0]
-        except (OSError, ValueError, KeyError, IndexError, TypeError, HTTPException):
-            continue
+def _fetch_yahoo_json(url: str, timeout: int = 12) -> dict:
+    for attempt in range(2):
+        if attempt > 0:
+            _time.sleep(0.6 * attempt)
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            u = url.replace("{host}", host)
+            req = Request(u, headers={"User-Agent": "Mozilla/5.0"})
+            try:
+                with urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
+                    return json.load(resp)["chart"]["result"][0]
+            except (OSError, ValueError, KeyError, IndexError, TypeError, HTTPException):
+                continue
     raise ValueError(f"Yahoo fetch failed: {url}")
 
 
@@ -266,14 +273,23 @@ def fetch_qqqm_and_vxn() -> dict:
         res = _fetch_yahoo_json("https://{host}/v8/finance/chart/QQQM?range=5y&interval=1d&includePrePost=false")
         meta = res.get("meta") or {}
         ts = res.get("timestamp") or []
-        cl = ((res.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
+        q0 = ((res.get("indicators") or {}).get("quote") or [{}])[0]
+        cl = q0.get("close") or []
+        op = q0.get("open") or []
         source_close = last_source_close(meta)
-        bars = {}
-        for t, c in zip(ts, cl):
-            if isinstance(c, (int, float)) and math.isfinite(c) and c > 0:
-                day = datetime.fromtimestamp(t, NY).date()
-                if day <= source_close:
-                    bars[day.isoformat()] = float(c)
+        bars_dt = {}
+        opens_dt = {}
+        for i, (t, c) in enumerate(zip(ts, cl)):
+            day = datetime.fromtimestamp(t, NY).date()
+            if i < len(op) and isinstance(op[i], (int, float)) and math.isfinite(op[i]) and op[i] > 0:
+                opens_dt[day] = float(op[i])
+            if isinstance(c, (int, float)) and math.isfinite(c) and c > 0 and day <= source_close:
+                bars_dt[day] = float(c)
+        # Yahoo 日线 bar 收盘价滞后为 None 时，安全使用常规收盘时间戳的 regularMarketPrice 补齐
+        confirmed = confirmed_close_from_meta(meta, bars_dt, opens=opens_dt, max_delay_seconds=5)
+        if confirmed is not None and confirmed[0] <= source_close:
+            bars_dt[confirmed[0]] = confirmed[1]
+        bars = {d.isoformat(): v for d, v in bars_dt.items()}
         return bars, meta
 
     def _get_intraday():
@@ -307,26 +323,56 @@ def fetch_qqqm_and_vxn() -> dict:
 
     def _get_vxn():
         res = _fetch_yahoo_json(f"https://{{host}}/v8/finance/chart/{quote('^VXN', safe='')}?range=1mo&interval=1d")
+        meta = res.get("meta") or {}
         ts = res.get("timestamp") or []
         cl = ((res.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
-        valid = [
-            (datetime.fromtimestamp(t, NY).date().isoformat(), float(c))
-            for t, c in zip(ts, cl)
-            if isinstance(c, (int, float)) and math.isfinite(c) and c > 0
-        ]
-        return {"date": valid[-1][0], "value": round(valid[-1][1], 2)} if valid else None
+        try:
+            source_close = last_source_close(meta)
+        except ValueError:
+            source_close = None
+        bars_dt = {}
+        bar_days = set()
+        for t, c in zip(ts, cl):
+            day = datetime.fromtimestamp(t, NY).date()
+            bar_days.add(day)
+            if isinstance(c, (int, float)) and math.isfinite(c) and c > 0:
+                if source_close is None or day <= source_close:
+                    bars_dt[day] = float(c)
+        confirmed = confirmed_close_from_meta(meta, bars_dt, bar_days=bar_days, max_delay_seconds=7200)
+        if confirmed is not None and (source_close is None or confirmed[0] <= source_close):
+            bars_dt[confirmed[0]] = confirmed[1]
+        if not bars_dt:
+            return None
+        last_d = max(bars_dt)
+        return {"date": last_d.isoformat(), "value": round(bars_dt[last_d], 2)}
 
     def _get_symbol_recent(sym: str, bar_tz=NY) -> dict[str, float]:
         res = _fetch_yahoo_json(f"https://{{host}}/v8/finance/chart/{quote(sym, safe='')}?range=3mo&interval=1d")
+        meta = res.get("meta") or {}
         if sym == "CNY=X":
-            bar_tz = ZoneInfo((res.get("meta") or {}).get("exchangeTimezoneName") or "Europe/London")
+            bar_tz = ZoneInfo(meta.get("exchangeTimezoneName") or "Europe/London")
         ts = res.get("timestamp") or []
         cl = ((res.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
-        return {
-            datetime.fromtimestamp(t, bar_tz).date().isoformat(): float(c)
-            for t, c in zip(ts, cl)
-            if isinstance(c, (int, float)) and math.isfinite(c) and c > 0
-        }
+        is_us_index = sym.startswith("^")
+        source_close = None
+        if is_us_index:
+            try:
+                source_close = last_source_close(meta)
+            except ValueError:
+                source_close = None
+        bars_dt = {}
+        bar_days = set()
+        for t, c in zip(ts, cl):
+            day = datetime.fromtimestamp(t, bar_tz).date()
+            bar_days.add(day)
+            if isinstance(c, (int, float)) and math.isfinite(c) and c > 0:
+                if source_close is None or day <= source_close:
+                    bars_dt[day] = float(c)
+        if is_us_index:
+            confirmed = confirmed_close_from_meta(meta, bars_dt, bar_days=bar_days, max_delay_seconds=7200)
+            if confirmed is not None and (source_close is None or confirmed[0] <= source_close):
+                bars_dt[confirmed[0]] = confirmed[1]
+        return {d.isoformat(): v for d, v in bars_dt.items()}
 
     def _get_cn_tencent():
         syms = [it["sym"] for it in CN_NASDAQ_ETFS] + [f"jj{it['code']}" for it in CN_NASDAQ_ETFS]
@@ -334,7 +380,7 @@ def fetch_qqqm_and_vxn() -> dict:
             f"https://qt.gtimg.cn/q={','.join(syms)}",
             headers={"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"},
         )
-        with urlopen(req, timeout=6) as resp:
+        with urlopen(req, timeout=8, context=_SSL_CTX) as resp:
             lines = resp.read().decode("gb18030", errors="ignore").splitlines()
         quotes: dict[str, dict] = {}
         navs: dict[str, dict] = {}
@@ -388,7 +434,7 @@ def fetch_qqqm_and_vxn() -> dict:
                     f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={sym},day,,,90,",
                     headers={"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"},
                 )
-                with urlopen(req, timeout=5) as resp:
+                with urlopen(req, timeout=6, context=_SSL_CTX) as resp:
                     payload = json.load(resp)
                 rows = ((payload.get("data") or {}).get(sym) or {}).get("day") or []
                 mp = {}
@@ -418,7 +464,7 @@ def fetch_qqqm_and_vxn() -> dict:
                     f"https://fund.eastmoney.com/pingzhongdata/{code}.js",
                     headers={"User-Agent": "Mozilla/5.0", "Referer": "https://fund.eastmoney.com/"},
                 )
-                with urlopen(req, timeout=8) as resp:
+                with urlopen(req, timeout=8, context=_SSL_CTX) as resp:
                     raw_text = resp.read().decode("utf-8", errors="ignore")
                 if "Data_netWorthTrend" in raw_text:
                     tmp = cache_dir / f"{code}.js.tmp"

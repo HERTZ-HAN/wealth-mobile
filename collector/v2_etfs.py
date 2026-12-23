@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPException
 import json
 from math import isfinite
+import ssl
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -14,6 +15,8 @@ SECIDS = {"513100": "1.513100", "159941": "0.159941", "159696": "0.159696", "513
 QUOTE_HOSTS = ("push2.eastmoney.com", "push2delay.eastmoney.com")
 NAV_URL = "https://api.fund.eastmoney.com/f10/lsjz"
 BEIJING = ZoneInfo("Asia/Shanghai")
+_SSL_CTX = ssl.create_default_context()
+_SSL_CTX.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0x80)
 FEED_ERRORS = (OSError, HTTPException, AttributeError, KeyError, ValueError, TypeError, OverflowError)
 
 
@@ -22,7 +25,7 @@ def fetch_json(url, params, referer):
         f"{url}?{urlencode(params)}",
         headers={"User-Agent": "Mozilla/5.0", "Referer": referer},
     )
-    with urlopen(request, timeout=6) as response:
+    with urlopen(request, timeout=8, context=_SSL_CTX) as response:
         return json.load(response)
 
 
@@ -68,7 +71,7 @@ def fetch_tencent_quotes(codes, now):
         headers={"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"},
     )
     try:
-        with urlopen(request, timeout=6) as response:
+        with urlopen(request, timeout=8, context=_SSL_CTX) as response:
             lines = response.read().decode("gb18030").splitlines()
     except FEED_ERRORS:
         return {}

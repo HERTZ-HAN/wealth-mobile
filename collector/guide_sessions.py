@@ -1,5 +1,6 @@
 """One regular-session calendar for the guide, entry system and SMH."""
 from datetime import date, datetime, time, timedelta
+import math
 from zoneinfo import ZoneInfo
 
 NY = ZoneInfo("America/New_York")
@@ -79,3 +80,34 @@ def closing_tick(stamp: datetime) -> bool:
     day = local.date()
     cutoff = datetime.combine(day, us_regular_close_time(day), NY)
     return _is_us_trading_day(day) and cutoff <= local <= cutoff + timedelta(seconds=1)
+
+
+def confirmed_close_from_meta(
+    meta: dict,
+    bars: dict,
+    *,
+    opens=None,
+    bar_days=None,
+    max_delay_seconds: int = 1,
+):
+    """Safely confirm a lagging daily close from Yahoo meta without accepting intraday/after-hours prints."""
+    if not isinstance(meta, dict):
+        return None
+    stamp = meta.get("regularMarketTime")
+    close_quote = meta.get("regularMarketPrice")
+    if type(stamp) not in (int, float) or not math.isfinite(stamp):
+        return None
+    if type(close_quote) not in (int, float) or not math.isfinite(close_quote) or close_quote <= 0:
+        return None
+    quote_at = datetime.fromtimestamp(stamp, NY)
+    quote_day = quote_at.date()
+    if not _is_us_trading_day(quote_day) or quote_day in bars:
+        return None
+    end_at = datetime.combine(quote_day, us_regular_close_time(quote_day), NY)
+    if not (end_at <= quote_at <= end_at + timedelta(seconds=max_delay_seconds)):
+        return None
+    if opens is not None and quote_day not in opens:
+        return None
+    if bar_days is not None and quote_day not in bar_days:
+        return None
+    return quote_day, float(close_quote)

@@ -8,6 +8,7 @@ import json
 import math
 import ssl
 from statistics import median
+import time as _time
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -97,11 +98,19 @@ def _parse_valuation(payload, today):
 
 def _get_payload(url):
     request = Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
-    with urlopen(request, timeout=8, context=_SSL_CTX) as response:
-        raw = response.read(MAX_RESPONSE_BYTES + 1)
-    if len(raw) > MAX_RESPONSE_BYTES:
-        raise ValueError("Valuation response exceeds the size limit")
-    return json.loads(raw)
+    last_err = None
+    for attempt in range(2):
+        if attempt > 0:
+            _time.sleep(0.6 * attempt)
+        try:
+            with urlopen(request, timeout=12, context=_SSL_CTX) as response:
+                raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise ValueError("Valuation response exceeds the size limit")
+            return json.loads(raw)
+        except (HTTPException, OSError) as err:
+            last_err = err
+    raise last_err
 
 
 def _fetch_history(code, as_of, trailing_pe):

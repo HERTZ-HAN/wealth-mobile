@@ -3,6 +3,7 @@
 import argparse
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
+import csv
 from datetime import date, datetime, time, timedelta, timezone
 import fcntl
 from http.client import HTTPException
@@ -13,6 +14,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import ssl
 import statistics
 import subprocess
 import sys
@@ -23,7 +25,9 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from guide_sessions import GRACE, expected_close, next_confirmation, us_regular_close_time, us_week_lock_day
+from guide_sessions import (
+    GRACE, confirmed_close_from_meta, expected_close, next_confirmation, us_regular_close_time, us_week_lock_day,
+)
 from v2_etfs import SECIDS, collect_etfs
 from v2_financing import DOWNSIDE_SHARE_LIMIT, downside_reading, v32_entry, weekly_plan
 from v2_margin import calendar_start, continuous_replay, margin_reading, rolling_excess, simulate_horizon, v32_replay, volatility20
@@ -34,6 +38,14 @@ from v32_macro import collect_fred, macro_lights
 from v32_premium import collect_premiums
 
 NY = ZoneInfo("America/New_York")
+BEIJING = ZoneInfo("Asia/Shanghai")
+_SSL_CTX = ssl.create_default_context()
+_SSL_CTX.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0x80)
+CBOE_VOL_CSV = {
+    "^VIX": "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv",
+    "^VIX3M": "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX3M_History.csv",
+    "^VVIX": "https://cdn.cboe.com/api/global/us_indices/daily_prices/VVIX_History.csv",
+}
 HOME = Path.home()
 DATA = HOME / "Library/Application Support/WealthGuideV2"
 SNAPSHOT = DATA / "snapshot.js"
@@ -56,26 +68,37 @@ BASE_TRADE_COST = .0005
 PREFIX = "window.wealthGuideV2 = "
 
 
+def _log_err(message: str):
+    stamp = datetime.now(BEIJING).strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[{stamp} BJT] {message}", file=sys.stderr)
+
+
 def fetch_chart(symbol):
     first_day_required = QQQ_INCEPTION if symbol == "QQQ" else date(2010, 1, 1)
     start = int(datetime.combine(first_day_required, time.min, timezone.utc).timestamp())
     end = int(datetime.now(timezone.utc).timestamp())
-    for window in (f"period1={start}&period2={end}", "range=20y", "range=15y"):
-        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
-            request = Request(
-                f"https://{host}/v8/finance/chart/{quote(symbol, safe='')}?{window}&interval=1d",
-                headers={"User-Agent": "Mozilla/5.0"},
-            )
-            try:
-                with urlopen(request, timeout=10) as response:
-                    result = json.load(response)["chart"]["result"][0]
-                meta = result["meta"]
-                first_day = datetime.fromtimestamp(result["timestamp"][0], NY).date()
-                if meta["symbol"] == symbol and meta["dataGranularity"] == "1d" and first_day <= HISTORY_START:
-                    if symbol != "QQQ" or first_day == QQQ_INCEPTION:
-                        return result
-            except (OSError, ValueError, KeyError, IndexError, TypeError, HTTPException):
-                continue
+    windows = (f"period1={start}&period2={end}", "range=max") if symbol == "QQQ" else (
+        f"period1={start}&period2={end}", "range=20y", "range=15y",
+    )
+    for attempt in range(2):
+        if attempt > 0:
+            time_module.sleep(0.8 * attempt)
+        for window in windows:
+            for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+                request = Request(
+                    f"https://{host}/v8/finance/chart/{quote(symbol, safe='')}?{window}&interval=1d",
+                    headers={"User-Agent": "Mozilla/5.0"},
+                )
+                try:
+                    with urlopen(request, timeout=15, context=_SSL_CTX) as response:
+                        result = json.load(response)["chart"]["result"][0]
+                    meta = result["meta"]
+                    first_day = datetime.fromtimestamp(result["timestamp"][0], NY).date()
+                    if meta["symbol"] == symbol and meta["dataGranularity"] == "1d" and first_day <= HISTORY_START:
+                        if symbol != "QQQ" or first_day == QQQ_INCEPTION:
+                            return result
+                except (OSError, ValueError, KeyError, IndexError, TypeError, HTTPException):
+                    continue
     raise ValueError(f"No daily chart for {symbol}")
 
 
@@ -329,14 +352,13 @@ def read_market(chart, threshold, historical_high, now, *, feeds=None, premiums=
     used_closing_quote = False
     if complete:
         if quote_day not in bars:
-            close_quote = meta.get("regularMarketPrice")
-            # The QQQ daily bar can lag behind Yahoo's timestamped regular closing quote.
-            if not (meta.get("symbol") == "QQQ" and end.date() == quote_day
-                    and end <= quote_at <= end + timedelta(seconds=1)
-                    and quote_day in opens and type(close_quote) in (int, float)
-                    and math.isfinite(close_quote) and close_quote > 0):
+            # Yahoo 日线 bar 的 close 常滞后（甚至持续至次日美股开盘前），使用基于 quote_day 的收盘时间戳安全确认常规收盘价
+            sym_name = str(meta.get("symbol") or "")
+            max_delay = 7200 if sym_name.startswith("^") else (1 if sym_name == "QQQ" else 5)
+            confirmed = confirmed_close_from_meta(meta, bars, opens=opens, max_delay_seconds=max_delay)
+            if confirmed is None or confirmed[0] != quote_day:
                 raise ValueError("Daily close is not available yet")
-            bars[quote_day] = close_quote
+            bars[quote_day] = confirmed[1]
             days.append(quote_day)
             used_closing_quote = True
         if quote_at < end_at:
@@ -514,22 +536,93 @@ def refresh_forward(snapshot, now, *, force=False):
         snapshot["forward_valuation_error"] = True
 
 
-def fetch_latest_close(symbol):
-    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
-        request = Request(
-            f"https://{host}/v8/finance/chart/{quote(symbol, safe='')}?range=1mo&interval=1d",
-            headers={"User-Agent": "Mozilla/5.0"},
-        )
-        try:
-            with urlopen(request, timeout=10) as response:
-                result = json.load(response)["chart"]["result"][0]
-            timestamps = result.get("timestamp") or []
-            closes = (result.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
-            for ts, val in zip(reversed(timestamps), reversed(closes)):
-                if type(val) in (int, float) and math.isfinite(val) and val > 0:
-                    return {"value": round(float(val), 2), "date": datetime.fromtimestamp(ts, NY).date().isoformat()}
-        except (OSError, ValueError, KeyError, IndexError, TypeError, HTTPException):
+def _fetch_cboe_vol_close(symbol, max_day=None):
+    """回退读取 CBOE 官方日频 CSV 收盘价（解决 Yahoo ^VIX/^VIX3M/^VVIX 漏根或滞后）。"""
+    url = CBOE_VOL_CSV.get(symbol)
+    if not url:
+        return None
+    request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urlopen(request, timeout=12, context=_SSL_CTX) as response:
+            lines = response.read(5_000_000).decode("utf-8-sig", errors="ignore").splitlines()
+    except (OSError, HTTPException, ValueError):
+        return None
+    if len(lines) < 2:
+        return None
+    header = [h.strip().upper() for h in next(csv.reader([lines[0]]))]
+    close_idx = header.index("CLOSE") if "CLOSE" in header else (len(header) - 1)
+    best_day = None
+    best_val = None
+    for row in csv.reader(lines[1:]):
+        if len(row) <= close_idx:
             continue
+        raw_d = row[0].strip()
+        try:
+            if "/" in raw_d:
+                mm, dd_s, yy = raw_d.split("/")
+                day = date(int(yy), int(mm), int(dd_s))
+            else:
+                day = date.fromisoformat(raw_d[:10])
+            val = float(row[close_idx].strip())
+        except (ValueError, TypeError):
+            continue
+        if not math.isfinite(val) or val <= 0:
+            continue
+        if max_day is not None and day > max_day:
+            continue
+        if best_day is None or day > best_day:
+            best_day = day
+            best_val = val
+    if best_day is None:
+        return None
+    return {"value": round(best_val, 2), "date": best_day.isoformat()}
+
+
+def fetch_latest_close(symbol, *, max_day=None):
+    yahoo_best = None
+    for attempt in range(2):
+        if attempt > 0:
+            time_module.sleep(0.5)
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            request = Request(
+                f"https://{host}/v8/finance/chart/{quote(symbol, safe='')}?range=1mo&interval=1d",
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            try:
+                with urlopen(request, timeout=12, context=_SSL_CTX) as response:
+                    result = json.load(response)["chart"]["result"][0]
+                meta = result.get("meta") or {}
+                timestamps = result.get("timestamp") or []
+                closes = (result.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
+                bars = {}
+                bar_days = set()
+                for ts, val in zip(timestamps, closes):
+                    day = datetime.fromtimestamp(ts, NY).date()
+                    bar_days.add(day)
+                    if max_day is not None and day > max_day:
+                        continue
+                    if type(val) in (int, float) and math.isfinite(val) and val > 0:
+                        bars[day] = float(val)
+                confirmed = confirmed_close_from_meta(
+                    meta, bars, bar_days=bar_days, max_delay_seconds=7200 if symbol.startswith("^") else 5,
+                )
+                if confirmed is not None and (max_day is None or confirmed[0] <= max_day):
+                    bars[confirmed[0]] = confirmed[1]
+                if bars:
+                    latest_day = max(bars)
+                    yahoo_best = {"value": round(bars[latest_day], 2), "date": latest_day.isoformat()}
+                    if max_day is None or latest_day == max_day:
+                        return yahoo_best
+                    break
+            except (OSError, ValueError, KeyError, IndexError, TypeError, HTTPException):
+                continue
+        if yahoo_best is not None:
+            break
+    cboe = _fetch_cboe_vol_close(symbol, max_day=max_day)
+    if cboe is not None and (yahoo_best is None or cboe["date"] > yahoo_best["date"]):
+        return cboe
+    if yahoo_best is not None:
+        return yahoo_best
     raise ValueError(f"No recent close for {symbol}")
 
 
@@ -538,10 +631,11 @@ def collect_vol_stress(previous, now, *, force=False):
     checked = (previous or {}).get("checked")
     if not force and checked and not (previous or {}).get("error") and now - datetime.fromisoformat(checked) < timedelta(hours=1):
         return previous
+    close_day = expected_close(now)
     series = dict((previous or {}).get("series") or {})
     errors = []
     with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = {key: pool.submit(fetch_latest_close, sym) for key, sym in VOL_STRESS_SYMBOLS}
+        futures = {key: pool.submit(fetch_latest_close, sym, max_day=close_day) for key, sym in VOL_STRESS_SYMBOLS}
         for key, fut in futures.items():
             try:
                 series[key] = fut.result()
