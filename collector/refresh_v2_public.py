@@ -1,24 +1,20 @@
 """Refresh public market readings and the local V3.2 financing snapshot."""
 
-import argparse
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import csv
 from datetime import date, datetime, time, timedelta, timezone
 import fcntl
 from http.client import HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import os
 from pathlib import Path
-import plistlib
-import shutil
 import ssl
 import statistics
 import subprocess
 import sys
-import threading
 import tempfile
 import time as time_module
 from urllib.parse import quote
@@ -26,10 +22,12 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from guide_sessions import (
-    GRACE, confirmed_close_from_meta, expected_close, next_confirmation, us_regular_close_time, us_week_lock_day,
+    GRACE, closing_tick, confirmed_close_from_meta, expected_close, next_confirmation, us_regular_close_time,
+    us_week_lock_day,
 )
 from v2_etfs import SECIDS, collect_etfs
 from v2_financing import DOWNSIDE_SHARE_LIMIT, downside_reading, v32_entry, weekly_plan
+import v2_lei_radar as lei
 from v2_margin import calendar_start, continuous_replay, margin_reading, rolling_excess, simulate_horizon, v32_replay, volatility20
 from v2_semi import collect_semiconductor
 from v2_qqqm import collect_qqqm_system
@@ -46,16 +44,13 @@ CBOE_VOL_CSV = {
     "^VIX3M": "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX3M_History.csv",
     "^VVIX": "https://cdn.cboe.com/api/global/us_indices/daily_prices/VVIX_History.csv",
 }
-HOME = Path.home()
-DATA = HOME / "Library/Application Support/WealthGuideV2"
-SNAPSHOT = DATA / "snapshot.js"
-LABEL = "local.wealth-guide-v2"
+DATA = Path(__file__).resolve().parent / ".cache"
+SNAPSHOT = DATA / "snapshot-public.js"
 HISTORY_START = date(2012, 1, 1)
 QQQ_WARMUP_START = date(2009, 1, 1)
 QQQ_FULL_START = date(2010, 9, 9)
 QQQ_INCEPTION = date(1999, 3, 10)
 ARCHIVED_INDEX = Path(__file__).with_name("ndx_full.json")
-RESEARCH_INDEX = Path(__file__).resolve().parent.parent / "两融策略研究/data/market/ndx_full.json"
 HISTORY_SESSIONS = 780
 WARMUP_SESSIONS = 201
 HORIZON_MONTHS = {"3m": 3, "1y": 12, "3y": 36, "5y": 60, "10y": 120}
@@ -189,15 +184,17 @@ def dividend_factors(chart, days, bars):
 
 def market_history(days, prices, peak):
     history = []
+    compression = lei.compression_series(prices)
     for index, price in enumerate(prices):
         peak = max(peak, price)
         if index >= WARMUP_SESSIONS - 1:
-            history.append(dict(v2(prices[index - 199:index + 1], 0.30, peak), date=days[index].isoformat()))
+            history.append(dict(v2(prices[index - 199:index + 1], 0.30, peak),
+                                date=days[index].isoformat(), compression=compression[index]))
     return history
 
 
 def index_proxy_archive():
-    archive = ARCHIVED_INDEX if ARCHIVED_INDEX.is_file() else RESEARCH_INDEX
+    archive = ARCHIVED_INDEX
     try:
         result = json.loads(archive.read_text())["chart"]["result"][0]
         quotes = result["indicators"]["quote"][0]
@@ -236,23 +233,37 @@ def v32_weekly_plan(signal, feeds, premiums, now):
                            previous=None, median=None, count=0)
         usable = premium if premium.get("state") == "ready" else {}
         etfs[code] = {**opening(usable), "premium": premium}
-    return {"version": "V3.2", "date": signal["date"], "keep": signal["keep"], "start": signal["start"],
+    plan = {"version": "V3.2", "date": signal["date"], "keep": signal["keep"], "start": signal["start"],
             "macro": macro, "usd": opening(), "etfs": etfs}
+    if lei.valid_compression(signal.get("compression")):
+        plan.update(trend_sizing_mode="dim_two_tier", compression=signal["compression"],
+                    shadow_c_safe70=plan["usd"].get("shadow_c_safe70"))
+    return plan
 
 
 def historical_opening_plans(signals, feeds):
     return {day: v32_entry(signal, macro_lights(day, feeds)["state"]) for day, signal in signals.items()}
 
 
-def long_qqq_replays(chart, qqq_days, bars, opens, lows, today, *, include_cost_scenarios=False, feeds=None):
+def long_qqq_replays(chart, qqq_days, bars, opens, lows, today, *, include_cost_scenarios=False, feeds=None,
+                     signal_capture=None):
     if not qqq_days or qqq_days[0] != QQQ_INCEPTION or len(qqq_days) < WARMUP_SESSIONS:
         return {}
     qqq_factors = dividend_factors(chart, qqq_days, bars)
     first = WARMUP_SESSIONS - 1
+    index = index_proxy_archive()
+    early_days = sorted(day for day in index if day < QQQ_INCEPTION)
+    has_extended = len(early_days) >= WARMUP_SESSIONS and QQQ_INCEPTION in index
 
-    def replay(days, prices, open_prices, low_prices, factors):
+    def replay(days, prices, open_prices, low_prices, factors, *, capture_as=None):
         history = market_history(days, prices, 0.0)
         rows = weekly_samples(history, today, days[first - 1])
+        if signal_capture is not None and capture_as is not None:
+            signal_capture[capture_as] = {
+                row["date"]: dict(vol20=row["volatility"], dev200=row["deviation"], dd=row["drawdown"],
+                                  repair=bool(row["repair"]), comp=(row.get("compression") or {}).get("state"))
+                for row in rows
+            }
         signals = {date.fromisoformat(row["date"]): row for row in rows}
         inputs = (days, prices, open_prices, low_prices, signals, first)
         terms = dict(trade_cost=BASE_TRADE_COST, loan_fraction=.50, adjustment_factors=factors)
@@ -276,12 +287,10 @@ def long_qqq_replays(chart, qqq_days, bars, opens, lows, today, *, include_cost_
     closes = [bars[day] for day in qqq_days]
     basis = "dividend_adjusted" if qqq_factors else "price_only"
     result = {"full_replay": {
-        **replay(qqq_days, closes, opens, lows, qqq_factors),
+        **replay(qqq_days, closes, opens, lows, qqq_factors, capture_as=None if has_extended else "full"),
         "price_basis": basis, "source_start": qqq_days[0].isoformat(),
     }}
-    index = index_proxy_archive()
-    early_days = sorted(day for day in index if day < QQQ_INCEPTION)
-    if len(early_days) < WARMUP_SESSIONS or QQQ_INCEPTION not in index:
+    if not has_extended:
         return result
     scale = closes[0] / index[QQQ_INCEPTION][0]
     proxy_factors = ({**dict.fromkeys(early_days, qqq_factors[QQQ_INCEPTION]), **qqq_factors}
@@ -295,7 +304,7 @@ def long_qqq_replays(chart, qqq_days, bars, opens, lows, today, *, include_cost_
             proxy_lows[day] = low * scale
     result["extended_replay"] = {
         **replay(early_days + qqq_days, [index[day][0] * scale for day in early_days] + closes,
-                 {**proxy_opens, **opens}, {**proxy_lows, **lows}, proxy_factors),
+                 {**proxy_opens, **opens}, {**proxy_lows, **lows}, proxy_factors, capture_as="extended"),
         "price_basis": basis, "qqq_from": QQQ_INCEPTION.isoformat(),
     }
     return result
@@ -326,7 +335,61 @@ def daily_bars(chart):
     return bars, opens, lows
 
 
-def read_market(chart, threshold, historical_high, now, *, feeds=None, premiums=None):
+def update_margin_diagnostics(margin):
+    """Use the longest available ledger for both rolling and fallback counts."""
+    for source in ("extended_replay", "full_replay"):
+        replay = margin.get(source)
+        if not replay or not replay.get("series"):
+            continue
+        if "legacy_fallback_opens" in replay:
+            margin["legacy_fallback_opens"] = replay["legacy_fallback_opens"]
+        series = replay["series"]
+        try:
+            margin.setdefault("diagnostics", {})["rolling_excess"] = {
+                "source": source, "sample_start": series[0][0], "rows": rolling_excess(series),
+            }
+        except (ValueError, ZeroDivisionError, TypeError) as error:
+            print(f"V3.2 rolling_excess computation failed: {error}", file=sys.stderr)
+        break
+
+
+def _extract_completed_ohlcv(chart, completed_days, closes_by_day):
+    """Copy only sessions already confirmed by read_market, including any missing quote fields."""
+    try:
+        stamps = chart["timestamp"]
+        quote = chart["indicators"]["quote"][0]
+        meta = chart.get("meta", {})
+        if not completed_days or meta.get("dataGranularity", "1d") != "1d" or len(quote["close"]) != len(stamps):
+            return []
+        fields = ("open", "high", "low", "volume")
+        columns = {key: quote[key] for key in fields if len(quote.get(key) or ()) == len(stamps)}
+        rows = {day: dict(date=day.isoformat(), close=closes_by_day[day], open=None, high=None, low=None, volume=None)
+                for day in completed_days[-452:]}
+        pending = set(rows)
+        for i in reversed(range(len(stamps))):
+            day = datetime.fromtimestamp(stamps[i], NY).date()
+            if day not in pending:
+                continue
+            bar = rows[day]
+            bar.update((key, values[i]) for key, values in columns.items())
+            # Only a confirmed closing tick can supply a missing bar's regular-session totals.
+            if (quote["close"][i] is None and not lei.valid_ohlcv(bar)
+                    and meta.get("regularMarketPrice") == bar["close"]):
+                quote_at = datetime.fromtimestamp(meta["regularMarketTime"], NY)
+                if quote_at.date() == day and closing_tick(quote_at):
+                    bar.update(open=meta.get("regularMarketOpen"), high=meta.get("regularMarketDayHigh"),
+                               low=meta.get("regularMarketDayLow"), volume=meta.get("regularMarketVolume"))
+            if not lei.valid_ohlcv(bar):
+                bar.update(open=None, high=None, low=None, volume=None)
+            pending.remove(day)
+            if not pending:
+                break
+        return list(rows.values())
+    except Exception:
+        return []
+
+
+def read_market(chart, threshold, historical_high, now, *, feeds=None, premiums=None, radar_input=None):
     meta = chart["meta"]
     local_now = now.astimezone(NY)
     today = local_now.date()
@@ -392,6 +455,17 @@ def read_market(chart, threshold, historical_high, now, *, feeds=None, premiums=
                 and local_now - quote_at <= timedelta(minutes=30) and math.isfinite(price) and price > 0):
             raise ValueError("No recent regular-session quote")
         live = dict(v2(prices[-199:] + [price], threshold, peak), at=quote_at.isoformat())
+    if symbol == "QQQ":
+        # 从原生日线开头递推，避免每个 200 日窗口重置指数均线。盘中价只能影响末尾预览。
+        qqq_days = [day for day in days if QQQ_INCEPTION <= day and (day < quote_day or complete)]
+        closes = [bars[day] for day in qqq_days]
+        rows = all_history + ([live] if live else [])
+        compression = lei.compression_series(closes + ([price] if live else []))
+        for row, comp in zip(rows, compression[-len(rows):], strict=True):
+            row["compression"] = comp
+        if radar_input is not None:
+            radar_input.update(dates=qqq_days, closes=closes, peak=peak)
+            radar_input["bars"] = _extract_completed_ohlcv(chart, qqq_days, bars)
     signals = weekly_samples(all_history, today, completed_days[first - 1])
     weekly_start = calendar_start(completed_days[-1], 120).isoformat()
     weekly = [row for row in signals if row["date"] >= weekly_start]
@@ -418,42 +492,26 @@ def read_market(chart, threshold, historical_high, now, *, feeds=None, premiums=
         if alert and plan:
             plan["daily_close_alert"] = alert
         reading["financing_plan"] = plan
-        qqq_days = [day for day in days if QQQ_INCEPTION <= day and (day < quote_day or complete)]
-        long_replays = long_qqq_replays(chart, qqq_days, bars, opens, lows, today, include_cost_scenarios=True, feeds=feeds)
+        replay_options = dict(include_cost_scenarios=True, feeds=feeds)
+        if radar_input is not None:
+            replay_options["signal_capture"] = radar_input.setdefault("replay_signals", {})
+        long_replays = long_qqq_replays(chart, qqq_days, bars, opens, lows, today, **replay_options)
         full_start = QQQ_FULL_START if not long_replays and completed_days[first] < QQQ_FULL_START else None
         reading["margin"] = margin_reading(
             completed_days, prices, opens, lows, signals, horizons=HORIZON_MONTHS,
             adjustment_factors=dividend_factors(chart, completed_days, bars), full_start=full_start, **v32_options,
         )
         reading["margin"].update(long_replays)
-        try:
-            rolling_source = None
-            for src_name, candidate_replay in (
-                ("extended_replay", long_replays.get("extended_replay")),
-                ("full_replay", long_replays.get("full_replay")),
-                ("full_replay", reading["margin"].get("full_replay")),
-            ):
-                if isinstance(candidate_replay, dict) and candidate_replay.get("series"):
-                    rolling_source = (src_name, candidate_replay["series"])
-                    break
-            if rolling_source is not None:
-                src_name, series = rolling_source
-                reading["margin"].setdefault("diagnostics", {})["rolling_excess"] = {
-                    "source": src_name,
-                    "sample_start": series[0][0],
-                    "rows": rolling_excess(series),
-                }
-        except (ValueError, ZeroDivisionError, TypeError) as error:
-            print(f"V3.2 rolling_excess computation failed: {error}", file=sys.stderr)
+        update_margin_diagnostics(reading["margin"])
     return reading
 
 
-def collect(feeds, premiums):
+def collect(feeds, premiums, *, radar_input=None):
     with ThreadPoolExecutor(max_workers=2) as pool:
         charts = list(pool.map(fetch_chart, (market[0] for market in MARKETS)))
     now = datetime.now(timezone.utc)
     readings = {
-        symbol: read_market(chart, threshold, high, now, feeds=feeds, premiums=premiums)
+        symbol: read_market(chart, threshold, high, now, feeds=feeds, premiums=premiums, radar_input=radar_input)
         for (symbol, threshold, high), chart in zip(MARKETS, charts, strict=True)
     }
     dates = {entry["close"]["date"] for entry in readings.values()}
@@ -663,14 +721,6 @@ def find_analogs_script():
     local = Path(__file__).resolve().with_name("build_analogs.py")
     if local.is_file():
         return local
-    marker = DATA / "analogs_project_dir.txt"
-    if marker.is_file():
-        try:
-            candidate = Path(marker.read_text(encoding="utf-8").strip()) / "build_analogs.py"
-            if candidate.is_file():
-                return candidate
-        except OSError:
-            pass
     return None
 
 
@@ -704,6 +754,27 @@ def refresh_analogs_if_due(snapshot, now, *, force=False):
         print(f"V2 analogs refresh failed: {error}", file=sys.stderr)
 
 
+@contextmanager
+def observe_qqqm_chart():
+    """仅在刷新期间旁读原生日线响应，不修改原采集器行为。"""
+    import v2_qqqm
+
+    captured = {}
+    fetch = v2_qqqm._fetch_yahoo_json
+
+    def observe(url, *args, **kwargs):
+        result = fetch(url, *args, **kwargs)
+        if "/chart/QQQM?" in url and "interval=1d" in url:
+            captured["daily"] = result
+        return result
+
+    v2_qqqm._fetch_yahoo_json = observe
+    try:
+        yield captured
+    finally:
+        v2_qqqm._fetch_yahoo_json = fetch
+
+
 def refresh_locked(*, force=False):
     snapshot = {}
     if SNAPSHOT.exists():
@@ -734,8 +805,9 @@ def refresh_locked(*, force=False):
             fred_feeds = {}
     snapshot["premiums"] = premium_readings
     deadline = None
+    radar_input = {}
     try:
-        readings = collect(fred_feeds, premium_readings)
+        readings = collect(fred_feeds, premium_readings, radar_input=radar_input)
         deadline = next_confirmation(date.fromisoformat(readings["QQQ"]["close"]["date"]))
         snapshot.update(readings=readings, updated=datetime.now(timezone.utc).isoformat(),
                         valid_until=deadline.isoformat())
@@ -767,23 +839,35 @@ def refresh_locked(*, force=False):
     except (HTTPException, OSError, ValueError) as error:
         snapshot["semiconductor"] = dict(snapshot.get("semiconductor") or {}, error=True)
         print(f"V2 semiconductor refresh failed: {error}", file=sys.stderr)
+    captured = {}
     try:
         if snapshot.get("error"):
             raise ValueError("Core readings unavailable")
-        snapshot["qqqm_system"] = collect_qqqm_system(
-            snapshot.get("qqqm_system"), snapshot, fred_feeds, now, cache_dir=DATA / "fred"
-        )
+        with observe_qqqm_chart() as _captured:
+            captured = _captured
+            snapshot["qqqm_system"] = collect_qqqm_system(
+                snapshot.get("qqqm_system"), snapshot, fred_feeds, now, cache_dir=DATA / "fred"
+            )
     except (HTTPException, OSError, ValueError, KeyError, TypeError, IndexError, OverflowError) as error:
         print(f"V2 qqqm_system refresh failed: {error}", file=sys.stderr)
         if isinstance(snapshot.get("qqqm_system"), dict):
             import v2_qqqm as _v2q
             cur_macro = ((snapshot.get("readings") or {}).get("QQQ") or {}).get("financing_plan", {}).get("macro") or {}
             snapshot["qqqm_system"] = _v2q.mark_qqqm_system_stale(
-                snapshot["qqqm_system"], now, str(error),
+                snapshot["qqqm_system"], now, type(error).__name__,
                 macro_state=cur_macro.get("state"),
                 macro_stale=cur_macro.get("state") not in ("green", "red"),
             )
     if not snapshot.get("error"):
+        try:
+            # 公开版缓存严格写入 collector/.cache/lei_macro，绝不落盘至 public/data/
+            node = lei.build_lei_snapshot(readings["QQQ"], radar_input, captured.get("daily", {}),
+                                          DATA / "lei_macro", now, force=force)
+            json.dumps(node, allow_nan=False)
+            snapshot["lei_radar"] = node
+        except Exception as error:
+            print(f"V2 lei_radar refresh failed: {error}", file=sys.stderr)
+            snapshot.pop("lei_radar", None)
         refresh_analogs_if_due(snapshot, now, force=force)
     if not snapshot.get("error") and deadline is not None and datetime.now(timezone.utc) >= deadline:
         snapshot["error"] = True
@@ -809,256 +893,3 @@ def publish_snapshot(snapshot):
     finally:
         if tmp is not None:
             tmp.unlink(missing_ok=True)
-
-
-REFRESH_SERVER_HOST = "localhost"
-REFRESH_SERVER_PORT = 18766
-
-
-def allowed_trigger_origin(origin):
-    if not origin:
-        return "*"
-    if origin == "null":
-        return "null"
-    for prefix in ("http://localhost", "https://localhost"):
-        if origin == prefix or origin.startswith(prefix + ":"):
-            return origin
-    return None
-
-
-class RefreshTriggerState:
-    def __init__(self, runner=None):
-        self._lock = threading.Lock()
-        self._runner = runner or (lambda: refresh(force=True))
-        self.running = False
-        self.last_started = None
-        self.last_finished = None
-        self.last_ok = None
-        self.last_error = None
-        self.last_duration_sec = None
-
-    def status(self):
-        return {
-            "ok": True,
-            "service": "wealth-guide-v2-refresh",
-            "host": REFRESH_SERVER_HOST,
-            "port": REFRESH_SERVER_PORT,
-            "running": self.running,
-            "last_started": self.last_started,
-            "last_finished": self.last_finished,
-            "last_ok": self.last_ok,
-            "last_error": self.last_error,
-            "last_duration_sec": self.last_duration_sec,
-        }
-
-    def trigger(self):
-        with self._lock:
-            if self.running:
-                return 202, {**self.status(), "status": "running"}
-            self.running = True
-            self.last_started = datetime.now(timezone.utc).isoformat()
-            started = time_module.monotonic()
-        error_text = None
-        try:
-            if self._runner() is False:
-                error_text = "Partial refresh. Check data dates and status."
-        except Exception as error:  # noqa: BLE001
-            error_text = str(error)
-        finally:
-            duration = round(time_module.monotonic() - started, 2)
-            finished = datetime.now(timezone.utc).isoformat()
-            with self._lock:
-                self.running = False
-                self.last_finished = finished
-                self.last_duration_sec = duration
-                self.last_ok = error_text is None
-                self.last_error = error_text
-        payload = {**self.status(), "status": "done" if error_text is None else "error"}
-        if SNAPSHOT.exists():
-            try:
-                snap = json.loads(SNAPSHOT.read_text().removeprefix(PREFIX).strip().removesuffix(";"))
-                payload["updated"] = snap.get("updated")
-                payload["snapshot_error"] = bool(snap.get("error"))
-            except (OSError, ValueError):
-                pass
-        if error_text is not None:
-            payload["ok"] = False
-            payload["error"] = error_text
-            return 500, payload
-        return 200, payload
-
-
-def update_alert_config(updates):
-    DATA.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (DATA / "refresh.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        cfg = v2_semi_alerts.save_alert_config(DATA, updates)
-        if SNAPSHOT.is_file():
-            raw = SNAPSHOT.read_text(encoding="utf-8")
-            if raw.startswith(PREFIX):
-                snap = json.loads(raw.removeprefix(PREFIX).strip().removesuffix(";"))
-                if isinstance(snap.get("semiconductor"), dict):
-                    snap["semiconductor"]["alerts"] = v2_semi_alerts.process_semi_alerts(
-                        snap["semiconductor"], DATA, datetime.now(timezone.utc), notify=False,
-                    )
-                    publish_snapshot(snap)
-        return cfg
-
-
-def create_refresh_server(host=REFRESH_SERVER_HOST, port=REFRESH_SERVER_PORT, state=None):
-    trigger_state = state or RefreshTriggerState()
-
-    class Handler(BaseHTTPRequestHandler):
-        def _send_cors(self):
-            allowed = allowed_trigger_origin(self.headers.get("Origin"))
-            if allowed is not None:
-                self.send_header("Access-Control-Allow-Origin", allowed)
-                self.send_header("Vary", "Origin")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
-            self.send_header("Cache-Control", "no-store")
-
-        def _send_json(self, code, payload):
-            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(code)
-            self._send_cors()
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def do_OPTIONS(self):  # noqa: N802
-            if allowed_trigger_origin(self.headers.get("Origin")) is None:
-                self._send_json(403, {"ok": False, "error": "Origin not allowed"})
-                return
-            self.send_response(204)
-            self._send_cors()
-            self.end_headers()
-
-        def do_GET(self):  # noqa: N802
-            path = self.path.split("?", 1)[0]
-            if path in ("/health", "/status"):
-                self._send_json(200, trigger_state.status())
-                return
-            if path == "/semi-alerts":
-                cfg = v2_semi_alerts.load_alert_config(DATA)
-                st = v2_semi_alerts.load_alert_state(DATA)
-                self._send_json(200, {"ok": True, "config": cfg, "recent_history": st.get("history", [])[:8]})
-                return
-            self._send_json(404, {"ok": False, "error": "Not found"})
-
-        def do_POST(self):  # noqa: N802
-            if allowed_trigger_origin(self.headers.get("Origin")) is None:
-                self._send_json(403, {"ok": False, "error": "Origin not allowed"})
-                return
-            path = self.path.split("?", 1)[0]
-            if path == "/refresh":
-                code, payload = trigger_state.trigger()
-                self._send_json(code, payload)
-                return
-            if path == "/semi-alerts/config":
-                try:
-                    length = int(self.headers.get("Content-Length") or "0")
-                    body = self.rfile.read(min(length, 16384)) if length > 0 else b"{}"
-                    updates = json.loads(body.decode("utf-8"))
-                    try:
-                        cfg = update_alert_config(updates if isinstance(updates, dict) else {})
-                    except BlockingIOError:
-                        self._send_json(409, {"ok": False, "error": "Refresh running, retry later"})
-                        return
-                    self._send_json(200, {"ok": True, "config": cfg})
-                except (OSError, ValueError) as exc:
-                    self._send_json(400, {"ok": False, "error": str(exc)})
-                return
-            if path == "/semi-alerts/test":
-                cfg = v2_semi_alerts.load_alert_config(DATA)
-                ok = v2_semi_alerts.send_macos_notification(
-                    "半导体信号灯 · 自动提醒已就绪",
-                    f"监控成本 ${cfg['avg_cost']:.0f} · 距卖点 ≤{cfg['approach_pct']:.0f}% 提前提醒挂单",
-                    "后台每小时自动巡检买点 5 项门槛、卖点临近、思科风险红线与周六 09:00 60 秒周报。",
-                    sound=cfg.get("sound", True),
-                )
-                self._send_json(200 if ok else 500, {"ok": ok, "delivered": ok, "config": cfg})
-                return
-            self._send_json(404, {"ok": False, "error": "Not found"})
-
-        def log_message(self, format, *args):  # noqa: A002
-            return
-
-    return ThreadingHTTPServer((host, port), Handler)
-
-
-def serve_refresh_trigger(host=REFRESH_SERVER_HOST, port=REFRESH_SERVER_PORT):
-    server = create_refresh_server(host=host, port=port)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-
-
-def install():
-    DATA.mkdir(parents=True, exist_ok=True, mode=0o700)
-    runtime = DATA / "refresh_v2.py"
-    source = Path(__file__).resolve()
-    shutil.rmtree(DATA / "__pycache__", ignore_errors=True)
-    for module in ("guide_sessions.py", "v2_valuation.py", "v2_margin.py", "v2_candidate.py", "v2_financing.py", "v2_etfs.py",
-                   "v2_semi.py", "v2_semi_alerts.py", "v2_qqqm.py", "v32_macro.py", "v32_premium.py"):
-        shutil.copy2(source.with_name(module), DATA / module)
-    shutil.copy2(source, runtime)
-    (DATA / "analogs_project_dir.txt").write_text(str(source.parent), encoding="utf-8")
-    shutil.copy2(source.with_name("semi_26y_base.json"), DATA / "semi_26y_base.json")
-    if RESEARCH_INDEX.is_file():
-        shutil.copy2(RESEARCH_INDEX, DATA / ARCHIVED_INDEX.name)
-
-    domain = f"gui/{HOME.stat().st_uid}"
-
-    def _reload_agent(agent_label, agent_plist, agent_cfg):
-        subprocess.run(["launchctl", "bootout", f"{domain}/{agent_label}"], capture_output=True)
-        agent_plist.write_bytes(plistlib.dumps(agent_cfg))
-        for attempt in range(6):
-            res = subprocess.run(["launchctl", "bootstrap", domain, str(agent_plist)], capture_output=True, text=True)
-            if res.returncode == 0:
-                return
-            time_module.sleep(0.4 * (attempt + 1))
-        subprocess.run(["launchctl", "bootstrap", domain, str(agent_plist)], check=True)
-
-    plist = HOME / "Library/LaunchAgents" / f"{LABEL}.plist"
-    plist.parent.mkdir(exist_ok=True)
-    config = {
-        "Label": LABEL, "ProgramArguments": [sys.executable, str(runtime)],
-        "RunAtLoad": True, "StartInterval": 3600,
-        "StartCalendarInterval": [{"Weekday": day, "Hour": 10, "Minute": 30} for day in range(1, 6)],
-        "StandardErrorPath": str(DATA / "refresh.log"),
-    }
-    _reload_agent(LABEL, plist, config)
-
-    server_label = f"{LABEL}-server"
-    server_plist = HOME / "Library/LaunchAgents" / f"{server_label}.plist"
-    server_config = {
-        "Label": server_label,
-        "ProgramArguments": [sys.executable, str(runtime), "--serve"],
-        "RunAtLoad": True,
-        "KeepAlive": True,
-        "StandardErrorPath": str(DATA / "refresh-server.log"),
-    }
-    _reload_agent(server_label, server_plist, server_config)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--install", action="store_true", help="Install and run the hourly macOS LaunchAgent")
-    parser.add_argument("--analogs", action="store_true", help="Force-refresh historical analogs & drawdown-recovery data")
-    parser.add_argument("--force", action="store_true", help="Force-refresh every module bypassing cooldown caches")
-    parser.add_argument("--serve", action="store_true", help="Run localhost-only manual refresh trigger server")
-    parser.add_argument("--port", type=int, default=18766, help="Port for --serve (default: 18766)")
-    args = parser.parse_args()
-    if args.install:
-        install()
-    elif args.analogs:
-        refresh_analogs_if_due({}, datetime.now(timezone.utc), force=True)
-    elif args.serve:
-        serve_refresh_trigger(port=args.port)
-    elif refresh(force=args.force) is False:
-        sys.exit("Partial guide refresh. Check data dates and status.")

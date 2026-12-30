@@ -2,12 +2,17 @@ name: 自动采集公开行情并发布手机版 PWA
 
 on:
   schedule:
-    # UTC 时间：美股常规收盘确认后 + 北京时间工作日 10:35 / 15:15 场内 ETF 补查
-    - cron: "35 21 * * 1-5"   # 北京时间次日 05:35（夏令时收盘后）
-    - cron: "35 22 * * 1-5"   # 北京时间次日 06:35（冬令时收盘后）
-    - cron: "35 2 * * 1-5"    # 北京时间工作日 10:35（A 股开盘一小时 ETF 溢价核验）
-    - cron: "15 7 * * 1-5"    # 北京时间工作日 15:15（A 股收盘后场内溢价核验）
-    - cron: "5 1 * * 6"       # 北京时间周六 09:05（周检锁定兜底复核）
+    # UTC. The last US close check also covers late provider revisions.
+    - cron: "35 21 * * 1-5"
+    - cron: "35 22 * * 1-5"
+    - cron: "15 23 * * 1-5"
+    - cron: "45 1 * * 1-5"
+    - cron: "35 2 * * 1-5"
+    - cron: "35 5 * * 1-5"
+    - cron: "15 7 * * 1-5"
+    - cron: "30 14 * * 1-5"
+    - cron: "30 17 * * 1-5"
+    - cron: "5 1 * * 6"
   push:
     branches: ["main"]
   workflow_dispatch:
@@ -29,6 +34,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      publish_pages: ${{ steps.recover.outputs.publish_pages }}
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
@@ -42,50 +49,72 @@ jobs:
         with:
           node-version: "22"
 
-      - name: 缓存公开历史与 FRED 序列（避免冷启动丢失上次有效观测）
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      - name: 恢复公开历史与大文件快照
         uses: actions/cache@v4
         with:
-          path: collector/.cache
-          key: wealth-collector-cache-${{ runner.os }}-${{ github.run_id }}
+          path: |
+            collector/.cache
+            public/data/desktop-snapshot.js
+            public/data/lei-snapshot.json
+            public/data/manifest.json
+          key: wealth-public-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            wealth-collector-cache-${{ runner.os }}-
+            wealth-public-v1-${{ runner.os }}-
 
       - name: 采集最新公开市场快照（仅定时或手动触发）
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
+          FORCE_REFRESH: ${{ github.event.inputs.force_refresh }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: |
-          if [ "${{ github.event.inputs.force_refresh }}" = "true" ]; then
+          if [ "$FORCE_REFRESH" = "true" ]; then
             python3 collector/refresh_public.py --force
           else
             python3 collector/refresh_public.py
           fi
 
-      - name: 铁血隐私零泄露门禁审计（失败立即阻断发布）
-        run: node tools/audit_privacy.mjs
+      - name: 补齐 Pages 公开快照并按实际文件重建清单
+        id: recover
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            python3 collector/hydrate_public.py --push >> "$GITHUB_OUTPUT"
+          else
+            python3 collector/hydrate_public.py >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 验证隐私、手机分包、网关和离线采集
+        run: |
+          node tools/audit_privacy.mjs
+          node tools/test_vault_and_app.mjs
+          node tools/test_worker.mjs
+          node tools/test_freshness.mjs
+          python3 -m py_compile collector/*.py collector/desktop/*.py collector/lei/*.py
+          python3 -m unittest discover -s tools -p 'test_collector*.py' -v
 
       - name: 提交更新后的公开快照
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'push' && steps.recover.outputs.publish_pages == 'true'
         run: |
           git config user.name "wealth-mobile-bot"
           git config user.email "actions@users.noreply.github.com"
-          git add public/data/snapshot-public.js public/data/snapshot-core.js public/data/snapshot-replay.js public/data/analogs-public.js
+          git add public/data/snapshot-public.js public/data/snapshot-core.js public/data/snapshot-replay.js public/data/analogs-public.js public/data/manifest.json
           if ! git diff --cached --quiet; then
             git commit -m "chore: 自动更新公开行情快照 $(date -u +'%Y-%m-%d %H:%M UTC') [skip ci]"
             git push
           fi
 
       - name: 配置 GitHub Pages
+        if: steps.recover.outputs.publish_pages == 'true'
         uses: actions/configure-pages@v5
 
       - name: 上传手机版 PWA 静态产物
+        if: steps.recover.outputs.publish_pages == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: "./public"
 
   deploy:
     needs: build
+    if: needs.build.outputs.publish_pages == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

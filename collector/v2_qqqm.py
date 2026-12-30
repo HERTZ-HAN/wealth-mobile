@@ -1,12 +1,14 @@
-"""QQQM & 人民币场内纳指 ETF 双通道极简建仓系统 V3.3（后端采集、单一真相源状态机与动态实证引擎）。
+"""QQQM & 人民币场内纳指 ETF 双通道极简建仓系统 V3.4 方案 A2（后端采集、单一真相源状态机与动态实证引擎）。
 
-V3.3 纯净零缺陷版核心规则（双灯 + 200日年线纯时间纪律，Fail-Closed 故障即停）：
-1. 唯一真相源双态纯时间纪律（彻底移除 -10% 闪崩提前买与 Sell Put 期权联动）：
+V3.4 方案 A2 核心规则（双灯 + 200日年线纯时间纪律 + 极端恐慌双倍吃笔，Fail-Closed 故障即停）：
+1. 唯一真相源建仓节奏状态机：
    - ⏸ 数据暂停（data_paused）：宏观双灯过期/缺失或核心行情/信用数据缺失时强制暂停建议（严禁静默当绿灯）。
-   - 🟣 防守慢接（defense_24w）：宏观双灯亮红 OR 绝对信用冻结 OR 极端估值泡沫 OR 跌破 MA200 下方 2%
-     → 7 笔 · 精确 24 周（半年）按月慢买（首笔 16% + 后续 6 笔各 14%，每 20 交易日 1 笔）。
-   - 🟢 绿灯顺风（normal_6w）：数据正常、双灯绿灯、无泡沫且站在 MA200 上方（偏离 > -2%）
-     → 4 笔 · 精确 6 周双周买完（每 10 交易日买 25%）。
+   - 🟣 防守慢接（defense_36w）：宏观双灯亮红 OR 绝对信用冻结 OR 极端估值泡沫 OR 跌破 MA200 下方 2%
+     → 10 笔 · 精确 36 周按月慢买（首笔 10% + 后续 9 笔各 10%，每 20 交易日 1 笔）。
+   - 🟢 绿灯顺风（normal_3w）：数据正常、双灯绿灯、无泡沫且站在 MA200 上方（偏离 > -2%）
+     → 4 笔 · 精确 3 周每周买完（每 5 交易日买 25%，压缩空仓等待成本）。
+   - 🔥 极端恐慌双倍吃笔门禁（panic_accel，Fail-Closed）：仅防守慢接期且同时满足新鲜 VIX ≥ 35 且 2 年回撤 ≤ −15% 时激活，
+     已入场账本距上笔成交满 10 个交易日冷却后可提前执行一笔双倍份额买入。
 2. 前后端 100% 统一中途变档公式 `calc_remaining_tranches`；历史周表按周五收盘日计算 `macro_lights`。
 3. 人民币场内 ETF 严格同刻对齐（只用严格早于报价日的美股收盘与汇率算同刻溢价，绝不混入未发生的夜盘美股），
    原子绑定报价与时间戳，自动剔除交易所停牌标的，历史 T-2 中位数按真实沪深交易日历回溯。
@@ -210,36 +212,12 @@ def mark_qqqm_system_stale(
 
 
 def _resolve_research_market_dir(data_dir: Path) -> Path:
-    local = Path(__file__).resolve().parent.parent / "两融策略研究/data/market"
-    if local.is_dir():
-        return local
-    marker = data_dir / "analogs_project_dir.txt"
-    if marker.is_file():
-        try:
-            proj_sub = Path(marker.read_text(encoding="utf-8").strip())
-            cand = proj_sub.parent / "两融策略研究/data/market"
-            if cand.is_dir():
-                return cand
-        except OSError:
-            pass
-    return local
+    return data_dir / "data/market"
 
 
 def _resolve_vol_cache_csv(data_dir: Path, filename: str) -> Path | None:
-    for root in (Path(__file__).resolve().parent.parent,):
-        cand = root / f"v3_redteam_audit_20261119/vol_stress_cache/{filename}"
-        if cand.is_file():
-            return cand
-    marker = data_dir / "analogs_project_dir.txt"
-    if marker.is_file():
-        try:
-            proj_root = Path(marker.read_text(encoding="utf-8").strip()).parent
-            cand = proj_root / f"v3_redteam_audit_20261119/vol_stress_cache/{filename}"
-            if cand.is_file():
-                return cand
-        except OSError:
-            pass
-    return None
+    path = data_dir / "vol_stress_cache" / filename
+    return path if path.is_file() else None
 
 
 def _resolve_vix3m_csv(data_dir: Path) -> Path | None:
@@ -660,10 +638,10 @@ def classify_structural_dna(
 
     if severe_credit_freeze:
         code, name, tone = "S3", "金融/信用冻结型", "danger"
-        desc = "信用利差处于高位（BAA10Y ≥3.0%）或金融条件明显收紧（NFCI ≥+0.25），已触发 24 周 7 笔防守慢接保护。"
+        desc = "信用利差处于高位（BAA10Y ≥3.0%）或金融条件明显收紧（NFCI ≥+0.25），已触发 36 周 10 笔防守慢接保护。"
     elif extreme_bubble:
         code, name, tone = "S2", "极端估值泡沫型", "danger"
-        desc = "前瞻估值、相对标普溢价或 3 年超涨处于极端泡沫带（防 2000 科网式双杀），已触发 24 周 7 笔防守慢接保护。"
+        desc = "前瞻估值、相对标普溢价或 3 年超涨处于极端泡沫带（防 2000 科网式双杀），已触发 36 周 10 笔防守慢接保护。"
     elif credit_stress:
         code, name, tone = "S3", "信用偏紧观察型", "warn"
         desc = "金融条件或企业债利差初现收紧（NFCI >0 或 BAA ≥2.6%），保持冷静分批纪律、密切留意双灯变红。"
@@ -690,7 +668,7 @@ def classify_structural_dna(
 def calc_remaining_tranches(done_n: int, rem_cash: float, total_budget: float, target_tranches: int) -> int:
     """前后端 100% 统一的中途变档剩余笔数公式（杜绝回测与页面出现两套执行口径）。
 
-    - 未成交（done_n == 0）：严格按目标档位总笔数（顺风 4 笔 / 防守 7 笔）；
+    - 未成交（done_n == 0）：严格按目标档位总笔数（顺风 4 笔 / 防守 10 笔）；
     - 已成交 >= 1 笔：剩余笔数 = max(1, target_tranches - done_n, ceil(rem_cash / (total_budget * 0.255)))，
       既保证按当前档位总笔数对齐，又保证从防守切回顺风时单笔永不超过约 25% 上限且每买 1 笔严格递减收敛。
     """
@@ -700,6 +678,53 @@ def calc_remaining_tranches(done_n: int, rem_cash: float, total_budget: float, t
         return target_tranches
     by_cap = math.ceil(rem_cash / (total_budget * 0.255))
     return max(1, target_tranches - done_n, by_cap)
+
+
+def evaluate_panic_accel(
+    regime_code: str,
+    vix: float | None,
+    vix_date: str | None,
+    as_of_date: str | None,
+    dd2y_pct: float | None,
+    data_ok: bool = True,
+) -> dict:
+    """方案 A2 极端恐慌双倍吃笔门禁（严格 Fail-Closed：仅防守态 + 新鲜 VIX≥35 + 2年回撤≤-15% 激活）。"""
+    vix_val = float(vix) if (isinstance(vix, (int, float)) and not isinstance(vix, bool) and math.isfinite(vix) and vix > 0) else None
+    dd_val = float(dd2y_pct) if (isinstance(dd2y_pct, (int, float)) and not isinstance(dd2y_pct, bool) and math.isfinite(dd2y_pct)) else None
+    vix_fresh = False
+    vix_age_days = None
+    if vix_val is not None and _is_valid_iso_date(vix_date) and _is_valid_iso_date(as_of_date):
+        vix_age_days = (date.fromisoformat(as_of_date) - date.fromisoformat(vix_date)).days
+        vix_fresh = (0 <= vix_age_days <= 3)
+
+    vix_hit = bool(vix_fresh and vix_val is not None and vix_val >= 35.0)
+    dd_hit = bool(dd_val is not None and dd_val <= -15.0)
+    active = bool(data_ok and regime_code == "R" and vix_hit and dd_hit)
+    if not data_ok or regime_code == "P":
+        reason = "核心数据或状态机暂停，极端恐慌加速同步暂停"
+    elif regime_code != "R":
+        reason = "当前为绿灯顺风 3 周快买，无需恐慌加速（仅防守慢接期生效）"
+    elif not vix_fresh:
+        reason = "VIX 读数缺失或与美股收盘日错位，按常规防守按月慢接（Fail-Closed）"
+    elif active:
+        reason = f"防守期触发极端恐慌双倍吃笔（VIX {vix_val:.2f} ≥ 35 且 2 年回撤 {dd_val:.1f}% ≤ −15%，距上笔满 10 交易日可双倍吃笔）"
+    else:
+        reason = f"防守期未达极端恐慌双阈值（VIX {vix_val:.2f}/35，2 年回撤 {dd_val:.1f}%/−15%），按 36 周按月慢接"
+
+    return {
+        "enabled": True,
+        "active": active,
+        "vix": round(vix_val, 2) if vix_val is not None else None,
+        "vix_date": vix_date if _is_valid_iso_date(vix_date) else None,
+        "vix_age_days": vix_age_days,
+        "vix_fresh": vix_fresh,
+        "vix_threshold": 35.0,
+        "dd2y_pct": round(dd_val, 2) if dd_val is not None else None,
+        "dd2y_threshold": -15.0,
+        "cooldown_td": 10,
+        "multiplier": 2,
+        "reason": reason,
+    }
 
 
 def classify_regime(
@@ -712,11 +737,12 @@ def classify_regime(
     dev200_pct: float | None = None,
     lock_date: str | None = None,
 ) -> dict:
-    """V3.3 唯一真相源建仓节奏状态机（双灯 + 200日年线纯时间纪律 · 绿 6 周 / 防守 24 周 + Fail-Closed 故障暂停）。
+    """V3.4 方案 A2 唯一真相源建仓节奏状态机（绿 3 周 4 笔 / 防守 36 周 10 笔 + Fail-Closed 故障暂停）。
 
-    - 交易日跨度与页面文案 100% 精确一致（已彻底移除 -10% 闪崩提前买，全程纯时间纪律）：
-      - normal_6w:   4 笔，间隔 10 交易日（每 2 周），末笔第 30 交易日 = 精确 6.0 周（25%×4）
-      - defense_24w: 7 笔，间隔 20 交易日（每月），末笔第 120 交易日 = 精确 24.0 周（16% + 6×14%）
+    - 交易日跨度与页面文案 100% 精确一致：
+      - normal_3w:   4 笔，间隔 5 交易日（每周 1 笔），末笔第 15 交易日 = 精确 3.0 周（25%×4）
+      - defense_36w: 10 笔，间隔 20 交易日（每月 1 笔），末笔第 180 交易日 = 精确 36.0 周（10%×10）
+      - 极端恐慌双倍吃笔由 `evaluate_panic_accel` 独立门禁控制（仅防守态且 VIX≥35 + dd2y≤-15% + 冷却满 10 交易日生效）。
     """
     if data_missing or macro_state not in ("green", "red"):
         return {
@@ -749,16 +775,16 @@ def classify_regime(
             reasons.append(f"跌破 200 日年线下方 2%{dev_s}（防 2022 式无违约慢熊）")
         reason_txt = "；".join(reasons)
         return {
-            "id": "defense_24w",
+            "id": "defense_36w",
             "code": "R",
-            "quadrant": "防守慢接 · 24 周 7 笔按月买",
+            "quadrant": "防守慢接 · 36 周 10 笔按月买",
             "tone": "danger",
-            "tranches": 7,
-            "weeks": 24,
-            "first_pct": 16,
-            "rest_pct": 14,
+            "tranches": 10,
+            "weeks": 36,
+            "first_pct": 10,
+            "rest_pct": 10,
             "step_days": 20,
-            "summary": f"触发防守护栏（{reason_txt}）：强制拉长至精确 24 周（半年）分 7 笔纯时间按月慢买（首笔 16%，此后每 20 个交易日买 14%，不猜底不提前接刀），余钱放短债/货基吃息；每周五美股收盘复核锁定一次（周中不闪切），待周五收盘重回 MA200−2% 上方且双灯全绿后下周切回双周买。",
+            "summary": f"触发防守护栏（{reason_txt}）：方案 A2 强制拉长至精确 36 周（约 9 个月）分 10 笔纯时间按月慢买（首笔 10%，此后每 20 个交易日买 10%）；仅当防守期同时出现 VIX ≥ 35 且回撤 ≥ 15% 时，满 10 交易日冷却可提前双倍吃笔。余钱放短债/货基吃息，每周五美股收盘锁定复核一次，待全绿后下周切回 3 周快买。",
         }
 
     ma_pos_txt = (
@@ -767,20 +793,20 @@ def classify_regime(
         else "站在 200 日年线上方"
     )
     dip_note = (
-        f"信用双灯绿灯、底盘健康且{ma_pos_txt}（距 2 年高点 {dd2y_pct:.1f}%）：采用精确 6 周分 4 笔纯时间双周买（每 10 交易日买 25%），每周五美股收盘锁定复核一次，余钱放短债/货基吃息。"
+        f"信用双灯绿灯、底盘健康且{ma_pos_txt}（距 2 年高点 {dd2y_pct:.1f}%）：方案 A2 采用精确 3 周分 4 笔纯时间每周买（每 5 交易日买 25%，压缩等待成本），每周五美股收盘锁定复核一次，余钱放短债/货基吃息。"
         if (dd2y_pct is not None and dd2y_pct <= -5.0)
-        else f"信用双灯绿灯、无泡沫且{ma_pos_txt}：采用精确 6 周分 4 笔纯时间双周买完（首笔 25%，每 10 个交易日 / 每 2 周买 25%）；每周五美股收盘锁定复核一次（周中不闪切），若周五收盘跌破 MA200−2% 或转红灯，下周起自动拉长按月慢接。"
+        else f"信用双灯绿灯、无泡沫且{ma_pos_txt}：方案 A2 采用精确 3 周分 4 笔纯时间每周买完（首笔 25%，每 5 个交易日 / 每周买 25%，压缩等待成本）；每周五美股收盘锁定复核一次（周中不闪切），若周五收盘跌破 MA200−2% 或转红灯，下周起自动拉长至 36 周按月慢接。"
     )
     return {
-        "id": "normal_6w",
+        "id": "normal_3w",
         "code": "G",
-        "quadrant": "绿灯顺风 · 6 周 4 笔双周买",
+        "quadrant": "绿灯顺风 · 3 周 4 笔每周买",
         "tone": "ok",
         "tranches": 4,
-        "weeks": 6,
+        "weeks": 3,
         "first_pct": 25,
         "rest_pct": 25,
-        "step_days": 10,
+        "step_days": 5,
         "summary": dip_note,
     }
 
@@ -872,6 +898,8 @@ def _compute_dynamic_benchmarks(
     px: list[float],
     dff_s: list[float | None],
     history_weekly_full: list[list],
+    vix_s: list[float | None] | None = None,
+    dd2y: list[float | None] | None = None,
 ) -> dict:
     """每次刷新从真实 27 年历史动态计算全部对比与风险分箱（彻底消灭硬编码静态假表）。"""
     N = len(dates)
@@ -895,8 +923,8 @@ def _compute_dynamic_benchmarks(
                 return (6, 13, 1.0 / 6.0)
             if strategy == "fix24":
                 return (7, 20, 0.16)
-            # V3.3 极简 2 态纯时间（双灯 + 200日年线）：防守 24周7笔(首16%+6×14%,每20日)，绿灯顺风 6周4笔(每10日25%)
-            return (7, 20, 0.16) if code == "R" else (4, 10, 0.25)
+            # V3.4 方案 A2：绿灯顺风 3周4笔(每5日25%)，防守慢接 36周10笔(首10%+9×10%,每20日) + 防守期VIX≥35且回撤≥15%满10日双倍吃笔
+            return (10, 20, 0.10) if code == "R" else (4, 5, 0.25)
 
         cash = 1.0
         shares = 0.0
@@ -941,7 +969,27 @@ def _compute_dynamic_benchmarks(
                     else:
                         rem_tranches = calc_remaining_tranches(buys_done, cash, 1.0, tr_n)
                 if cash > 1e-6 and rem_tranches > 0 and cur_step > 0:
-                    if (t - last_buy_t) >= max(1, cur_step):
+                    panic_hit = (
+                        strategy == "v3_2state"
+                        and cur_code == "R"
+                        and buys_done > 0
+                        and vix_s is not None
+                        and dd2y is not None
+                        and vix_s[t - 1] is not None
+                        and dd2y[t - 1] is not None
+                        and vix_s[t - 1] >= 35.0
+                        and dd2y[t - 1] <= -0.15
+                        and (t - last_buy_t) >= 10
+                    )
+                    if panic_hit:
+                        cur_rem = calc_remaining_tranches(buys_done, cash, 1.0, tr_n)
+                        spend = cash if cur_rem <= 2 else cash * (2.0 / cur_rem)
+                        shares += spend / px[t]
+                        cash -= spend
+                        buys_done += 1
+                        rem_tranches = calc_remaining_tranches(buys_done, cash, 1.0, tr_n)
+                        last_buy_t = t
+                    elif (t - last_buy_t) >= max(1, cur_step):
                         cur_rem = calc_remaining_tranches(buys_done, cash, 1.0, tr_n) if strategy == "v3_2state" else rem_tranches
                         spend = cash if cur_rem <= 1 else cash / cur_rem
                         shares += spend / px[t]
@@ -960,7 +1008,7 @@ def _compute_dynamic_benchmarks(
 
     def _summarize_cohort(rows: list[list]) -> list[dict]:
         items = [
-            ("v3_2state", "V3.3 双灯+年线（绿6周 / 防守24周纯时间）"),
+            ("v3_2state", "V3.4 方案A2（绿3周/防36周+VIX≥35双倍）"),
             ("fix14", "对照组 · 固定 14 周等权定投"),
             ("fix6", "对照组 · 固定 6 周双周定投"),
             ("fix24", "对照组 · 固定 24 周按月定投"),
@@ -1046,22 +1094,6 @@ def _compute_dynamic_benchmarks(
     }
 
 
-def _resolve_research_root(data_dir: Path) -> Path:
-    local = Path(__file__).resolve().parent.parent / "两融策略研究"
-    if local.is_dir():
-        return local
-    marker = data_dir / "analogs_project_dir.txt"
-    if marker.is_file():
-        try:
-            proj_sub = Path(marker.read_text(encoding="utf-8").strip())
-            cand = proj_sub.parent / "两融策略研究"
-            if cand.is_dir():
-                return cand
-        except OSError:
-            pass
-    return local
-
-
 def _prev_cn_trading_day(d_iso: str, lag_sessions: int = 2) -> str:
     """按沪深交易日历严格回溯 lag_sessions 个交易日（超出官方日历年份时按工作日回溯）。"""
     cur = date.fromisoformat(d_iso)
@@ -1101,7 +1133,7 @@ def _collect_cn_etf_board(
     today_bj = now_dt.astimezone(BJ).date()
     today_bj_iso = today_bj.isoformat()
     today_ny_iso = now_dt.astimezone(NY).date().isoformat()
-    research_root = _resolve_research_root(data_dir)
+    research_root = data_dir
     etf_data_dir = research_root / "data/etf"
     etf_live_dir = research_root / "live/etf"
 
@@ -1448,7 +1480,7 @@ def collect_qqqm_system(
     cache_dir: Path | None = None,
 ) -> dict:
     """采集并计算 QQQM V3.1 极简稳健建仓系统全部实时指标、历史周表与动态实证对照。"""
-    data_dir = cache_dir.parent if cache_dir else Path.home() / "Library/Application Support/WealthGuideV2"
+    data_dir = cache_dir.parent if cache_dir else Path(__file__).resolve().parent / ".cache"
     ndx_map, vix_map, baa_map, dff_map = _load_local_archive_series(data_dir)
     spx_map, nfci_map = _load_structural_archive_series(data_dir)
 
@@ -1564,7 +1596,7 @@ def collect_qqqm_system(
     if N < 400:
         if previous:
             return mark_qqqm_system_stale(previous, now, "美股核心历史序列不足 400 日")
-        raise ValueError("历史序列不足，无法计算 QQQM V3.3 系统")
+        raise ValueError("历史序列不足，无法计算 QQQM V3.4 系统")
 
     def ffill(src: dict[str, float], lag: int = 0) -> list[float | None]:
         res: list[float | None] = [None] * N
@@ -1945,7 +1977,7 @@ def collect_qqqm_system(
                 dd2y_pct=round((dd2y[i] or 0.0) * 100.0, 1),
                 dev200_pct=dev_i_pct,
             )
-            locked_sc_running = reg_i["code"]  # "G" (顺风6周) 或 "R" (防守24周)
+            locked_sc_running = reg_i["code"]  # "G" (顺风3周) 或 "R" (防守36周)
         sc = locked_sc_running
 
         if i >= daily_start and d_iso in qqqm_real_daily:
@@ -1991,7 +2023,7 @@ def collect_qqqm_system(
                 "date": row[0], "type": "C", "quad": "R", "price": row[1],
                 "odds": row[5], "risk": row[6], "dd2y": row[9], "dna": row[17],
                 "fwd1y": f1, "fwd2y": f2,
-                "label": f"切入防守24周慢接 (回撤 {row[9]:.1f}%)",
+                "label": f"切入防守36周慢接 (回撤 {row[9]:.1f}%)",
             })
         elif cur_sc == "G" and prev_sc == "R":
             f1 = round((history_weekly_full[wi + 52][1] / row[1] - 1.0) * 100.0, 1) if wi + 52 < n_wf else None
@@ -2000,13 +2032,13 @@ def collect_qqqm_system(
                 "date": row[0], "type": "B1", "quad": "G", "price": row[1],
                 "odds": row[5], "risk": row[6], "dd2y": row[9], "dna": row[17],
                 "fwd1y": f1, "fwd2y": f2,
-                "label": f"防守解除回归绿灯6周 (回撤 {row[9]:.1f}%)",
+                "label": f"防守解除回归绿灯3周 (回撤 {row[9]:.1f}%)",
             })
 
     regime_events_15y = [e for e in regime_events_full if e["date"] >= "2011-01-01"]
 
-    # 动态计算全部基准与策略对比（零硬编码假数字）
-    dynamic_benchmarks = _compute_dynamic_benchmarks(dates, px, dff_s, history_weekly_full)
+    # 动态计算全部基准与策略对比（零硬编码假数字，100% 实装 V3.4 方案 A2）
+    dynamic_benchmarks = _compute_dynamic_benchmarks(dates, px, dff_s, history_weekly_full, vix_s=vix_s, dd2y=dd2y)
 
     # 真实 2008 峰值对照（直接从历史周表取值，保证日期与数字 100% 一致）
     r08_peak = [r for r in history_weekly_full if "2008-10-01" <= r[0] <= "2008-12-31"]
@@ -2021,14 +2053,25 @@ def collect_qqqm_system(
     rf_pct = round(float(dff_s[last_i] or 3.88), 2)
     baa_lag_date = dates[max(0, last_i - 2)]
     cn_etfs_board = _collect_cn_etf_board(data_dir, ndx_map, live_bundle, snapshot, previous, now=now)
+    data_health_ok = regime_close["code"] != "P" and not (macro_stale or price_stale or dna_last["data_missing"])
+    vix_live_num = round(float(vix_latest_val or vix_s[last_i] or 0.0), 2)
+    vix_live_date = vix_latest_date or (dates[last_i] if vix_s[last_i] is not None else None)
+    panic_accel = evaluate_panic_accel(
+        regime_code=regime_close["code"],
+        vix=vix_live_num if vix_live_num > 0 else None,
+        vix_date=vix_live_date,
+        as_of_date=qqqm_date,
+        dd2y_pct=qqqm_dd2y_exact,
+        data_ok=data_health_ok,
+    )
 
     return {
-        "version": "3.3",
+        "version": "3.4",
         "checked": now.isoformat(),
         "as_of": qqqm_date,
         "valid_until": next_confirmation(date.fromisoformat(qqqm_date)).isoformat(),
         "data_health": {
-            "ok": regime_close["code"] != "P" and not (macro_stale or price_stale or dna_last["data_missing"]),
+            "ok": data_health_ok,
             "macro_state": macro_state,
             "macro_stale": macro_stale,
             "price_stale": price_stale,
@@ -2038,7 +2081,7 @@ def collect_qqqm_system(
             "dna_missing": dna_last["data_missing"],
         },
         "audit_meta": {
-            "engine_mode": "v33_pure_time_weekly_friday_lock_6w_24w",
+            "engine_mode": "v34_a2_weekly_friday_lock_3w_36w_vix35_accel",
             "history_mode": "strict_pit_friday_lock_same_rules_as_live",
             "nfci_pit_start": NFCI_PUBLIC_LAUNCH,
             "full_span": f"{history_weekly_full[0][0]} -> {history_weekly_full[-1][0]}" if history_weekly_full else "",
@@ -2048,6 +2091,7 @@ def collect_qqqm_system(
             "vix_gap_filled_days": vix_gap_filled,
             "removed_noise_components": ["1d_6m_crash_prob", "small_sample_q1_fastbuy", "mid_dip_5pct_triggers", "flash_dip_10pct", "sell_put_linkage"],
         },
+        "panic_accel": panic_accel,
         "structural_dna": {
             **dna_last,
             "benchmarks_ref": {

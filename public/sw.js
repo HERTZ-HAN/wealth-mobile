@@ -1,14 +1,14 @@
 "use strict";
 
-const CACHE_NAME = "wealth-mobile-v432-shell-20261223";
-const DATA_CACHE = "wealth-mobile-v432-data-20261223";
+const CACHE_NAME = "wealth-mobile-v441-shell-20261230";
+const DATA_CACHE = "wealth-mobile-v441-data-20261230";
 const ROOT = new URL("./", self.location.href);
-const VERSION = "20261223-v4.3.2";
+const VERSION = "20261230-v4.4.1";
 const SHELL_ASSETS = [
   "index.html", "manifest.webmanifest", "favicon.ico",
   ...["icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
     "css/mobile-v2.css", "js/vault-core.js", "js/cloud-sync.js", "js/mobile-charts.js",
-    "js/mobile-app-v2.js", "css/reader.css", "js/reader.js"].map(file => `${file}?v=${VERSION}`),
+    "js/mobile-lei-radar.js", "js/mobile-app-v2.js", "css/reader.css", "js/reader.js"].map(file => `${file}?v=${VERSION}`),
 ];
 // 仅预缓存轻量核心首屏包与拟合/密文；超重历史回测包改为按需懒加载并缓存
 const DATA_ASSETS = ["data/snapshot-core.js", "data/analogs-public.js", "data/vault.enc.json"];
@@ -33,9 +33,35 @@ self.addEventListener("activate", event => {
   })());
 });
 
-async function serve(request, key, isData, immutable, explicitRefresh) {
+// Keep the previous offline files until both candidate responses have passed app validation.
+let pairWrites = Promise.resolve();
+self.addEventListener("message", event => {
+  const { type, core, analogs, checked } = event.data || {};
+  if (type !== "snapshot-pair" || !event.source?.url?.startsWith(ROOT.href)
+    || !(core instanceof ArrayBuffer) || !(analogs instanceof ArrayBuffer)) return;
+  pairWrites = pairWrites.then(async () => {
+    const cache = await caches.open(DATA_CACHE);
+    const coreKey = new URL("data/snapshot-core.js", ROOT).href;
+    const analogsKey = new URL("data/analogs-public.js", ROOT).href;
+    const prior = await cache.match(coreKey);
+    if (Date.parse(prior?.headers.get("X-WM-Checked")) > Date.parse(checked)) return;
+    const headers = { "Content-Type": "application/javascript; charset=utf-8", "X-WM-Checked": checked || "" };
+    const previousAnalogs = await cache.match(analogsKey);
+    await cache.put(analogsKey, new Response(analogs, { headers }));
+    try {
+      await cache.put(coreKey, new Response(core, { headers }));
+    } catch {
+      if (previousAnalogs) await cache.put(analogsKey, previousAnalogs);
+      else await cache.delete(analogsKey);
+    }
+  }).catch(() => {});
+  event.waitUntil(pairWrites);
+});
+
+async function serve(request, key, isData, cacheFirst, explicitRefresh) {
   const cache = await caches.open(isData ? DATA_CACHE : CACHE_NAME);
-  if (immutable) {
+  if (cacheFirst) {
+    if (isData) await pairWrites;
     const hit = await cache.match(key);
     if (hit) return hit;
   }
@@ -59,12 +85,16 @@ self.addEventListener("fetch", event => {
   const url = new URL(request.url);
   if (url.origin !== ROOT.origin || !url.pathname.startsWith(ROOT.pathname)) return;
   const path = url.pathname.slice(ROOT.pathname.length) || "index.html";
+  if (path.startsWith("api/") || path === "data/manifest.json") return;
+  if (request.headers.has("X-WM-Pending-Pair")) return;
   const data = DATA_ASSETS.includes(path) || LAZY_DATA_ASSETS.includes(path);
-  const immutable = SHELL_ASSETS.includes(path + url.search) && url.search === `?v=${VERSION}`;
+  // Start from the last known core. Versioned refreshes always go to the network.
+  const cacheFirst = (!url.search && DATA_ASSETS.includes(path) && path.endsWith(".js"))
+    || (SHELL_ASSETS.includes(path + url.search) && url.search === `?v=${VERSION}`);
   const page = path === "index.html" || /^pages\/[\w/-]+\.html$/.test(path);
-  if (!data && !page && !immutable && !SHELL_ASSETS.includes(path)
+  if (!data && !page && !cacheFirst && !SHELL_ASSETS.includes(path)
     && !/^(js|css)\/vendor\/[\w-]+\.(js|css)$/.test(path)) return;
   const key = new URL(path + (data || page ? "" : url.search), ROOT).href;
   const explicitRefresh = data && path.endsWith(".js") && url.searchParams.has("t");
-  event.respondWith(serve(request, key, data, immutable, explicitRefresh));
+  event.respondWith(serve(request, key, data, cacheFirst, explicitRefresh));
 });

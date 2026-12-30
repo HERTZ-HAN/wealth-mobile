@@ -10,11 +10,14 @@ from statistics import mean, stdev
 from typing import NamedTuple
 
 from v2_candidate import Candidate, Week
-from v2_financing import ADD_TARGET, OPEN_TARGET, V3_NAME, V32_NAME, V32_TREND_CAP, downside_reading
+from v2_financing import ADD_TARGET, OPEN_TARGET, V3_NAME, V32_NAME, downside_reading
+from v2_lei_radar import valid_compression
 
 START_NAV = 100.0
 EPSILON = 1e-9
 RETURN_EPSILON = 1e-12
+ROLLING_EPS = 1e-7  # Percentage points.
+ALWAYS_BENCHMARK_CAP = 0.65
 OPEN_LOW_LIMIT = 1.15
 CALL_LINE = 1.30
 CALL_CURE = 1.40
@@ -26,7 +29,7 @@ TAKE_PROFIT = 0.08
 PLAN_VERSION = "plan2_60_65_8trim50"
 STRATEGY_LABEL = f"{V3_NAME}（60%起步 · 首检65% · 净赚8%降50%）"
 V32_PLAN_VERSION = "v32_dual_light_relative_premium"
-V32_STRATEGY_LABEL = f"{V32_NAME}（65%／75% · 双灯开仓降档 · 场内相对溢价护栏）"
+V32_STRATEGY_LABEL = f"{V32_NAME}（70%/60%无量纲压缩 · 75%修复 · 双灯降档 · 溢价护栏）"
 
 
 def rounded(value):
@@ -456,6 +459,20 @@ def rolling_excess(rows, years=(1, 3, 5, 10), step=5):
     dates = [date.fromisoformat(row[0]) for row in rows]
     v2_navs = [row[1] for row in rows]
     base_navs = [row[2] for row in rows]
+    # A close-to-close window includes the financing sessions after its first mark.
+    levered_prefix = [0]
+    for row in rows[1:]:
+        levered_prefix.append(levered_prefix[-1] + (row[3] not in ("flat", "stopped")))
+
+    def excess(i, j, n_years):
+        vi, vj = v2_navs[i], v2_navs[j]
+        bi, bj = base_navs[i], base_navs[j]
+        if any(nav is None or nav <= 0 for nav in (vi, vj, bi, bj)):
+            return None
+        if levered_prefix[j] == levered_prefix[i]:
+            return 0.0
+        return ((vj / vi) ** (1.0 / n_years) - (bj / bi) ** (1.0 / n_years)) * 100.0
+
     results = []
     for n_years in years:
         excess_list = []
@@ -464,26 +481,20 @@ def rolling_excess(rows, years=(1, 3, 5, 10), step=5):
             j = bisect_left(dates, target)
             if j >= len(rows):
                 break
-            vi, vj = v2_navs[i], v2_navs[j]
-            bi, bj = base_navs[i], base_navs[j]
-            if vi is None or vj is None or bi is None or bj is None or vi <= 0 or bi <= 0 or vj <= 0 or bj <= 0:
-                continue
-            diff = ((vj / vi) ** (1.0 / n_years) - (bj / bi) ** (1.0 / n_years)) * 100.0
-            excess_list.append(diff)
+            diff = excess(i, j, n_years)
+            if diff is not None:
+                excess_list.append(diff)
 
         latest = latest_rank = latest_start = None
-        if dates:
-            target_start = _shift_years(dates[-1], -n_years)
-            idx_start = bisect_right(dates, target_start) - 1
-            if idx_start >= 0:
-                vi, vj = v2_navs[idx_start], v2_navs[-1]
-                bi, bj = base_navs[idx_start], base_navs[-1]
-                if vi is not None and vj is not None and bi is not None and bj is not None and vi > 0 and bi > 0 and vj > 0 and bj > 0:
-                    latest_raw = ((vj / vi) ** (1.0 / n_years) - (bj / bi) ** (1.0 / n_years)) * 100.0
-                    latest = rounded(latest_raw)
-                    latest_start = rows[idx_start][0]
-                    if excess_list:
-                        latest_rank = rounded(100.0 * sum(1 for x in excess_list if x <= latest_raw) / len(excess_list))
+        target_start = _shift_years(dates[-1], -n_years)
+        idx_start = bisect_right(dates, target_start) - 1
+        if idx_start >= 0:
+            latest_raw = excess(idx_start, -1, n_years)
+            if latest_raw is not None:
+                latest = rounded(latest_raw)
+                latest_start = rows[idx_start][0]
+                if excess_list:
+                    latest_rank = rounded(100.0 * sum(1 for x in excess_list if x <= latest_raw) / len(excess_list))
 
         if not excess_list:
             results.append({
@@ -499,7 +510,7 @@ def rolling_excess(rows, years=(1, 3, 5, 10), step=5):
         results.append({
             "years": n_years,
             "samples": count,
-            "win_rate": rounded(100.0 * sum(1 for x in sorted_ex if x > 0) / count),
+            "win_rate": rounded(100.0 * sum(1 for x in sorted_ex if x > ROLLING_EPS) / count),
             "p10": pct(0.10),
             "p25": pct(0.25),
             "median": pct(0.50),
@@ -599,6 +610,31 @@ def financing_round_row(position, opening_event, end, *, end_session="close", cl
     }
 
 
+def v32_decision_fields(action, entry):
+    entry = entry or {}
+    light = entry.get("light_state")
+    fields = {"v2_light_state": light if light in ("green", "red") else None}
+    if action == "open":
+        fields.update(
+            v2_entry_cap=entry["cap"], v2_entry_reason=entry["reason"],
+            v2_entry_kind=entry.get("kind"), v2_compression_state=(entry.get("compression") or {}).get("state"),
+            v2_base_cap=entry.get("base_cap"), v2_discount=entry.get("discount"),
+        )
+    return fields
+
+
+def v32_audit(decisions):
+    return {
+        "macro_policy": "production_fred_full_history",
+        "strategy_revision": "v32_dim_two_tier_20261225",
+        "legacy_fallback_opens": sum(
+            row["v2_action"] == "open" and row.get("v2_entry_kind") == "trend"
+            and row.get("v2_compression_state") not in ("tight", "wide")
+            for row in decisions
+        ),
+    }
+
+
 def simulate_horizon(days, prices, opens, lows, signals, start, *, annual_rate, trade_cost, loan_fraction,
                      adjustment_factors=None, record_series=False, opening_plans=None, record_always_navs=False):
     """Replay from the first close. Opening plans opt in to the entry-only V3.2 rules."""
@@ -669,8 +705,8 @@ def simulate_horizon(days, prices, opens, lows, signals, start, *, annual_rate, 
                 "always_core_trim_pct": rounded(100 * always_trim / point.always_equity)
                 if point.always_equity and point.always_equity > 0 else None,
             })
-            if v32 and v2_action == "open":
-                events[-1].update(v2_entry_cap=entry_cap, v2_entry_reason=entry["reason"])
+            if v32 and pending:
+                events[-1].update(v32_decision_fields(v2_action, entry))
             if v2_action == "trim":
                 events[-1]["v2_trim_target_reached"] = v2.debt <= TRIM_TARGET * v2.value(opening) + EPSILON
             if rounds is not None:
@@ -788,12 +824,12 @@ def continuous_replay(days, prices, opens, lows, ordered_signals, start, **simul
 
 
 def v32_comparisons(days, prices, opens, lows, ordered_signals, start, *, record_series, **simulation):
-    always_simulation = {**simulation, "loan_fraction": V32_TREND_CAP}
+    always_simulation = {**simulation, "loan_fraction": ALWAYS_BENCHMARK_CAP}
     summary, _, _ = simulate_horizon(
         days, prices, opens, lows, ordered_signals, start,
         opening_plans=None, record_series=record_series, record_always_navs=record_series, **always_simulation,
     )
-    always55 = {"summary": summary["always"]}
+    always55 = {"summary": summary["always"], "target_cap": ALWAYS_BENCHMARK_CAP}
     v31 = {"summary": summary["v2"]}
     if record_series:
         always55["navs"] = summary.pop("always_navs")
@@ -805,6 +841,7 @@ def v32_replay(days, prices, opens, lows, ordered_signals, start, *, opening_pla
     """Replay all three financing policies on the same market dates and costs."""
     inputs = (days, prices, opens, lows, ordered_signals, start)
     replay = continuous_replay(*inputs, opening_plans=opening_plans, **simulation)
+    replay.update(v32_audit(replay["decisions"]))
     replay["comparisons"] = v32_comparisons(*inputs, record_series=True, **simulation)
     return replay
 
@@ -864,6 +901,9 @@ def margin_reading(days, prices, opens, lows, signals, *, horizons, annual_rate=
         "annual_rate": annual_rate, "trade_cost": trade_cost, "loan_fraction": loan_fraction,
         "plan_version": V32_PLAN_VERSION if v32 else PLAN_VERSION,
         "strategy_version": "V3.2" if v32 else "V3",
+        **(v32_audit((full_replay or replay or {}).get("decisions", [])) if v32 else {}),
+        **({"trend_sizing_mode": "dim_two_tier"} if v32 and any(
+            valid_compression(row.get("compression")) for row in ordered_signals.values()) else {}),
         "strategy_name": V32_NAME if v32 else V3_NAME,
         "strategy_label": V32_STRATEGY_LABEL if v32 else STRATEGY_LABEL,
         "price_basis": "dividend_adjusted" if adjustment_factors else "price_only",

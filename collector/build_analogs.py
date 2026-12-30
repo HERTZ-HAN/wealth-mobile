@@ -28,26 +28,10 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 COLLECTOR_DIR = Path(__file__).resolve().parent
-ROOT = COLLECTOR_DIR.parent
-NDX_PATHS = [
-    COLLECTOR_DIR / "ndx_full.json",
-    ROOT / "两融策略研究" / "data" / "market" / "ndx_full.json",
-]
-SMH_PATHS = [
-    COLLECTOR_DIR / "seed" / "smh.json",
-    ROOT / "美股大跌复盘" / "_src" / "data" / "smh.json",
-    ROOT / "两融策略研究" / "data" / "market" / "smh.json",
-]
-SOX_PATHS = [
-    COLLECTOR_DIR / "seed" / "sox.json",
-    ROOT / "美股大跌复盘" / "_src" / "data" / "sox.json",
-    ROOT / "两融策略研究" / "data" / "market" / "sox.json",
-]
-MACRO_DIRS = [
-    COLLECTOR_DIR / "seed" / "fred",
-    ROOT / "v3_redteam_audit_20261119" / "v32_optimization_study" / "macro_breadth_data",
-    COLLECTOR_DIR / ".cache" / "fred",
-]
+NDX_PATHS = [COLLECTOR_DIR / "ndx_full.json"]
+SMH_PATHS = [COLLECTOR_DIR / "seed/smh.json"]
+SOX_PATHS = [COLLECTOR_DIR / "seed/sox.json"]
+MACRO_DIRS = [COLLECTOR_DIR / "seed/fred", COLLECTOR_DIR / ".cache/fred"]
 OUT_PATH = COLLECTOR_DIR / "v2-analogs-data.js"
 LIVE_CACHE_PATH = COLLECTOR_DIR / ".cache" / "analogs_live_cache.json"
 YAHOO_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
@@ -2452,25 +2436,25 @@ def build_ndx_verdict(cur: dict[str, Any], windows: dict[str, dict[str, Any]]) -
     if high_vol:
         headline = (
             f"截至 {cur['date']}，纳指 100 距前高回撤 {_fmt_signed(cur['dd'])}、距 200 日线 {_fmt_signed(cur['dev200'])}，"
-            f"20 日波动率仍高达 {vol20:.2f}%（高于 30% 门槛）；三窗口 +120 日胜率 {wr_span}、"
+            f"20 日波动率仍高达 {vol20:.2f}%（高于 30% 参考门槛）；三窗口 +120 日胜率 {wr_span}、"
             f"120 日主窗 +120d 中位数 {_fmt_signed(s120['median_120'])}（中位续跌 {_fmt_signed(s120['median_further_dd'])}），"
-            f"中期赔率改善但 V3.2 仍须严格保持 0% 融资，耐心等待波动率收敛。"
+            f"高波消化期切忌主观左侧加杠杆，具体开关状态以顶部 QQQ V3.2 正式周检为准。"
         )
-        vol_badge = f"Vol20 {vol20:.2f}% · V3.2 严格 0% 融资"
+        vol_badge = f"Vol20 {vol20:.2f}% · 超过 30% 参考线"
         action = (
-            f"严守 V3.2 机械纪律：当前 20 日波动率 {vol20:.1f}% 仍高于 30% 红线，继续 0% 融资保护本金；"
-            "静待波动率回落至 < 30%、站回均线/触发修复条款且信用双灯确认后再右侧介入。"
+            f"严守 V3.2 机械纪律：当前 NDX 20 日波动率 {vol20:.1f}% 已达/高于 30% 参考红线，"
+            "切忌脱离开关纪律主观上杠杆；是否停开或结清严格以顶部 QQQ V3.2 正式周检（无量纲趋势 70%/60% · 修复 75%，双灯红灯新开 −20pp）为准。"
         )
     else:
         headline = (
             f"截至 {cur['date']}，纳指 100 距前高回撤 {_fmt_signed(cur['dd'])}、距 200 日线 {_fmt_signed(cur['dev200'])}，"
-            f"20 日波动率已收敛至 {vol20:.2f}%（< 30% 门槛）；三窗口 +120 日胜率 {wr_span}、"
-            f"120 日主窗 +120d 中位数 {_fmt_signed(s120['median_120'])}，后续节奏按顶部 V3.2 周检开关执行即可。"
+            f"20 日波动率已收敛至 {vol20:.2f}%（< 30% 参考门槛）；三窗口 +120 日胜率 {wr_span}、"
+            f"120 日主窗 +120d 中位数 {_fmt_signed(s120['median_120'])}，后续节奏按顶部 QQQ V3.2 正式周检执行即可。"
         )
         vol_badge = f"Vol20 {vol20:.2f}% · 波动已落回 <30%"
         action = (
-            f"波动率已降至 {vol20:.1f}%（达标 < 30%），历史拟合仅作宏观情景参考；"
-            "是否开仓、档位（65%/75% 或双灯红灯降 20pp）严格以顶部 V3.2 正式周检指令为准。"
+            f"NDX 波动率已降至 {vol20:.1f}%（< 30% 参考线），历史拟合仅作宏观情景参考；"
+            "是否开仓与档位（无量纲趋势 70%/60% · 修复 75%，双灯红灯新开 −20pp，场内叠加相对溢价护栏）严格以顶部 QQQ V3.2 正式周检指令为准。"
         )
 
     return {
@@ -2495,7 +2479,7 @@ def build_ndx_verdict(cur: dict[str, Any], windows: dict[str, dict[str, Any]]) -
         "redlines": [
             (
                 f"信用扩散红线：当前投资级 BAA10Y 报 {cur['baa10y']:.2f}%；"
-                "若 BAA10Y 20 日跳升超 +0.25pp 或 NFCI 转红（V3.2 双灯亮红），说明融资压力向主流企业债传染，新开自动降档 20pp。"
+                "若 BAA10Y 20 日跳升 ≥ +0.25pp 或 NFCI 8 周变化 ≥ +0.12（V3.2 双灯亮红），说明融资压力向主流企业债传染，新开自动降档 20pp。"
             ),
             (
                 f"利率与滞胀红线：当前 10Y 美债报 {cur['dgs10']:.2f}%；"

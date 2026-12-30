@@ -5,6 +5,29 @@
   const byId = id => document.getElementById(id);
   const esc = value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
   const finite = Number.isFinite;
+
+  const stageNumber = new Intl.NumberFormat("en-US", {maximumFractionDigits: 2});
+  function parseFinancingStage(stage) {
+    if (typeof window !== "undefined" && typeof window.parseFinancingStage === "function") {
+      return window.parseFinancingStage(stage);
+    }
+    const result = (kind, pct, label, tone, shortLabel = label) => ({
+      kind, active: pct > 0, cap: pct === null ? null : pct / 100, pct,
+      label, shortLabel, tone, valid: kind !== "empty" && kind !== "unknown",
+    });
+    if (stage == null || stage === "") return result("empty", null, "—", null);
+    if (stage === "flat") return result("flat", 0, "仅底仓", "flat");
+    if (stage === "stopped") return result("stopped", null, "模拟终止", "stopped");
+    if (stage === "first60") return result("legacy_v31", 60, "60% 待首检", "tier60");
+    if (stage === "trim50") return result("legacy_v31", 50, "50% 目标档", "tier50");
+    const match = typeof stage === "string" && /^hold(\d+(?:\.\d+)?(?:e[+-]?\d+)?)$/i.exec(stage);
+    const pct = match ? Number(match[1]) : NaN;
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 200) return result("unknown", null, "档位待核", "unknown");
+    const tone = [35, 40, 45, 50, 55, 60, 65, 70, 75].includes(pct) ? "tier" + pct : "tierCustom";
+    const shortLabel = stageNumber.format(pct) + "%";
+    return result("hold", pct, shortLabel + " 档", tone, shortLabel);
+  }
+
   const fmt = (v, digits = 2) => finite(v) ? v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }) : "—";
   const signed = (v, suffix = "%", digits = 2) => finite(v) ? (v > 0 ? "+" : "") + fmt(v, digits) + suffix : "—";
   const px = n => n.toFixed(2);
@@ -270,14 +293,15 @@
     if (data?.length < 2 || !data?.[0]?.[1] || !data[0][2]) return empty(stage, hud);
     if (deferIfUnmeasured(stage, () => renderBacktestChart(stage, hud, data, opts))) return;
     const rows = data.map(([date, financing, underlying, state]) => ({
-      date, v2: financing / data[0][1] * 100, base: underlying / data[0][2] * 100, state,
+      date, v2: financing / data[0][1] * 100, base: underlying / data[0][2] * 100,
+      stage: parseFinancingStage(state),
     }));
     const values = rows.flatMap(r => [r.v2, r.base]).filter(v => v > 0);
     const log = Math.max(...values) / Math.max(1, Math.min(...values)) > 6;
     const plot = layout(stage, [0, rows.length - 1], values, { log, right: 46 });
     if (!plot) return;
     const { grid, series, dates, top, height } = plot;
-    const periods = stateBands(plot, rows, r => r.state !== "flat", (on, a, b) =>
+    const periods = stateBands(plot, rows, r => r.stage.active, (on, a, b) =>
       on && b > a ? `<rect x="${px(a)}" y="${px(top)}" width="${px(Math.max(0, b - a))}" height="${px(Math.max(0, height))}" fill="var(--ok)" opacity=".075"/>` : "");
     const svg = periods + grid + path(series(rows, r => r.base), "#94a3b8", 1.5)
       + path(series(rows, r => r.v2), primary, 1.65) + dates(rows);
@@ -286,7 +310,7 @@
       read(i) {
         const r = rows[i];
         return pair(`<span>${esc(r.date)}</span><b>V3.2 ${signed(r.v2 - 100)}</b>`,
-          `<span>纯底仓 <b>${signed(r.base - 100)}</b></span><span>${r.state === "flat" ? "仅底仓" : "融资中 · " + esc(r.state)}${log ? " · 对数轴" : ""}</span>`);
+          `<span>纯底仓 <b>${signed(r.base - 100)}</b></span><span>${r.stage.active ? "融资中 · " : ""}${esc(r.stage.label)}${log ? " · 对数轴" : ""}</span>`);
       },
     });
   }
@@ -335,7 +359,7 @@
 
   // Actual rounds use a Gaussian kernel. A three-quantile outline is schematic only.
   // Neither curve is used to derive a probability or a payoff ratio.
-  function returnDistribution(id, { p20, p50, p80 }, rounds = null) {
+  function returnDistribution(id, { p20, p50, p80, horizon }, rounds = null) {
     if (![p20, p50, p80].every(finite) || p20 > p50 || p50 > p80) return "";
     const values = rounds?.sortedRounds.map(r => r.excess) || [];
     const observed = values.length > 0;
@@ -370,15 +394,16 @@
       <path class="area" d="${d} V${base} H${px(side[0][0])} Z" fill="url(#${name})"/>
       ${path(d, tone, 2.1)}`;
     }).join("");
-    const unit = id === "v32" ? "个百分点" : "%";
-    const label = (observed ? "已结束轮次的超额收益分布" : "按第 20、50、80 百分位绘制的收益示意")
+    const unit = rounds?.returnBasis === "fallback_pp" ? " pp" : "%";
+    const basis = unit === " pp" ? "原算术差" : observed || horizon === "round" ? "对数复利超额" : "1 年相对超额";
+    const label = (observed ? `已结束轮次的${basis}分布` : `按第 20、50、80 百分位绘制的${id === "v32" ? basis : "收益"}示意`)
       + `，中位数 ${signed(p50, unit)}，虚线为零`;
     return `<svg viewBox="0 0 320 107" role="img" aria-label="${esc(label)}">
       ${curves}
       ${line(left, base, right, base, "var(--line-strong)")}
       ${line(x(0), 2, x(0), base + 3, muted, 1, 'stroke-dasharray="3 3"')}
       ${ticks.map(n => {
-        const label = signed(n, id === "v32" ? "" : "%", Number.isInteger(n) ? 0 : 1);
+        const label = signed(n, unit, Number.isInteger(n) ? 0 : 1);
         const inset = label.length * 3.6 + 2;
         return text(clamp(x(n), inset, 320 - inset), 102, label, "middle", n ? muted : "var(--ink)");
       }).join("")}
@@ -394,27 +419,26 @@
     const plot = layout(stage, [0, max], [-2, 10, ...curve.map(p => p.g)], { format: v => fmt(v, 0) + "%" });
     if (!plot) return;
     const { x, y, grid, series, labels, left, end, top, height, bottom } = plot;
-    const safe = clamp(model.safeCapPct, 0, max);
-    const half = model.halfKellyMarginPct;
-    const safeW = Math.max(0, x(safe) - left);
-    const highlight = safeW > 0 ? `<rect x="${px(left)}" y="${px(top)}" width="${px(safeW)}" height="${px(Math.max(0, height))}" fill="var(--ok)" opacity=".085" rx="5"/>` : "";
-    const markers = curve.filter(p => [0,35,65,75].includes(p.marginPct))
-      .map(p => dot(x(p.marginPct), y(p.g), p.g >= base ? "var(--ok)" : "var(--danger)")).join("");
+    const half = clamp(model.safeCapPct, 0, max);
+    const reference = line(x(half), top, x(half), bottom, "#7890aa", 1.4, 'stroke-dasharray="4 4"')
+      + text(x(half) + 3, top + 11, `模型半凯利参考 ${half}%`, "start");
+    const markers = model.tiers.map(p => dot(x(p.marginPct), y(p.g),
+      p.tied ? muted : p.beatsBase ? primary : "var(--danger)")).join("");
     const curvePath = series(curve, r => r.g, r => r.marginPct);
-    const svg = highlight + grid
+    const svg = grid
       + `<path d="${curvePath} V${px(y(base))} H${px(left)}Z" fill="var(--brand)" opacity=".075"/>`
       + line(left, y(0), end, y(0), "var(--warn)", .9)
       + line(left, y(base), end, y(base), muted, .8, 'stroke-dasharray="4 3"')
-      + (half > 0 && half <= max ? line(x(half), top, x(half), bottom, "var(--ok)", 1, 'stroke-dasharray="3 4"') : "")
+      + reference
       + path(curvePath, primary, 2.3) + markers
       + labels([0, 35, 75, 110, 150], v => v + "%");
     mount(stage, hud, opts, plot, {
-      label: "融资比例与年化净复利", svg, initial: curve.findIndex(r => r.marginPct === 65),
+      label: "融资比例与对数增长率", svg, initial: 0,
       points: curve.map(p => [p.marginPct, p.g]),
       read(i) {
         const p = curve[i];
-        return pair(`<span>融资 <b>${p.marginPct}%</b> · ${fmt(p.L)}×</span><b>年化复利 ${signed(p.g)}</b>`,
-          `<span>波动损耗 <b>−${fmt(p.drag, 1)}%</b></span><span>较底仓 <b>${signed(p.g - base, " 个百分点")}</b></span>`);
+        return pair(`<span>融资 <b>${p.marginPct}%</b> · ${fmt(p.L)}×</span><b>对数增长率 ${signed(p.g)}</b>`,
+          `<span>波动损耗 <b>−${fmt(p.drag, 1)}%</b></span><span>较底仓 <b>${esc(p.deltaText)} pp/年</b></span>`);
       },
     });
   }
@@ -423,7 +447,10 @@
     if (!stage) return;
     if (!rows?.length) return empty(stage, hud);
     if (deferIfUnmeasured(stage, () => renderWaterfallChart(stage, hud, rows, mean, opts))) return;
-    const plot = layout(stage, [0, rows.length], [0, ...rows.map(r => r.excess)], { format: v => fmt(v, 0) });
+    const legacy = rows[0].returnBasis === "fallback_pp";
+    const unit = legacy ? " pp" : "%";
+    const basis = legacy ? "原算术差" : "对数复利超额";
+    const plot = layout(stage, [0, rows.length], [0, ...rows.map(r => r.excess)], { format: v => fmt(v, 0) + unit });
     if (!plot) return;
     const { x, y, grid, left, end, top, height, W, H, width } = plot;
     const tail = rows.findIndex(r => r.isTopTail);
@@ -439,14 +466,15 @@
     const svg = grid + (tailW > 0 ? `<rect x="${px(x(tail))}" y="${px(top)}" width="${px(tailW)}" height="${px(Math.max(0, height))}" fill="var(--warn)" opacity=".07"/>` : "")
       + line(left, zero, end, zero, "var(--line-strong)") + bars
       + (finite(mean) ? line(left, y(mean), end, y(mean), muted, .95, 'stroke-dasharray="3 3"') : "")
-      + text(left, H - 5, "最低超额", "start") + text((W - 36) / 2, H - 5, "均值 " + signed(mean, " 个百分点"))
+      + text(left, H - 5, "最低超额", "start") + text((W - 36) / 2, H - 5, "均值 " + signed(mean, unit))
       + text(end, H - 5, "最高超额", "end");
     mount(stage, hud, opts, plot, {
-      label: "各轮融资超额收益从低到高排列", svg, points: rows.map((r, i) => [i + .5, r.excess]),
+      label: `各轮融资${basis}从低到高排列`, svg, points: rows.map((r, i) => [i + .5, r.excess]),
       read(i) {
         const r = rows[i];
-        return pair(`<span>排名 ${rows.length - i} / ${rows.length}</span><b>超额 ${signed(r.excess, " 个百分点")}</b>`,
-          `<span>${esc(r.start_date)} 至 ${esc(r.end_date)}</span><span>${r.days != null ? "持仓 " + r.days + " 天" : ""}</span>`);
+        const other = finite(r.relExcess) ? `<span>相对 S/B−1 ${signed(r.relExcess)}</span>` : "";
+        return pair(`<span>排名 ${rows.length - i} / ${rows.length}</span><b>${basis} ${signed(r.excess, unit)}</b>`,
+          `${other}<span>${r.days != null ? "持仓 " + r.days + " 天" : ""}</span><span>${esc(r.start_date)} 至 ${esc(r.end_date)}</span>`);
       },
     });
   }

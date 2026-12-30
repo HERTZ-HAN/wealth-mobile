@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import mobile from "../public/js/mobile-app-v2.js";
 
 import {
   encryptVaultPayload,
@@ -189,6 +190,43 @@ function testPublicSnapshotIntegrity() {
   assert.deepEqual(replay.extended_replay.rounds, full.rounds);
   assert.equal(replay.extended_replay.series.length, full.series.length);
   assert.ok(full.series.length > 10000);
+  assert.equal(summary.series_deferred, true);
+  assert.equal(summary.decisions, undefined);
+  assert.equal(summary.ev_snapshot.dataSource, "snapshot");
+  assert.ok(Buffer.byteLength(JSON.stringify(summary.ev_snapshot)) < 12000);
+  const coreStats = mobile.computeV32Stats(structuredClone(core));
+  const margin = structuredClone(data.readings.QQQ.margin);
+  const recomputed = mobile.computeV32Stats(margin);
+  assert.equal(recomputed.dataSource, "snapshot");
+  assert.deepEqual(coreStats, recomputed);
+  const after = structuredClone(core);
+  after.readings.QQQ.margin.extended_replay = structuredClone(replay.extended_replay);
+  assert.deepEqual(mobile.computeV32Stats(after), coreStats);
+  for (const mode of ["1y", "round"]) {
+    assert.deepEqual(mobile.v32Card(structuredClone(core), mode), mobile.v32Card(after, mode));
+  }
+  for (const r of [margin, margin.full_replay, margin.extended_replay, summary]) {
+    assert.equal(r.macro_policy, "production_fred_full_history");
+    assert.equal(r.strategy_revision, "v32_dim_two_tier_20261225");
+    assert.equal(r.legacy_fallback_opens, 0);
+  }
+  assert.equal(full.comparisons.always55.target_cap, .65);
+  assert.ok(full.decisions.every(d => ["green", "red", null].includes(d.v2_light_state)));
+  const opens = full.decisions.filter(d => d.v2_action === "open");
+  assert.ok(opens.every(d => ["trend", "repair"].includes(d.v2_entry_kind) && d.v2_base_cap === d.v2_entry_cap &&
+    d.v2_discount === 0 && (d.v2_entry_kind === "repair" || ["tight", "wide"].includes(d.v2_compression_state))));
+  if (margin.as_of === "2026-12-24") {
+    const one = margin.diagnostics.rolling_excess.rows[0];
+    assert.deepEqual([one.years, one.samples, one.win_rate], [1, 1988, 74.90]);
+    assert.equal(full.decisions.filter(d => d.v2_light_state === "red").length, 320);
+    assert.equal(opens.length, 71);
+    assert.deepEqual(coreStats.switchRef, mobile.computeV32Stats({}).switchRef);
+  }
+  const changed = structuredClone(margin.extended_replay);
+  changed.series[1][3] = "hold71.5098295359";
+  assert.equal(mobile.computeV32Stats({extended_replay: changed}).dataSource, "snapshot");
+  assert.deepEqual(mobile.buildKellyModel({}, {}).tiers.map(t => t.marginPct), [0, 40, 60, 70, 75]);
+  console.log("✓ [PASS] V3.2 EV core / replay / public deep equality, weekly lights and audit metadata");
   console.log("✓ [PASS] Core snapshot, deferred replay and full snapshot agree");
   console.log("✓ [PASS] 公开行情快照结构完整且个人告警节点彻底清空");
 }
@@ -401,11 +439,41 @@ function testQqqmWeeklyReview() {
   console.log("✓ [PASS] QQQM weekly review dates, midweek previews and overdue reminders");
 }
 
+function testFinancingRecords() {
+  const source = fs.readFileSync(path.join(PUBLIC_DIR, "js", "mobile-app-v2.js"), "utf8");
+  const api = vm.runInNewContext(source.replace(/\}\)\(\);\s*$/, `
+    return {financingRecordCap, financingCapText, heldLabel, backtestStopLabel};
+  })();`), { document: { readyState: "loading", addEventListener() {} } });
+  const flat = {status: "flat", cap: .65};
+  const held = {status: "held", cap: .715098295359};
+  for (const entry of [null, ...["wait_signal", "wait_macro", "wait_premium", "blocked_premium", "off", "hold_only"]
+    .map(status => ({status, cap: .6})), ...[null, undefined, 0, -1, Infinity, "0.7"].map(cap => ({status: "ready", cap}))]) {
+    assert.equal(api.financingRecordCap("held", {pos: flat, entry}), null);
+    assert.equal(api.financingRecordCap("held", {pos: held, entry}), held.cap);
+  }
+  const entry = {status: "ready", cap: .585};
+  assert.equal(api.financingRecordCap("held", {pos: held, entry}), held.cap);
+  assert.equal(api.financingRecordCap("held", {pos: flat, entry}), .585);
+  assert.equal(api.financingRecordCap("flat", {pos: held, entry}), 0);
+  assert.equal(api.heldLabel(null), "已融资（额度待核）");
+  assert.equal(api.financingCapText(held.cap), "71.51%");
+  assert.equal(api.financingCapText(.75), "75%");
+  assert.equal(api.backtestStopLabel(null), "未触发模拟强平");
+  for (const reason of ["open_liquidation", "intraday_liquidation", "margin_call_liquidation"]) {
+    assert.match(api.backtestStopLabel({reason, date: "2026-12-24"}), /模拟强平 · 2026-12-24/);
+  }
+  for (const reason of ["repayment_shortfall", "maturity_not_renewed"]) {
+    assert.match(api.backtestStopLabel({reason}), /模拟终止/);
+  }
+  console.log("✓ [PASS] Manual caps, missing data, repeat clicks and fractional precision");
+}
+
 async function main() {
   await testNodeToWebCryptoInterop();
   testTamperAndWrongPasswordRejection();
   await testMultiAccountIsolationAndInterop();
   testPublicSnapshotIntegrity();
+  testFinancingRecords();
   testPwaAssets();
   testPageLinksAndVersions();
   testQqqmWeeklyReview();

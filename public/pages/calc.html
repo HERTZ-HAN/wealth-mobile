@@ -244,20 +244,21 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
 #fixed-backtest > summary { cursor: pointer; font-weight: 650; padding: 10px 2px; }
 #fixed-backtest > section { margin-block: 10px; }
 </style>
-<link rel="stylesheet" href="../css/vendor/v2-charts.css?v=20261126-6575">
-<link rel="stylesheet" href="../css/vendor/v3-backtest.css?v=20261126-6575">
-<link rel="stylesheet" href="../css/vendor/v2-montecarlo.css?v=20261126-6575">
-<link rel="stylesheet" href="../css/vendor/v2-command-palette.css?v=20261126-6575">
-<link rel="stylesheet" href="../css/vendor/v2-ambient.css?v=20261126-6575">
-<script src="../js/vendor/v2-charts.js?v=20261126-6575" defer></script>
-<script src="../js/vendor/v2-montecarlo.js?v=20261126-6575" defer></script>
-<script src="../js/vendor/v3-backtest.js?v=20261126-6575" defer></script>
-<script src="../js/vendor/v2-command-palette.js?v=20261214-p0" defer></script>
-<script src="../js/vendor/v2-ambient.js?v=20261126-6575" defer></script>
+<link rel="stylesheet" href="../css/vendor/v2-charts.css?v=20261226-p3">
+<link rel="stylesheet" href="../css/vendor/v3-backtest.css?v=20261226-p3">
+<link rel="stylesheet" href="../css/vendor/v2-montecarlo.css?v=20261226-p3">
+<link rel="stylesheet" href="../css/vendor/v2-command-palette.css?v=20261226-p3">
+<link rel="stylesheet" href="../css/vendor/v2-ambient.css?v=20261226-p3">
+<script src="../js/vendor/v2-charts.js?v=20261226-p3" defer></script>
+<script src="../js/vendor/v2-ev-core.js?v=20261226-p3" defer></script>
+<script src="../js/vendor/v2-montecarlo.js?v=20261226-p3" defer></script>
+<script src="../js/vendor/v3-backtest.js?v=20261226-p3" defer></script>
+<script src="../js/vendor/v2-command-palette.js?v=20261226-p3" defer></script>
+<script src="../js/vendor/v2-ambient.js?v=20261226-p3" defer></script>
 
-<link rel="icon" type="image/png" href="../icons/icon-192.png?v=20261223-v4.3.2">
-<link rel="stylesheet" href="../css/reader.css?v=20261223-v4.3.2">
-<script src="../js/reader.js?v=20261223-v4.3.2"></script>
+<link rel="icon" type="image/png" href="../icons/icon-192.png?v=20261230-v4.4.1">
+<link rel="stylesheet" href="../css/reader.css?v=20261230-v4.4.1">
+<script src="../js/reader.js?v=20261230-v4.4.1"></script>
 </head>
 <body data-reader="calculator">
 <div class="wm-back-bar"><a class="wm-back-btn" href="../index.html#tab-more" aria-label="返回研究"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>研究</a><span class="wm-back-title">两融担保与压力测算器</span><button class="wm-contents" type="button" aria-haspopup="dialog">目录</button></div>
@@ -439,7 +440,7 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
 
 <div id="v-strategy" class="view">
   <section class="verdict">
-    <p><b>当前策略 · 纳指周检分档融资 V3.2（省心均衡版：趋势 65% ／ 修复 75%，红灯 45% ／ 55%，卖券还款盈利留股）</b>。<a href="../index.html#tab-today">查看工作台本周档位</a>。</p>
+    <p><b>当前策略 · 纳指周检分档融资 V3.2（无量纲压缩两档：趋势压紧 70% ／ 拉开 60%，修复 75%，红灯 50% ／ 40% ／ 55%，卖券还款盈利留股）</b>。<a href="../index.html#tab-today">查看工作台本周档位</a>。</p>
   </section>
   <section class="verdict" id="s-verdict"></section>
 
@@ -546,7 +547,7 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
         <tr><td>融资利率</td><td>协议利率 2.80%，罚息 8.35%，券商可调整。按实际天数单利计息，年利率除以 360，算头不算尾，一般合约了结时扣收</td><td>相当于年化约 2.84%，且不复利。关掉融资就停止计息</td></tr>
         <tr><td>交易佣金</td><td>一般 ETF 场内佣金在万 0.5–万 1 左右（具体以开户券商费率表与最低收费规则为准）</td><td>低频周检策略下佣金占比极低，核心摩擦成本来自场内溢价与融资利息</td></tr>
         <tr><td>融资资格与保证金</td><td>159696、513390、513650、513500 均为融资标的。原保证金比例 1.00；沪深北交易所自 2026-11-30 起将最低融资保证金比例由 100% 下调至 80%（具体以各自开户券商 App 公示为准）</td><td>保证金比例降至 0.80 后，折算率 0.90 的标的理论可融上限升至 112.5%</td></tr>
-        <tr><td>担保品折算率</td><td>纳指：159696 是 0.90，513390 是 0.70。标普：513650 是 0.90，513500 是 0.70</td><td>若保证金比例仍按 1.00 计，融 75% 仅折算率 0.90 的标的够用；若按 0.80 新规执行，折算率 0.70 的标的上限升至 87.5%（两只均够开满 65%／75%）</td></tr>
+        <tr><td>担保品折算率</td><td>纳指：159696 是 0.90，513390 是 0.70。标普：513650 是 0.90，513500 是 0.70</td><td>若保证金比例仍按 1.00 计，融 75% 仅折算率 0.90 的标的够用；若按 0.80 新规执行，折算率 0.70 的标的上限升至 87.5%（两只均够开满 70%／60% 趋势档与 75% 修复档）</td></tr>
         <tr><td>追保线 130%</td><td>日终低于 130%，T+1 内要追加担保物或了结，使日终比例不低于警戒线 140%，否则强平</td><td>要补到 140%，不是刚回到 130%，反应时间只有 1 天</td></tr>
         <tr><td>最低线 115%</td><td>盘中任一时点低于 115%，可被强平</td><td>从 130% 再跌约 11.5% 就到这条线，隔夜大跌开盘就可能触发</td></tr>
         <tr><td>合约期限</td><td>单笔原则上不超过 6 个月。合同一年，到期自动延续</td><td>和回测假设一致</td></tr>
@@ -579,7 +580,7 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
   <section>
     <h2>V3.2 周检规则</h2>
     <ol class="steps">
-      <li><b>新开。</b>以成交前净资产为基准，趋势开仓 65%，修复开仓 75%。任一双灯转红时，新开降至 45% 或 55%。双灯数据待确认时暂停给出新开额度。</li>
+      <li><b>新开。</b>以成交前净资产为基准，采用无量纲压缩两档：趋势开仓看近 20 日六线（SMA/EMA 20·60·120）最窄带宽除以 60 日年化波动率，低于 28.17%（蓄势压紧）开仓 70%，否则（已经拉开）开仓 60%；修复条款优先，保持 75%。任一双灯转红时新开减 20 个百分点（50% ／ 40% ／ 55%）。缺少有效压缩读数时趋势兼容回退 65%（红灯 45%）；双灯数据待确认时暂停给出新开额度。</li>
       <li><b>场内溢价。</b>上一场内收盘估算溢价高于过去 60 个交易日中位数加 3 个百分点时，超额部分乘 3 从开仓比例扣除，最低为 0%。过去 60 个交易日须有至少 20 个有效读数。</li>
       <li><b>持仓与盈利留存。</b>V2 周检允许时维持现有融资；关闭时执行卖券还款结清本息，偿债后剩余的盈利份额直接原地保留并入底仓（亏损轮则微卖底仓补齐差额使负债清零）。QQQ 使用下一有效美股开盘，场内 ETF 使用开盘前已知的已完成美股周检。</li>
     </ol>
@@ -606,7 +607,7 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
 
 
 <div id="v-backtest" class="view" hidden>
-  <section class="v3-account-backtest" data-v3-local aria-label="V3.2 回测总览"><p class="v3-note">等待本机 V3.2 回测快照。</p></section>
+  <section class="v3-account-backtest" data-v3-local data-v3-public-snapshot="../data/snapshot-public.js" aria-label="V3.2 回测总览"><p class="v3-note">正在加载 V3.2 公开回测快照…</p></section>
   <details id="fixed-backtest" >
   <summary>历史固定档回测 · 纳指与标普</summary>
   <div id="bt-archive-controls"></div>
@@ -1657,10 +1658,62 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
     return { live: false, date: REPORT.asof, list };
   }
 
+  function statusFromWorkbench(snap) {
+    const q = snap?.readings?.QQQ;
+    const s = snap?.readings?.['^GSPC'];
+    const qw = q?.weekly?.at(-1);
+    const sw = s?.weekly?.at(-1);
+    if (!qw?.date || !sw?.date) return null;
+    const toRow = (key, name, src, r, funds) => ({
+      key, name, src, date: r.date, price: r.price, ma200: r.ma200,
+      open_line: r.upper, keep_line: r.lower, ma20: r.ma20, ma20_up: Boolean(r.ma20_up),
+      vol: Number(r.volatility), th: Number(r.threshold), dd: Number(r.drawdown),
+      vol_ok: Boolean(r.vol_ok), repair: Boolean(r.repair),
+      trend_keep: Boolean(r.trend_keep), trend_open: Boolean(r.trend_start),
+      if_on: r.keep ? '继续持有' : '还清', if_off: r.start ? '新开' : '不开',
+      state: r.state, funds,
+    });
+    const plan = q?.financing_plan;
+    const etfs = plan?.etfs || {};
+    const fundNames = { '159696': '纳指ETF易方达', '513390': '纳指100ETF博时', '513100': '纳指ETF国泰', '159941': '纳指ETF广发' };
+    const ndxFunds = Object.entries(etfs).map(([code, item]) => {
+      const prem = item?.premium || {};
+      const hasNums = Number.isFinite(prem.previous) && Number.isFinite(prem.median);
+      const gate = !plan?.keep ? '还清' : !plan?.start ? '不新开' : item?.status === 'ready' && item?.cap > 0 ? '可开' : item?.status === 'wait_premium' ? '待收盘溢价' : '不新开';
+      return {
+        code, name: fundNames[code] || code, key: 'ndx', date: prem.date || qw.date,
+        prem: hasNums ? Number((prem.previous * 100).toFixed(2)) : '—',
+        med: hasNums ? Number((prem.median * 100).toFixed(2)) : null,
+        gap: hasNums ? (prem.previous - prem.median) * 100 : 0, gate,
+      };
+    });
+    const ts = Date.parse(snap.updated);
+    const updatedText = Number.isFinite(ts)
+      ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' }).format(ts) + ' 北京时间'
+      : qw.date;
+    const usd = plan?.usd;
+    const capNote = usd?.status === 'ready' && Number.isFinite(usd.cap)
+      ? `（美元计划上限 ${Number((usd.cap * 100).toFixed(2))}%${usd.reason ? ' · ' + usd.reason : ''}）`
+      : '';
+    return {
+      live: true, fromWorkbench: true, archived: false,
+      date: qw.date, generated: updatedText, stale: snap.error ? '实时快照告警，请核对工作台' : '',
+      capNote,
+      list: [toRow('ndx', '纳指 100', 'QQQ', qw, ndxFunds), toRow('spx', '标普 500', '标普指数', sw, [])],
+    };
+  }
+
   function currentStatus() {
+    const wb = typeof window !== 'undefined' ? statusFromWorkbench(window.wealthGuideV2) : null;
+    if (wb && (!LIVE?.us_date || wb.date >= LIVE.us_date)) return wb;
     if (!LIVE) return snapshotStatus();
+    const ageDays = (Date.now() - Date.parse(LIVE.us_date + 'T21:00:00Z')) / 86400000;
+    const archived = Number.isFinite(ageDays) && ageDays > 7;
+    const stale = archived
+      ? `注意：内嵌数据为 ${LIVE.us_date} 历史研究归档快照（已过时，非当前操作指令），最新实盘指令请查看工作台或等待实时快照加载`
+      : (LIVE.stale || '');
     const list = ['ndx', 'spx'].map((k) => Object.assign({}, LIVE.indices[k], { funds: LIVE.funds.filter((f) => f.key === k) }));
-    return { live: true, date: LIVE.us_date, generated: LIVE.generated, stale: LIVE.stale, list };
+    return { live: !archived, archived, date: LIVE.us_date, generated: LIVE.generated, stale, list };
   }
 
   const fmtNum = (x) => Number(x).toLocaleString('en-US', { maximumFractionDigits: 1 });
@@ -1683,9 +1736,13 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
 
   function renderStatus() {
     const c = currentStatus();
-    $('s-status-lead').textContent = c.live
-      ? `基础信号截至 ${c.date} 美股收盘，${c.generated} 更新。${c.stale ? c.stale + '。' : ''}溢价用当天收盘价对比两场前公布的净值（按指数和汇率滚动）。`
-      : `截至 ${c.date} 美股收盘（回测快照）。`;
+    $('s-status-lead').textContent = c.fromWorkbench
+      ? `实时工作台快照 · 截至 ${c.date} 美股收盘，${c.generated} 更新${c.capNote || ''}。${c.stale ? c.stale + '。' : ''}`
+      : c.archived
+        ? c.stale + '。'
+        : c.live
+          ? `基础信号截至 ${c.date} 美股收盘，${c.generated} 更新。${c.stale ? c.stale + '。' : ''}溢价用当天收盘价对比两场前公布的净值（按指数和汇率滚动）。`
+          : `截至 ${c.date} 美股收盘（回测快照）。`;
     $('s-status').innerHTML = c.list.map(statusBlock).join('');
   }
 
@@ -1852,7 +1909,7 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
   }
 
   function renderSize() {
-    const rows = [10, 20, 30, 45, 55, 65, 70, 75].map((lev) => {
+    const rows = [10, 20, 30, 40, 50, 55, 60, 70, 75].map((lev) => {
       const L = lev / 100;
       const m = sizeModel(L, 0.1), m0 = sizeModel(L, 0);
       const t = account(0.5, m);
@@ -1944,6 +2001,12 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
 
   function initStrategy() {
     renderStatus();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('wealth:snapshot-loaded', () => {
+        renderStatus();
+        renderLive();
+      });
+    }
     initFinancingObservation();
     renderEtfTables();
     const el = $('c-prem');
@@ -2188,8 +2251,13 @@ table.wrap-cells td { white-space: normal; min-width: 6em; vertical-align: top; 
       const prem = s.funds.filter((f) => f.gate === '还清' || f.gate === '不新开').map((f) => `${f.name.replace(/^.*ETF/, '')}${f.gate}`).join('，');
       return `<div class="live-card"><div class="k">${s.name}</div><div class="st-result ${st[0]}">${s.state}</div><div class="s">融资开着：${s.if_on}；没开：${s.if_off}${prem ? `。溢价（验证中）：${prem}` : ''}</div></div>`;
     };
-    const when = c.live ? `截至 ${c.date} 美股收盘，${c.generated} 更新` : `截至 ${c.date} 美股收盘，回测快照`;
-    $('r-live').innerHTML = `<h2>最近一次周检</h2><p class="lead">${when}。${c.stale ? c.stale + '。' : ''}逐项读数见<a href="#strategy">策略页</a>。</p><div class="live-grid">${c.list.map(card).join('')}</div>`;
+    const heading = c.fromWorkbench ? '最新工作台周检（实时同步）' : c.archived ? '历史研究周检归档（非当前信号）' : '最近一次周检';
+    const when = c.fromWorkbench
+      ? `截至 ${c.date} 美股收盘，${c.generated} 更新${c.capNote || ''}`
+      : c.archived
+        ? `内嵌归档截至 ${c.date} 美股收盘（${c.generated} 生成，已过期）`
+        : c.live ? `截至 ${c.date} 美股收盘，${c.generated} 更新` : `截至 ${c.date} 美股收盘，回测快照`;
+    $('r-live').innerHTML = `<h2>${heading}</h2><p class="lead">${when}。${c.stale ? c.stale + '。' : ''}逐项读数见<a href="#strategy">策略页</a>。</p><div class="live-grid">${c.list.map(card).join('')}</div>`;
   }
 
   function renderReview() {

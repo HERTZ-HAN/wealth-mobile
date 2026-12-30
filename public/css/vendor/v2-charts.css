@@ -255,13 +255,18 @@
 .v2-chart-signal-hold { background: var(--v2-hold-bg); }
 .v2-chart-signal-off { background: var(--v2-off-bg); }
 .v2-chart-flat, .v2-chart-exposure-band[data-tone="flat"] { background: #8c9ca1; fill: #8c9ca1; }
-.v2-chart-tier60, .v2-chart-exposure-band[data-tone="tier60"] { background: #5a948b; fill: #5a948b; }
 .v2-chart-tier35, .v2-chart-exposure-band[data-tone="tier35"] { background: #ba794a; fill: #ba794a; }
+.v2-chart-tier40, .v2-chart-exposure-band[data-tone="tier40"] { background: #c26d5a; fill: #c26d5a; }
 .v2-chart-tier45, .v2-chart-exposure-band[data-tone="tier45"] { background: #a66b8e; fill: #a66b8e; }
-.v2-chart-tier55, .v2-chart-exposure-band[data-tone="tier55"] { background: #5a948b; fill: #5a948b; }
+.v2-chart-tier50, .v2-chart-exposure-band[data-tone="tier50"] { background: #d97706; fill: #d97706; }
+.v2-chart-tier55, .v2-chart-exposure-band[data-tone="tier55"] { background: #0d9488; fill: #0d9488; }
+.v2-chart-tier60, .v2-chart-exposure-band[data-tone="tier60"] { background: #2f855a; fill: #2f855a; }
 .v2-chart-tier65, .v2-chart-exposure-band[data-tone="tier65"] { background: var(--accent); fill: var(--accent); }
-.v2-chart-tier75, .v2-chart-exposure-band[data-tone="tier75"] { background: #2563eb; fill: #2563eb; }
-.v2-chart-tier50, .v2-chart-exposure-band[data-tone="tier50"] { background: var(--warn); fill: var(--warn); }
+.v2-chart-tier70, .v2-chart-exposure-band[data-tone="tier70"] { background: #2563eb; fill: #2563eb; }
+.v2-chart-tier75, .v2-chart-exposure-band[data-tone="tier75"] { background: #4f46e5; fill: #4f46e5; }
+.v2-chart-tierCustom, .v2-chart-exposure-band[data-tone="tierCustom"] { background: #7c3aed; fill: #7c3aed; }
+.v2-chart-stopped, .v2-chart-exposure-band[data-tone="stopped"] { background: #dc2626; fill: #dc2626; }
+.v2-chart-unknown, .v2-chart-exposure-band[data-tone="unknown"] { background: #b45309; fill: #b45309; }
 
 .v2-chart-events {
   display: flex;
@@ -766,7 +771,6 @@
 .v2-chart-signal-band[data-tone="on"] { fill: color-mix(in srgb, var(--ok) 9%, transparent); }
 .v2-chart-signal-band[data-tone="hold"] { fill: color-mix(in srgb, var(--warn) 9%, transparent); }
 .v2-chart-signal-band[data-tone="off"] { fill: color-mix(in srgb, var(--danger) 9%, transparent); }
-.v2-chart-exposure-band[data-tone="stopped"] { fill: var(--danger); }
 
 .v2-chart-footnotes {
   margin-top: 10px;

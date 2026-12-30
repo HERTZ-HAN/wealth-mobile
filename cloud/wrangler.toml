@@ -1,6 +1,11 @@
 name = "wealth-mobile-sync"
 main = "src/worker.js"
-compatibility_date = "2026-12-19"
+compatibility_date = "2026-12-30"
+workers_dev = true
+routes = [
+  { pattern = "otterwealth.win", custom_domain = true },
+  { pattern = "www.otterwealth.win", custom_domain = true }
+]
 
 [observability]
 enabled = true
@@ -9,10 +14,9 @@ enabled = true
 enabled = true
 
 [vars]
-ALLOWED_ORIGINS = "https://hertz-han.github.io"
+ALLOWED_ORIGINS = "https://otterwealth.win,https://www.otterwealth.win,https://hertz-han.github.io"
+UPSTREAM_PAGES_BASE = "https://hertz-han.github.io/wealth-mobile"
 
-# 首次部署时通过 `npx wrangler d1 create wealth-mobile-ledgers` 创建后，
-# 将返回的 database_id 填入下方即可启用。
 [[d1_databases]]
 binding = "DB"
 database_name = "wealth-mobile-ledgers"

@@ -2,9 +2,42 @@
   "use strict";
 
   const moves = {open: "开融资", topup: "加至 65%", trim: "止盈降档", close: "结清融资"};
-  const stages = {flat: "仅底仓", hold35: "35%", hold45: "45%", hold55: "55%", hold65: "65%", hold75: "75%",
-    first60: "60%", hold60: "60%", trim50: "50% 目标档", stopped: "模拟终止"};
-  const strategies = [["v2", "V3.2 (65%/75%)"], ["base", "纯底仓 0%"], ["always55", "一直融资 65%"], ["v31", "旧 V3.1"]];
+
+  const stageNumber = new Intl.NumberFormat("en-US", {maximumFractionDigits: 2});
+  function parseFinancingStage(stage) {
+    if (typeof window !== "undefined" && typeof window.parseFinancingStage === "function") {
+      return window.parseFinancingStage(stage);
+    }
+    const result = (kind, pct, label, tone, shortLabel = label) => ({
+      kind, active: pct > 0, cap: pct === null ? null : pct / 100, pct,
+      label, shortLabel, tone, valid: kind !== "empty" && kind !== "unknown",
+    });
+    if (stage == null || stage === "") return result("empty", null, "—", null);
+    if (stage === "flat") return result("flat", 0, "仅底仓", "flat");
+    if (stage === "stopped") return result("stopped", null, "模拟终止", "stopped");
+    if (stage === "first60") return result("legacy_v31", 60, "60% 待首检", "tier60");
+    if (stage === "trim50") return result("legacy_v31", 50, "50% 目标档", "tier50");
+    const match = typeof stage === "string" && /^hold(\d+(?:\.\d+)?(?:e[+-]?\d+)?)$/i.exec(stage);
+    const pct = match ? Number(match[1]) : NaN;
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 200) return result("unknown", null, "档位待核", "unknown");
+    const tone = [35, 40, 45, 50, 55, 60, 65, 70, 75].includes(pct) ? "tier" + pct : "tierCustom";
+    const shortLabel = stageNumber.format(pct) + "%";
+    return result("hold", pct, shortLabel + " 档", tone, shortLabel);
+  }
+
+  function backtestLabels(margin, daily) {
+    const v32 = margin.strategy_version === "V3.2";
+    const label = v32 ? "V3.2" : "V3.1 旧版";
+    const twoTier = v32 && (margin.trend_sizing_mode === "dim_two_tier" || daily.some(row => {
+      const stage = parseFinancingStage(row.financingStage);
+      return stage.kind === "hold" && ([40, 50, 60, 70].includes(stage.pct) || stage.tone === "tierCustom");
+    }));
+    const heading = !v32 ? label + " 回测总览" : twoTier
+      ? "V3.2 回测总览 · 趋势 70%/60% / 修复 75%" : "V3.2 回测总览 · 趋势 65% / 修复 75%";
+    const strategyLabel = !v32 ? label : twoTier ? "V3.2（70%/60% · 修复 75%）" : "V3.2 (65%/75%)";
+    return {v32, label, twoTier, heading, strategyLabel};
+  }
+
   const curveNames = ["strategy", "base", "always55", "v31"];
   const sessions = {open: "开盘", intraday: "盘中", close: "收盘"};
   const views = [["curves", "净值与回撤"], ["years", "分年结果"], ["funding", "融资开关"]];
@@ -352,17 +385,95 @@
     });
   }
 
-  function computeRoundPayoffProfile(rounds, daily) {
+  // Shared with the always-loaded radar so both views use identical daily intervals;
+  // includes a lightweight standalone fallback when mounted without v2-ev-core.js.
+  const standaloneEvCore = (() => {
+    const roundTo = (v, d = 2) => Number.isFinite(v) ? Number(v.toFixed(d)) : null;
+    const closedRoundReturns = all => {
+      const included = [];
+      let excluded = 0;
+      for (const r of Array.isArray(all) ? all : []) {
+        if (!r || r.status === "open") continue;
+        const s = Number(r.strategy_return), b = Number(r.base_return), ex = Number(r.excess_vs_base);
+        const days = r.start_date && r.end_date ? Math.max(1, Math.round((Date.parse(r.end_date) - Date.parse(r.start_date)) / dayMs)) : null;
+        if (Number.isFinite(s) && Number.isFinite(b) && s > -100 && b > -100) {
+          const excess = Math.log((1 + s / 100) / (1 + b / 100)) * 100;
+          included.push({...r, excess, relExcess: ((1 + s / 100) / (1 + b / 100) - 1) * 100, rawPp: Number.isFinite(ex) ? ex : s - b, days, returnBasis: "log_rel"});
+        } else if (Number.isFinite(ex)) {
+          included.push({...r, excess: ex, relExcess: null, rawPp: ex, days, returnBasis: "fallback_pp"});
+        } else excluded += 1;
+      }
+      return {included, excluded};
+    };
+    const payoffStats = list => {
+      const nRaw = list.length;
+      if (!nRaw) return null;
+      const sorted = list.map(r => r.excess).sort((a, b) => a - b);
+      const q = p => { const k = (nRaw - 1) * p; return sorted[Math.floor(k)] + (sorted[Math.ceil(k)] - sorted[Math.floor(k)]) * (k % 1); };
+      let wins = 0, losses = 0, sumWin = 0, sumLoss = 0;
+      for (const x of sorted) { if (x > 0) { wins += 1; sumWin += x; } else if (x < 0) { losses += 1; sumLoss -= x; } }
+      const tail = sorted.slice(0, Math.max(1, Math.floor(nRaw / 10)));
+      const muPos = sumWin / nRaw, muNeg = sumLoss / nRaw;
+      return {
+        nRaw, wins, losses, ties: nRaw - wins - losses, wr: wins * 100 / nRaw, muPos, muNeg,
+        ev: muPos - muNeg, omega: sumLoss ? sumWin / sumLoss : sumWin ? null : 0,
+        avgWin: wins ? sumWin / wins : null, avgLoss: losses ? -sumLoss / losses : null,
+        p20: q(0.2), p50: q(0.5), p80: q(0.8), cvar10: tail.reduce((a, x) => a + x, 0) / tail.length,
+        timeWeightedOmega: null,
+      };
+    };
+    const applyBayesianShrinkage = (bucket, prior, kappa = 10) => {
+      const n = bucket.nRaw || 0;
+      const w = prior && kappa > 0 && !bucket.isFullBase ? n / (n + kappa) : 1;
+      const sPos = prior ? w * bucket.muPos + (1 - w) * prior.muPos : bucket.muPos;
+      const sNeg = prior ? w * bucket.muNeg + (1 - w) * prior.muNeg : bucket.muNeg;
+      const sWr = prior ? w * bucket.wr + (1 - w) * prior.wr : bucket.wr;
+      const tailRatio = bucket.p20 < -0.25 ? roundTo(Math.max(0, bucket.p80) / Math.abs(bucket.p20)) : bucket.p80 > 0 ? null : 0;
+      return {
+        rawWr: roundTo(bucket.wr, 1), rawEv: roundTo(bucket.ev), rawOmega: bucket.omega == null ? null : roundTo(bucket.omega),
+        shrinkWeight: roundTo(w, 2), evVal: roundTo(sPos - sNeg), wr: roundTo(sWr, 1),
+        omega: sNeg > 1e-9 ? roundTo(sPos / sNeg) : sPos > 0 ? null : 0, tailRatio,
+      };
+    };
+    const entryLabels = {repair_green: "双绿修复 75%", repair_red: "红灯修复 55%", trend_green: "双绿趋势 70%/60%", trend_red: "红灯趋势 50%/40%"};
+    const legacyEntryLabels = {...entryLabels, trend_green: "双绿趋势 65%", trend_red: "红灯趋势 45%"};
+    const classifyRoundEntries = closed => closed.map(r => ({...r, entryKey: "unknown", dev200: null, optionA: false}));
+    const groupRoundEntries = entries => ({full: entries, unknown: entries});
+    return {
+      closedRoundReturns, payoffStats, applyBayesianShrinkage, classifyRoundEntries, groupRoundEntries,
+      entryLabels, legacyEntryLabels,
+      alwaysStopRecord: () => null,
+      computeSwitchEfficiency: () => null,
+      describeStop: () => "",
+    };
+  })();
+  function getEvCore() {
+    if (typeof window !== "undefined" && window.wealthEvCore) return window.wealthEvCore;
+    if (typeof require === "function") {
+      try { return require("./v2-ev-core.js"); } catch {}
+    }
+    return standaloneEvCore;
+  }
+  function computeSwitchEfficiency(daily, annualRate = 0.028, opts = {}) {
+    return getEvCore()?.computeSwitchEfficiency?.(daily, annualRate, opts) ?? null;
+  }
+
+  function computeRoundPayoffProfile(rounds, daily, opts = {}) {
+    const evCore = getEvCore();
     const all = Array.isArray(rounds) ? rounds : [];
-    const closed = all.filter(r => r && r.status !== "open" && Number.isFinite(r.excess_vs_base));
+    const {included: closed, excluded: excludedCount} = evCore.closedRoundReturns(all);
+    const switchEfficiency = computeSwitchEfficiency(daily, opts.annualRate, {
+      alwaysStopped: opts.alwaysStopped ?? evCore.alwaysStopRecord(opts.comparisons),
+    });
+    const byEntry = evCore !== standaloneEvCore && Array.isArray(opts.decisions) && opts.decisions.length > 0;
     const openCount = all.filter(r => r && r.status === "open").length;
     if (!closed.length) {
-      return {totalRounds: 0, openCount, bucketsDuration: [], bucketsEntryDev: []};
+      return {totalRounds: 0, openCount, excludedCount, sortedRounds: [], bucketsDuration: [], bucketsEntryDev: [], switchEfficiency};
     }
 
-    // Build causal 200-day MA deviation lookup from daily baseNav if available
+    // 只有旧回放缺少决策记录时，才用均线偏离替代开仓条件。
     const devByDate = new Map();
-    if (Array.isArray(daily) && daily.length >= 200) {
+    if (!byEntry && Array.isArray(daily) && daily.length >= 200) {
       let rollingSum = 0;
       for (let i = 0; i < daily.length; i++) {
         const px = Number(daily[i]?.baseNav);
@@ -379,116 +490,42 @@
       }
     }
 
-    const quantile = (sorted, p) => {
-      if (!sorted.length) return null;
-      const idx = (sorted.length - 1) * p;
-      const lo = Math.floor(idx);
-      const hi = Math.ceil(idx);
-      return lo === hi ? sorted[lo] : sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
-    };
-
+    const enriched = byEntry ? evCore.classifyRoundEntries(closed, daily, opts.decisions) :
+      closed.map(r => ({...r, dev200: devByDate.get(r.open_signal_date || r.start_date) ?? null}));
+    const priorBase = evCore.payoffStats(enriched);
     const statsOf = (list, prior = null, kappa = 10) => {
-      const n = list.length;
-      if (!n) {
-        return {
-          n: 0, neff: 0, winCount: 0, lossCount: 0, winRate: null, avgWin: null, avgLoss: null,
-          payoffRatio: null, profitFactor: null, omega: null, muPos: null, muNeg: null,
-          ev: null, median: null, p20: null, p80: null, tailRatio: null, p20Positive: false,
-          cvar10: null, kellyPct: null,
-          shrinkWeight: 0, shrunkEv: null, shrunkWr: null, shrunkOmega: null,
-        };
-      }
-      const vals = list.map(r => r.excess_vs_base);
-      const wins = vals.filter(v => v > 0);
-      const losses = vals.filter(v => v <= 0);
-      const winRate = (wins.length / n) * 100;
-      const avgWin = wins.length ? wins.reduce((a, b) => a + b, 0) / wins.length : null;
-      const avgLoss = losses.length ? losses.reduce((a, b) => a + b, 0) / losses.length : null;
-      const sumWin = wins.reduce((a, b) => a + b, 0);
-      const sumLoss = losses.reduce((a, b) => a + b, 0);
-      const muPos = sumWin / n;
-      const muNeg = Math.abs(sumLoss) / n;
-      const payoffRatio = avgWin !== null && avgLoss !== null && avgLoss < 0 ? avgWin / Math.abs(avgLoss) : (wins.length === n ? null : 0);
-      const profitFactor = sumLoss < 0 ? sumWin / Math.abs(sumLoss) : (sumWin > 0 ? null : 0);
-      const omega = muNeg > 1e-9 ? muPos / muNeg : (muPos > 0 ? null : 0);
-      const ev = muPos - muNeg;
-      const sorted = [...vals].sort((a, b) => a - b);
-      const median = quantile(sorted, 0.5);
-      const p20 = quantile(sorted, 0.2);
-      const p80 = quantile(sorted, 0.8);
-      const p20Positive = p20 !== null && p20 >= 0;
-      const tailRatio = p20 !== null && p80 !== null
-        ? (p20 < -0.25 ? Math.max(0, p80) / Math.abs(p20) : (p80 > 0 ? null : 0))
-        : null;
-      const tailN = Math.max(1, Math.floor(sorted.length * 0.1));
-      const cvar10 = sorted.slice(0, tailN).reduce((a, b) => a + b, 0) / tailN;
-      const p = wins.length / n;
-      const kellyPct = payoffRatio && payoffRatio > 0 ? (p - (1 - p) / payoffRatio) * 100 : null;
-
-      // Empirical Bayes shrinkage toward full-sample base rate prior on (mu+, mu-, WR)
-      const w = prior && kappa > 0 ? n / (n + kappa) : 1;
-      const sMuPos = prior ? w * muPos + (1 - w) * prior.muPos : muPos;
-      const sMuNeg = prior ? w * muNeg + (1 - w) * prior.muNeg : muNeg;
-      const shrunkEv = sMuPos - sMuNeg;
-      const shrunkWr = prior ? w * winRate + (1 - w) * prior.winRate : winRate;
-      const shrunkOmega = sMuNeg > 1e-9 ? sMuPos / sMuNeg : (sMuPos > 0 ? null : 0);
-
+      if (!list.length) return {n: 0};
+      const raw = prior ? evCore.payoffStats(list) : priorBase;
+      const adjusted = evCore.applyBayesianShrinkage({...raw, isFullBase: !prior}, prior || raw, kappa);
+      const {avgWin, avgLoss, wins, losses, nRaw: n} = raw;
+      const ratio = avgLoss < 0 ? avgWin / -avgLoss : null;
+      const rounded = (v, digits = 2) => Number.isFinite(v) ? Number(v.toFixed(digits)) : null;
       return {
-        n, neff: n, winCount: wins.length, lossCount: losses.length,
-        winRate: Number(winRate.toFixed(1)),
-        avgWin: avgWin !== null ? Number(avgWin.toFixed(2)) : null,
-        avgLoss: avgLoss !== null ? Number(avgLoss.toFixed(2)) : null,
-        payoffRatio: payoffRatio !== null ? Number(payoffRatio.toFixed(2)) : null,
-        profitFactor: profitFactor !== null ? Number(profitFactor.toFixed(2)) : null,
-        omega: omega !== null ? Number(omega.toFixed(2)) : null,
-        muPos: Number(muPos.toFixed(2)),
-        muNeg: Number(muNeg.toFixed(2)),
-        ev: Number(ev.toFixed(2)),
-        median: Number(median.toFixed(2)),
-        p20: p20 !== null ? Number(p20.toFixed(2)) : null,
-        p80: p80 !== null ? Number(p80.toFixed(2)) : null,
-        tailRatio: tailRatio !== null ? Number(tailRatio.toFixed(2)) : null,
-        p20Positive,
-        cvar10: Number(cvar10.toFixed(2)),
-        kellyPct: kellyPct !== null ? Number(kellyPct.toFixed(1)) : null,
-        shrinkWeight: Number(w.toFixed(3)),
-        shrunkEv: Number(shrunkEv.toFixed(2)),
-        shrunkWr: Number(shrunkWr.toFixed(1)),
-        shrunkOmega: shrunkOmega !== null ? Number(shrunkOmega.toFixed(2)) : null,
+        ...raw, n, neff: n, winCount: wins, lossCount: losses, winRate: adjusted.rawWr,
+        avgWin: rounded(avgWin), avgLoss: rounded(avgLoss), payoffRatio: rounded(ratio),
+        profitFactor: adjusted.rawOmega, omega: adjusted.rawOmega, returnBasis: list[0].returnBasis,
+        timeWeightedOmega: raw.timeWeightedOmega == null ? null : adjusted.rawOmega,
+        ev: adjusted.rawEv, median: rounded(raw.p50), p20: rounded(raw.p20), p80: rounded(raw.p80),
+        tailRatio: adjusted.tailRatio, p20Positive: raw.p20 >= 0, cvar10: rounded(raw.cvar10),
+        kellyPct: ratio ? rounded((wins - losses / ratio) * 100 / n, 1) : null,
+        shrinkWeight: adjusted.shrinkWeight, shrunkEv: adjusted.evVal, shrunkWr: adjusted.wr, shrunkOmega: adjusted.omega,
       };
     };
-
-    const enriched = closed.map(r => {
-      const startMs = Date.parse(r.start_date);
-      const endMs = Date.parse(r.end_date);
-      const days = Number.isFinite(startMs) && Number.isFinite(endMs)
-        ? Math.max(0, Math.round((endMs - startMs) / dayMs)) : null;
-      const sigDate = r.open_signal_date || r.start_date;
-      const dev200 = devByDate.has(sigDate) ? devByDate.get(sigDate) : null;
-      return {...r, days, dev200};
-    });
-
     const overall = statsOf(enriched, null, 0);
-    const priorBase = {muPos: overall.muPos, muNeg: overall.muNeg, winRate: overall.winRate, ev: overall.ev, omega: overall.omega};
-    const sumNet = enriched.reduce((a, r) => a + r.excess_vs_base, 0);
-    const sumPos = enriched.filter(r => r.excess_vs_base > 0).reduce((a, r) => a + r.excess_vs_base, 0);
+    const sumNet = enriched.reduce((a, r) => a + r.excess, 0);
+    const sumPos = enriched.reduce((a, r) => a + Math.max(0, r.excess), 0);
     const topN = enriched.length >= 40 ? 10 : Math.max(1, Math.ceil(enriched.length * 0.2));
-    const descByExcess = [...enriched].sort((a, b) => b.excess_vs_base - a.excess_vs_base);
-    const topSum = descByExcess.slice(0, topN).reduce((a, r) => a + r.excess_vs_base, 0);
-    const topCutoff = descByExcess[topN - 1]?.excess_vs_base ?? Infinity;
+    const sortedRounds = [...enriched].sort((a, b) => a.excess - b.excess)
+      .map((r, idx, arr) => ({
+        start_date: r.start_date, end_date: r.end_date, days: r.days,
+        excess: r.excess, relExcess: r.relExcess, rawPp: r.rawPp, returnBasis: r.returnBasis,
+        entryKey: r.entryKey, optionA: r.optionA, dd2y: r.dd2y,
+        dev200: r.dev200 !== null ? Number(r.dev200.toFixed(1)) : null,
+        isTopTail: idx >= arr.length - topN && r.excess > 0,
+      }));
+    const topSum = sortedRounds.slice(-topN).reduce((a, r) => a + r.excess, 0);
     const topShareNetPct = sumNet > 1e-6 ? Number(((topSum / sumNet) * 100).toFixed(1)) : null;
     const topShareGrossPct = sumPos > 1e-6 ? Number(((topSum / sumPos) * 100).toFixed(1)) : null;
-
-    const sortedRounds = [...enriched]
-      .sort((a, b) => a.excess_vs_base - b.excess_vs_base)
-      .map((r, idx, arr) => ({
-        start_date: r.start_date,
-        end_date: r.end_date,
-        excess: Number(r.excess_vs_base.toFixed(2)),
-        days: r.days,
-        dev200: r.dev200 !== null ? Number(r.dev200.toFixed(1)) : null,
-        isTopTail: idx >= arr.length - topN && r.excess_vs_base >= topCutoff && r.excess_vs_base > 0,
-      }));
 
     const shrinkKappa = 10;
     const durSpecs = [
@@ -504,15 +541,25 @@
       {label: "常规起涨区（0% ~ +12%）", tone: "neutral", match: r => r.dev200 !== null && r.dev200 >= 0 && r.dev200 < 12},
       {label: "高位追涨区（≥ +12% · 选项A）", tone: "warn", match: r => r.dev200 !== null && r.dev200 >= 12},
     ];
-    const bucketsEntryDev = devSpecs.map(s => ({label: s.label, tone: s.tone, ...statsOf(enriched.filter(s.match), priorBase, shrinkKappa)})).filter(b => b.n > 0);
+    const groups = byEntry && evCore.groupRoundEntries(enriched);
+    const entryLabels = opts.twoTier
+      ? {...evCore.entryLabels, trend_green: "双绿趋势 70%/60%", trend_red: "红灯趋势 50%/40%"}
+      : (evCore.legacyEntryLabels || evCore.entryLabels);
+    const keys = ["repair_green", "repair_red", "trend_green", "trend_red", "unknown", "option_a"];
+    const bucketsEntryDev = byEntry ? keys.filter(key => groups[key]?.length).map(key => ({
+      key, isSubset: key === "option_a", tone: key === "option_a" ? "warn" : "neutral",
+      label: key === "option_a" ? "选项 A 高位过热子集（不重复计数）" : entryLabels[key] || "开仓条件待核验",
+      ...statsOf(groups[key], priorBase, shrinkKappa),
+    })) : devSpecs.map(s => ({label: s.label, tone: s.tone, ...statsOf(enriched.filter(s.match), priorBase, shrinkKappa)})).filter(b => b.n > 0);
 
     return {
-      totalRounds: enriched.length,
+      totalRounds: enriched.length, excludedCount, switchEfficiency, byEntry,
+      fullCalendarRelCagrPct: switchEfficiency?.fullCalendarRelCagrPct ?? null,
       openCount,
       shrinkKappa,
       ...overall,
       topN,
-      topSum: Number(topSum.toFixed(1)),
+      topSum: Number(topSum.toFixed(2)),
       topShareNetPct,
       topShareGrossPct,
       sortedRounds,
@@ -521,8 +568,14 @@
     };
   }
 
-  if (typeof module === "object" && module.exports) module.exports = {analyzeReplay, intervalReplay, intervalComparison, institutionalMetrics, costScenarios, computeRoundPayoffProfile};
-  if (typeof window !== "undefined") window.computeV3RoundPayoffProfile = computeRoundPayoffProfile;
+  if (typeof module === "object" && module.exports) module.exports = {
+    parseFinancingStage, backtestLabels, analyzeReplay, intervalReplay, intervalComparison,
+    institutionalMetrics, costScenarios, computeRoundPayoffProfile, computeSwitchEfficiency,
+  };
+  if (typeof window !== "undefined") {
+    window.computeV3RoundPayoffProfile = computeRoundPayoffProfile;
+    window.computeV3SwitchEfficiency = computeSwitchEfficiency;
+  }
   if (typeof document === "undefined") return;
 
   function node(tag, text, className) {
@@ -635,7 +688,8 @@
     return days + " 天";
   }
 
-  function createVerdictBlock(annualized, state, v32, onSelectFocus) {
+  function createVerdictBlock(annualized, state, v32, focusDefs, onSelectFocus) {
+    const strategyLabel = focusDefs[0].label;
     const wrap = node("div", undefined, "v3-stage-body");
     const kpis = node("dl", undefined, "v3-kpis");
     const simpleDigest = node("div", undefined, "v3-simple-digest v3-simple-only");
@@ -646,10 +700,10 @@
 
     function renderKpis(source, shortWindow, metrics, focusMeta) {
       const fk = focusMeta?.key || "v2";
-      const fname = focusMeta?.label || "V3.2 (65%/75%)";
+      const fname = focusMeta?.label || strategyLabel;
       const cur = source[fk] || source.v2;
       const cmpKey = fk === "base" ? "v2" : "base";
-      const cmpName = fk === "base" ? "V3.2 (65%/75%)" : "纯底仓 0%";
+      const cmpName = fk === "base" ? strategyLabel : "纯底仓 0%";
       const cmp = source[cmpKey];
       const retKey = shortWindow ? "区间累计收益" : "费后年化";
       const curRet = cur?.stopped ? null : (shortWindow ? cur?.total_return : (cur?.cagr ?? annualized(cur?.final_value)));
@@ -714,7 +768,7 @@
       const baseRet = shortWindow ? base?.total_return : (base?.cagr ?? annualized(base?.final_value));
       const diff = Number.isFinite(v2Ret) && Number.isFinite(baseRet) ? v2Ret - baseRet : null;
       const line1 = node("div");
-      line1.innerHTML = "<strong>① 收益表现：</strong>V3.2 (65%/75%) " + retLabel + " <strong>" + pct(v2Ret, shortWindow) +
+      line1.innerHTML = "<strong>① 收益表现：</strong>" + strategyLabel + " " + retLabel + " <strong>" + pct(v2Ret, shortWindow) +
         "</strong>，同期纯底仓 0% 为 <strong>" + pct(baseRet, shortWindow) + "</strong>" +
         (diff !== null ? "（超额 <strong>" + pct(diff, true, " pp") + "</strong>）。" : "。");
       const line2 = node("div");
@@ -736,7 +790,7 @@
         return;
       }
       instPanel.hidden = false;
-      const fname = focusMeta?.label || "V3.2 (65%/75%)";
+      const fname = focusMeta?.label || strategyLabel;
       const head = node("div", undefined, "v3-inst-head");
       head.append(
         node("h3", "机构风险与效率体检 · " + fname + "（悬停 ? 可看直白解释）", "v3-inst-title"),
@@ -788,7 +842,8 @@
         : ["策略", retCol, "夏普", "最大回撤", "最低模拟担保", "<240% 天数", "<230% 天数"];
       const {wrap: tbl, body} = table("同样本策略对照", headers);
       const activeKey = focusMeta?.key || "v2";
-      for (const [key, name] of strategies) {
+      for (const {key, label} of focusDefs) {
+        const name = key === "base" ? "纯底仓 0%" : label;
         const row = source[key];
         if (!row) continue;
         const count = field => Number.isInteger(row[field]) && key !== "base" ? String(row[field]) : "—";
@@ -886,9 +941,16 @@
     return block;
   }
 
-  function renderPayoffAuditPanel(rounds, daily, label) {
-    const p = computeRoundPayoffProfile(rounds, daily);
+  function renderPayoffAuditPanel(replay, daily, label, annualRate, twoTier) {
+    const {rounds, decisions, comparisons} = replay;
+    const p = computeRoundPayoffProfile(rounds, daily, {annualRate, decisions, comparisons, twoTier});
     if (!p.totalRounds) return null;
+    const isLog = p.returnBasis === "log_rel";
+    const unit = isLog ? "%" : " pp";
+    const basis = isLog ? "对数复利超额" : "原算术差（旧数据）";
+    const hasTime = Number.isFinite(p.annNetCagrAlpha);
+    const annual = v => pct(v, true, "%/年");
+    const days = v => Number.isFinite(v) ? v.toFixed(1) + "d" : "—";
     const panel = node("section", undefined, "v3-payoff-panel");
     const escAttr = s => String(s ?? "")
       .replace(/&/g, "&amp;")
@@ -905,52 +967,53 @@
     // 1. Header with institutional badge + effective N
     const head = node("div", undefined, "v3-payoff-head");
     const hGroup = node("div", undefined, "v3-payoff-title-group");
-    hGroup.append(node("span", `经验贝叶斯收缩 κ=${p.shrinkKappa} · Ω(0) 欧米伽口径`, "v3-payoff-eyebrow"));
+    const prices = replay.price_basis === "dividend_adjusted" ? "分红复权" : replay.price_basis === "price_only" ? "纯价格" : "价格基础待核";
+    const headline = `快照实算 · ${prices} (${daily.at(-1)?.date || replay.summary?.end_date || "日期待核"})`;
+    hGroup.append(node("span", `${headline} · 收缩 κ=${p.shrinkKappa}`, "v3-payoff-eyebrow"));
     const hTitle = node("h3", undefined, "v3-payoff-title");
     hTitle.append(
-      document.createTextNode(`${label} 胜率 × 赔率与 Babe Ruth 右尾分布全景（共 ${p.totalRounds} 轮已结清${p.openCount ? ` · 另 ${p.openCount} 轮持仓中` : ""}）`),
+      document.createTextNode(`${label} ${basis}与右尾分布（计入 ${p.totalRounds} 轮已结清${p.excludedCount ? ` · 另 ${p.excludedCount} 轮收益数据不完整，未计入` : ""}${p.openCount ? ` · 另 ${p.openCount} 轮持仓中` : ""}）`),
     );
-    appendMentor(hTitle, "babe_ruth");
+    appendMentor(hTitle, "time_weighted_odds");
     hGroup.append(hTitle);
-    const neffWrap = node("span", `独立有效样本 Neff = ${p.totalRounds} 轮 · 相对纯底仓超额`, "v3-payoff-neff-pill");
+    const neffWrap = node("span", `已结清 ${p.totalRounds} 轮 · 相对纯底仓超额`, "v3-payoff-neff-pill");
     appendMentor(neffWrap, "neff_conf");
     head.append(hGroup, neffWrap);
 
     // 2. Four refined institutional KPI cards (each with its own 4-part mentor ?)
     const kpiGrid = node("div", undefined, "v3-payoff-kpis");
-    const tailStr = p.p20Positive ? "P20 > 0" : (p.tailRatio !== null ? `${p.tailRatio.toFixed(2)}x` : "—");
     const kpiDefs = [
       {
         tone: "ok",
-        k: "Omega 欧米伽比率 Ω(0)",
+        k: "实测赔率 Ω",
         mentorKey: "omega_ratio",
         v: p.omega !== null ? p.omega.toFixed(2) : "∞",
-        badge: p.omega >= 3 ? "强不对称右尾" : (p.omega >= 1.5 ? "正期望占优" : "需警惕"),
-        sub: `盈利面积 +${p.muPos.toFixed(2)} ÷ 亏损面积 ${p.muNeg.toFixed(2)} · 简单赔率 ${p.payoffRatio !== null ? p.payoffRatio.toFixed(2) + "x" : "全胜"}`,
+        badge: p.omega === null ? "无负超额" : p.omega >= 3 ? "右尾占优" : (p.omega > 1 ? "正期望" : "需警惕"),
+        sub: "跑赢底仓的超额总和 ÷ 跑输幅度总和",
       },
       {
         tone: "accent",
-        k: "单轮期望 EV · 逐轮胜率",
-        mentorKey: "bayes_ev",
-        v: `${pct(p.ev, true, " pp")} · ${p.winRate.toFixed(1)}%`,
-        badge: `${p.winCount}胜 / ${p.lossCount}负`,
-        sub: `中位数 ${pct(p.median, true, " pp")} · 均盈 ${pct(p.avgWin, true, " pp")} / 均亏 ${pct(p.avgLoss, true, " pp")}`,
+        k: "单轮平均超额",
+        mentorKey: "time_weighted_odds",
+        v: pct(p.ev, true, unit),
+        badge: `${p.winCount}胜 / ${p.lossCount}负 (${p.winRate.toFixed(1)}%)`,
+        sub: `均盈 ${pct(p.avgWin, true, unit)} / 均亏 ${pct(p.avgLoss, true, unit)}`,
       },
       {
         tone: "neutral",
-        k: "尾部分位比 Tail (P80/|P20|)",
+        k: "最差 10% 均值 CVaR10",
         mentorKey: "tail_ratio",
-        v: tailStr,
-        badge: `CVaR10 ${pct(p.cvar10, true, " pp")}`,
-        sub: `悲观 P20 ${pct(p.p20, true, " pp")} · 乐观 P80 ${pct(p.p80, true, " pp")}`,
+        v: pct(p.cvar10, true, unit),
+        badge: `P80 ${pct(p.p80, true, unit)}`,
+        sub: `偏低分位 P20（仍有 20% 更差）${pct(p.p20, true, unit)}`,
       },
       {
         tone: "gold",
         k: `Babe Ruth 右尾集中度（前 ${p.topN} 轮）`,
         mentorKey: "babe_ruth",
-        v: p.topShareNetPct !== null ? `${p.topShareNetPct}% 净超额` : `${pct(p.topSum, true, " pp")}`,
+        v: p.topShareNetPct !== null ? `${p.topShareNetPct}% 净超额` : `${pct(p.topSum, true, unit)}`,
         badge: `占总盈利 ${p.topShareGrossPct !== null ? p.topShareGrossPct + "%" : "—"}`,
-        sub: `前 ${p.topN} 轮大趋势累计 ${pct(p.topSum, true, " pp")} · 短轮小亏是换取肥尾的期权保费`,
+        sub: `前 ${p.topN} 轮累计${basis} ${pct(p.topSum, true, unit)}`,
       },
     ];
     for (const item of kpiDefs) {
@@ -966,11 +1029,11 @@
     // 3. Vector SVG: 71-Round Sorted Babe Ruth Waterfall Chart with 0-delay interactive bars
     const chartBox = node("div", undefined, "v3-waterfall-card");
     const chartHead = node("div", undefined, "v3-waterfall-head");
-    const wfTitle = node("strong", `71 轮超额收益分布全景（从最差止损到最大牛市右尾 · 悬停或点击任意柱子看当年明细）`);
+    const wfTitle = node("strong", `${p.totalRounds} 轮${basis} · 从低到高排列`);
     appendMentor(wfTitle, "babe_ruth");
     chartHead.append(
       wfTitle,
-      node("span", "红柱 = 短轮试错保费 ｜ 绿柱 = 常规盈利 ｜ 金绿高亮 = 决定长期命运的前 10 轮大牛右尾", "v3-waterfall-legend"),
+      node("span", `红柱 未跑赢 ｜ 绿柱 跑赢 ｜ 金柱 前 ${p.topN} 轮盈利 · 悬停或点击查看明细`, "v3-waterfall-legend"),
     );
     const roundsArr = p.sortedRounds || [];
     if (roundsArr.length) {
@@ -997,7 +1060,7 @@
         if (tv > maxPos || tv < minNeg) continue;
         const ty = yOf(tv).toFixed(1);
         gridSvg += `<line x1="${pad.left}" y1="${ty}" x2="${W - pad.right}" y2="${ty}" stroke="var(--line)" stroke-width="${tv === 0 ? 1.2 : 0.7}" stroke-dasharray="${tv === 0 ? "" : "3 3"}" opacity="${tv === 0 ? 0.9 : 0.55}" />`;
-        gridSvg += `<text x="${pad.left - 6}" y="${(Number(ty) + 3.5).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="10" font-family="var(--numbers)">${tv > 0 ? "+" : ""}${tv}%</text>`;
+        gridSvg += `<text x="${pad.left - 6}" y="${(Number(ty) + 3.5).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="10" font-family="var(--numbers)">${tv > 0 ? "+" : ""}${tv}${unit}</text>`;
       }
 
       const bgZones = `
@@ -1011,17 +1074,17 @@
         const tw = W - pad.right - tx + 2;
         topBackdrop = `
           <rect x="${tx.toFixed(1)}" y="${pad.top - 4}" width="${tw.toFixed(1)}" height="${(H - pad.bottom - pad.top + 8).toFixed(1)}" rx="6" fill="var(--warn, #d97706)" opacity="0.08" stroke="var(--warn, #d97706)" stroke-opacity="0.28" stroke-dasharray="3 2" />
-          <text x="${(tx + tw / 2).toFixed(1)}" y="${pad.top - 9}" text-anchor="middle" fill="var(--warn, #f59e0b)" font-size="10.5" font-weight="700">前 ${p.topN} 轮右尾 = ${p.topShareNetPct}% 净超额</text>
+          <text x="${(tx + tw / 2).toFixed(1)}" y="${pad.top - 9}" text-anchor="middle" fill="var(--warn, #f59e0b)" font-size="10.5" font-weight="700">前 ${p.topN} 轮右尾${p.topShareNetPct !== null ? " · " + p.topShareNetPct + "% 净超额" : ""}</text>
         `;
       }
 
       let lossAnnot = "";
       if (negCount > 0) {
         const lx = pad.left + (negCount * step) / 2;
-        lossAnnot = `<text x="${lx.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--danger, #ef4444)" font-size="10" font-weight="650">亏损试错区 · ${negCount} 轮（均亏 ${pct(p.avgLoss, true, " pp")}）</text>`;
+        lossAnnot = `<text x="${lx.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--danger, #ef4444)" font-size="10" font-weight="650">亏损试错区 · ${negCount} 轮（均亏 ${pct(p.avgLoss, true, unit)}）</text>`;
       }
       const winMidX = pad.left + (negCount + (roundsArr.length - negCount) / 2) * step;
-      const winAnnot = `<text x="${winMidX.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--ok, #22c55e)" font-size="10" font-weight="650">盈利扩张区 · ${roundsArr.length - negCount} 轮（均盈 ${pct(p.avgWin, true, " pp")} · 最高 ${pct(roundsArr.at(-1).excess, true, " pp")}）</text>`;
+      const winAnnot = `<text x="${winMidX.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--ok, #22c55e)" font-size="10" font-weight="650">盈利扩张区 · ${roundsArr.length - negCount} 轮（均盈 ${pct(p.avgWin, true, unit)} · 最高 ${pct(roundsArr.at(-1).excess, true, unit)}）</text>`;
 
       let barsSvg = "";
       roundsArr.forEach((r, idx) => {
@@ -1031,28 +1094,24 @@
         const by = Math.min(yVal, yZero);
         const bh = Math.max(2.2, Math.abs(yZero - yVal));
         const cls = r.excess <= 0 ? "is-loss" : (r.isTopTail ? "is-top" : "is-win");
-        const roleBadge = r.isTopTail ? "前 10 轮超级大牛右尾" : (r.excess > 0 ? "盈利扩张轮" : "亏损试错保费");
+        const roleBadge = r.isTopTail ? `前 ${p.topN} 轮右尾` : (r.excess > 0 ? "盈利扩张轮" : "亏损试错保费");
         const roleTone = r.isTopTail ? "warn" : (r.excess > 0 ? "ok" : "danger");
         const rankNum = roundsArr.length - idx;
-        const bodyTxt = r.isTopTail
-          ? `历史上排第 ${rankNum} 强的黄金大牛波段！正是靠这 10 轮拿住主升浪，贡献了全期 84% 的净超额收益。`
-          : (r.excess > 0
-            ? `常规顺风盈利轮，跑赢纯底仓 +${r.excess.toFixed(2)} 个百分点。`
-            : `典型的“期权保费”止损轮：控制住小额亏损（${r.excess.toFixed(2)} pp），避免在大跌中深套，保留了下一轮捕捉牛市的筹码。`);
-        const noteTxt = `持仓 ${r.days !== null ? r.days + " 天" : "—"} · 开仓日距年线 ${r.dev200 !== null ? (r.dev200 >= 0 ? "+" : "") + r.dev200.toFixed(1) + "%" : "—"}（排名 ${rankNum}/${roundsArr.length}）`;
-        barsSvg += `<g class="wg-inspectable v3-wf-slot" tabindex="0" data-inspect-title="第 ${rankNum} 强轮次 · ${escAttr(r.start_date)} → ${escAttr(r.end_date || "—")}" data-inspect-badge="${escAttr(roleBadge)}" data-inspect-value="相对纯底仓超额 ${r.excess >= 0 ? "+" : ""}${r.excess.toFixed(2)} pp" data-inspect-tone="${roleTone}" data-inspect-body="${escAttr(bodyTxt)}" data-inspect-note="${escAttr(noteTxt)}"><rect x="${slotX.toFixed(1)}" y="${pad.top}" width="${step.toFixed(1)}" height="${plotH.toFixed(1)}" fill="transparent" /><rect class="v3-wf-bar ${cls}" x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.6" /></g>`;
+        const bodyTxt = `相对净值倍增 S/B−1 ${pct(r.relExcess, true)} · 原算术差 ${pct(r.rawPp, true, " pp")}`;
+        const noteTxt = `持仓 ${r.days !== null ? r.days + " 天" : "—"} · 信号日距年线 ${r.dev200 !== null ? (r.dev200 >= 0 ? "+" : "") + r.dev200.toFixed(1) + "%" : "—"}（排名 ${rankNum}/${roundsArr.length}）`;
+        barsSvg += `<g class="wg-inspectable v3-wf-slot" tabindex="0" data-inspect-title="第 ${rankNum} 强轮次 · ${escAttr(r.start_date)} → ${escAttr(r.end_date || "—")}" data-inspect-badge="${escAttr(roleBadge)}" data-inspect-value="${basis} ${pct(r.excess, true, unit)}" data-inspect-tone="${roleTone}" data-inspect-body="${escAttr(bodyTxt)}" data-inspect-note="${escAttr(noteTxt)}"><rect x="${slotX.toFixed(1)}" y="${pad.top}" width="${step.toFixed(1)}" height="${plotH.toFixed(1)}" fill="transparent" /><rect class="v3-wf-bar ${cls}" x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.6" /></g>`;
       });
 
       const evLine = `
         <line x1="${pad.left}" y1="${yEv.toFixed(1)}" x2="${W - pad.right}" y2="${yEv.toFixed(1)}" stroke="var(--accent, #38bdf8)" stroke-width="1.2" stroke-dasharray="5 3" opacity="0.85" pointer-events="none" />
-        <g class="wg-inspectable" tabindex="0" data-inspect-title="全期单轮平均超额期望 (EV)" data-inspect-badge="40 年策略基准线" data-inspect-value="${pct(p.ev, true, " pp")} / 轮" data-inspect-tone="accent" data-inspect-body="把全部 71 轮（包括 29 次亏损和 42 次盈利）平均下来，每完整走完一轮比死拿底仓多赚 ${pct(p.ev, true, " pp")}。这就是你坚持机械纪律的数学红利。">
+        <g class="wg-inspectable" tabindex="0" data-inspect-title="全期单轮平均超额期望 (EV)" data-inspect-badge="40 年策略基准线" data-inspect-value="${pct(p.ev, true, unit)} / 轮" data-inspect-tone="accent" data-inspect-body="全部 ${p.totalRounds} 轮（${p.winCount} 胜、${p.lossCount} 负）的平均${basis}。每轮权重相同。">
           <rect x="${pad.left + 6}" y="${(yEv - 14).toFixed(1)}" width="118" height="15" rx="4" fill="var(--card-solid)" fill-opacity="0.92" stroke="var(--accent, #38bdf8)" stroke-opacity="0.45" />
-          <text x="${pad.left + 12}" y="${(yEv - 3.5).toFixed(1)}" fill="var(--accent, #38bdf8)" font-size="10" font-weight="700" font-family="var(--numbers)">全期单轮 EV ${pct(p.ev, true, " pp")}</text>
+          <text x="${pad.left + 12}" y="${(yEv - 3.5).toFixed(1)}" fill="var(--accent, #38bdf8)" font-size="10" font-weight="700" font-family="var(--numbers)">全期单轮 EV ${pct(p.ev, true, unit)}</text>
         </g>
       `;
 
       const svgWrap = node("div", undefined, "v3-waterfall-svg-wrap");
-      svgWrap.innerHTML = `<svg class="v3-waterfall-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="71 轮超额收益 Babe Ruth 右尾分布图">${bgZones}${gridSvg}${topBackdrop}${barsSvg}${evLine}${lossAnnot}${winAnnot}</svg>`;
+      svgWrap.innerHTML = `<svg class="v3-waterfall-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${p.totalRounds} 轮${basis} Babe Ruth 右尾分布图">${bgZones}${gridSvg}${topBackdrop}${barsSvg}${evLine}${lossAnnot}${winAnnot}</svg>`;
       chartBox.append(chartHead, svgWrap);
     }
 
@@ -1062,12 +1121,12 @@
       const val = b.shrunkOmega;
       const chip = node("strong", val !== null ? val.toFixed(2) : "—", "v3-omega-pill");
       if (val !== null) chip.dataset.tone = val >= 3 ? "up" : (val < 1.3 ? "down" : "mid");
-      const rawTxt = b.omega !== null ? `原 ${b.omega.toFixed(1)}` : "原 全胜";
+      const rawTxt = b.omega !== null ? `原 ${b.omega.toFixed(2)}` : "原 全胜";
       wrap.dataset.inspectTitle = `${b.label} · 收缩 Omega Ω(0)`;
       wrap.dataset.inspectBadge = `贝叶斯权重 ${Math.round(b.shrinkWeight * 100)}%`;
       wrap.dataset.inspectValue = `收缩 Ω = ${val !== null ? val.toFixed(2) : "—"}（原始 ${b.omega !== null ? b.omega.toFixed(2) : "∞"}）`;
       wrap.dataset.inspectTone = val >= 3 ? "ok" : (val < 1.3 ? "danger" : "warn");
-      wrap.dataset.inspectBody = `该象限原始 n=${b.n} 轮，按经验贝叶斯向全期 71 轮基准（Ω ${p.omega?.toFixed(2) ?? "—"}）收缩后得到稳健 Ω = ${val !== null ? val.toFixed(2) : "—"}，防止小样本极小亏损把赔率吹爆。`;
+      wrap.dataset.inspectBody = `该象限原始 n=${b.n} 轮，按经验贝叶斯向全期 ${p.totalRounds} 轮基准（Ω ${p.omega?.toFixed(2) ?? "—"}）收缩后得到稳健 Ω = ${val !== null ? val.toFixed(2) : "—"}，防止小样本极小亏损把赔率吹爆。`;
       wrap.dataset.inspectNote = `原始简单赔率比 ${b.payoffRatio !== null ? b.payoffRatio.toFixed(2) + "x" : "全胜"}`;
       wrap.append(chip, node("small", rawTxt, "v3-shrink-raw"));
       return wrap;
@@ -1095,14 +1154,14 @@
         track.append(fill);
       }
       const nums = node("div", undefined, "v3-ev-nums");
-      const val = node("strong", pct(b.shrunkEv, true, " pp"));
+      const val = node("strong", pct(b.shrunkEv, true, unit));
       if (Number.isFinite(b.shrunkEv)) val.dataset.tone = b.shrunkEv >= 0 ? "up" : "down";
-      nums.append(val, node("small", `原 ${pct(b.ev, true, "")}`, "v3-shrink-raw"));
+      nums.append(val, node("small", `原 ${pct(b.ev, true, unit)}`, "v3-shrink-raw"));
       cell.dataset.inspectTitle = `${b.label} · 贝叶斯收缩 EV`;
       cell.dataset.inspectBadge = `事前条件预测 · n=${b.n}`;
-      cell.dataset.inspectValue = `收缩 ${pct(b.shrunkEv, true, " pp")}（原 ${pct(b.ev, true, " pp")}）`;
+      cell.dataset.inspectValue = `收缩 ${pct(b.shrunkEv, true, unit)}（原 ${pct(b.ev, true, unit)}）`;
       cell.dataset.inspectTone = b.shrunkEv >= 0 ? "ok" : "danger";
-      cell.dataset.inspectBody = `彩色进度条长度代表去噪后的稳健期望，灰点标出原始未收缩位置；样本越少，系统越把它向全期基准（${pct(p.ev, true, " pp")}）拉近。`;
+      cell.dataset.inspectBody = `彩色进度条长度代表去噪后的稳健期望，灰点标出原始未收缩位置；样本越少，系统越把它向全期基准（${pct(p.ev, true, unit)}）拉近。`;
       cell.append(track, nums);
       return cell;
     };
@@ -1126,54 +1185,98 @@
       }
       track.append(fill);
       const nums = node("div", undefined, "v3-ev-nums");
-      const val = node("strong", pct(b.ev, true, " pp"));
+      const val = node("strong", pct(b.ev, true, unit));
       if (Number.isFinite(b.ev)) val.dataset.tone = b.ev >= 0 ? "up" : "down";
-      nums.append(val, node("small", `中位 ${pct(b.median, true, "")}`, "v3-shrink-raw"));
+      nums.append(val, node("small", `中位 ${pct(b.median, true, unit)}`, "v3-shrink-raw"));
       cell.append(track, nums);
+      return cell;
+    };
+
+    const makeTimeCell = b => {
+      const cell = node("div", undefined, "v3-time-cell");
+      const alpha = node("strong", annual(b.annNetCagrAlpha));
+      if (Number.isFinite(b.annNetCagrAlpha)) alpha.dataset.tone = b.annNetCagrAlpha >= 0 ? "up" : "down";
+      cell.append(node("small", days(b.avgDays)), alpha);
+      cell.title = `仅持仓期对数年化 ${annual(b.annNetLogAlpha)} · 复利年化 ${annual(b.annNetCagrAlpha)}`;
       return cell;
     };
 
     const tablesWrap = node("div", undefined, "v3-payoff-tables");
     if (p.bucketsDuration.length) {
       const maxDurEv = Math.max(1, ...p.bucketsDuration.map(b => Math.abs(b.ev || 0)));
-      const {wrap: durTbl, body: durBody} = table("按持仓时长事后归因（验证短轮保费 vs 长牛右尾）", ["持仓时长（事后归因）", "n", "实测胜率", "实测 Ω", "实测均超额 EV"]);
+      const {wrap: durTbl, body: durBody} = table("按持仓时长事后归因（验证短轮保费 vs 长牛右尾）", ["持仓时长", "n", "胜率", "实测 Ω", "实测 EV", "均持仓 / 年化"]);
       for (const b of p.bucketsDuration) {
-        addRow(durBody, b.label, String(b.n), `${b.winRate.toFixed(1)}%`, makeRawOmegaCell(b), makeRawEvCell(b, maxDurEv));
+        addRow(durBody, b.label, String(b.n), `${b.winRate.toFixed(1)}%`, makeRawOmegaCell(b), makeRawEvCell(b, maxDurEv), makeTimeCell(b));
       }
       const box = node("div", undefined, "v3-payoff-tbox");
-      const cap1 = node("h4", "① 按持仓时长（事后结构）：短轮是保费，长轮吃大肉", "v3-payoff-tcap");
+      const cap1 = node("h4", "① 按持仓时长 · 仅持仓期折算年化", "v3-payoff-tcap");
       appendMentor(cap1, "post_vs_pre");
       box.append(cap1, durTbl);
       tablesWrap.append(box);
     }
     if (p.bucketsEntryDev.length) {
       const maxDevEv = Math.max(1, ...p.bucketsEntryDev.map(b => Math.max(Math.abs(b.shrunkEv || 0), Math.abs(b.ev || 0))));
-      const {wrap: devTbl, body: devBody} = table("按开仓时距 200 日线偏离（事前预测 · 贝叶斯收缩去噪）", ["开仓时价格水位（事前）", "n", "收缩胜率", "收缩 Ω", "收缩 EV（灰点=原值）"]);
+      const {wrap: devTbl, body: devBody} = table("开仓条件分组与收缩估计", ["开仓位置", "n", "收缩胜率", "收缩 Ω", "收缩 EV", "均持仓 / 年化"]);
       for (const b of p.bucketsEntryDev) {
-        addRow(devBody, b.label, String(b.n), makeWrCell(b), makeOmegaCell(b), makeEvCell(b, maxDevEv));
+        addRow(devBody, b.label, String(b.n), makeWrCell(b), makeOmegaCell(b), makeEvCell(b, maxDevEv), makeTimeCell(b));
       }
       const box = node("div", undefined, "v3-payoff-tbox");
-      const cap2 = node("h4", "② 按开仓位置（事前预测 · 贝叶斯去噪）：低位仍占优，≥+12% 骤降", "v3-payoff-tcap");
+      const cap2 = node("h4", "② 按开仓条件 · 收缩估计与持仓期年化", "v3-payoff-tcap");
       appendMentor(cap2, "bayes_ev");
       box.append(cap2, devTbl);
+      if (p.byEntry) box.append(node("small", "按主开关真实开仓记录分组。选项 A 只是趋势开仓里“高出年线 ≥ +12% 且离近两年高点跌幅不到 3%”的高位子集，不重复计数；关于高位改开半档的历史检验目前尚无定论，仅作防追高参考。"));
       tablesWrap.append(box);
     }
 
-    const cioTake = node("p", undefined, "v3-payoff-cio");
-    const cioStrong = node("strong", "参谋心法解读：");
-    cioTake.append(
-      cioStrong,
-      document.createTextNode(
-        `看懂这张 71 轮全景图，你就彻底看懂了 V3.2 怎么帮你赚钱——它不是神准的“百发百中”策略（胜率不到 60%），而是用 29 次平均仅 −3 pp 的小额试错保费，换取右边 10 次长达一年以上的超级大牛肥尾（吃掉 84% 净超额）。我的建议只有两条铁律：① 未来连亏两三轮短线时绝不要心灰意冷弃用系统；② 遇到开仓位已在年线 +12% 以上的高位追涨区（右表 Ω 骤降至 2.41），空仓新开按选项 A 主动收手只开 35% 半档试探，把主动权牢牢握在手里。`,
-      ),
-    );
+    panel.append(head);
+    const sw = p.switchEfficiency;
+    if (hasTime && Number.isFinite(sw?.fullCalendarRelCagrPct)) {
+      const years = node("div", undefined, "v3-payoff-annual");
+      const column = (title, rate, detail) => {
+        const item = node("div");
+        item.append(node("b", title), node("strong", annual(rate)), node("small", detail));
+        years.append(item);
+      };
+      column("全期日历相对年化", sw.fullCalendarRelCagrPct,
+        `含 ${(100 - sw.leveredCalendarTimePct).toFixed(1)}% 未融资时间。${sw.calendarYears} 个完整自然年中有 ${sw.yearsBehind} 年跑输底仓。`);
+      column("仅开融资持仓期折算年化", p.annNetCagrAlpha,
+        `只按已结清轮次的持仓天数折算。全期有 ${sw.leveredCalendarTimePct}% 的自然日借钱持仓。`);
+      panel.append(years);
+    }
+    panel.append(kpiGrid, chartBox);
+    if (sw) {
+      const block = node("section", undefined, "v3-payoff-tbox v3-switch-efficiency");
+      block.append(node("p", getEvCore().describeStop(sw.alwaysStopped), "v3-credit-stop"));
+      const heading = node("h4", "开融资（ON）与关融资（OFF）· 年化效率对照", "v3-payoff-tcap");
+      appendMentor(heading, "time_weighted_odds");
+      const {wrap, body} = table("双态年化效率", ["状态", "交易日占比", "均段时长", "QQQ 年化 / 波动", "对照年化 / 波动", "年化差值"]);
+      const figure = (cagr, vol) => `${pct(cagr, true)} / ${pct(vol)}`;
+      addRow(body, "ON · 开融资", pct(sw.onTimePct), days(sw.onAvgSegDays), figure(sw.onBaseCagr, sw.onBaseVol),
+        "V3.2 " + figure(sw.onStratCagr, sw.onStratVol), "净增厚 " + pct(sw.onAddCagrPp, true, " pp/年"));
+      addRow(body, "OFF · 关融资", pct(sw.offTimePct), days(sw.offAvgSegDays), figure(sw.offBaseCagr, sw.offBaseVol),
+        "每日重置 1.65 倍 " + figure(sw.offStay65Cagr, sw.offStay65Vol), "简化恒定杠杆理论差（不含追保强平） " + pct(sw.offTheoryDiffPp, true, " pp/年"));
+      const note = `开仓和结清当天都算在 ON 里。关融资（OFF）栏是按“每天强行维持 65% 借款、不考虑强平”做的理论估算（换不同假设算出来差距约 2.4 至 9.0 个百分点），不是每年稳稳能省下的钱；真实世界里一直融资早在 2001 年就已强平出局。年息按 ${pct((Number.isFinite(annualRate) ? annualRate : 0.028) * 100)} 计算。`;
+      block.append(heading, wrap, node("small", note));
+      panel.append(block);
+    }
 
-    panel.append(head, kpiGrid, chartBox, tablesWrap, cioTake);
+    const high = p.bucketsEntryDev.find(b => b.tone === "warn");
+    const cioTake = node("p", undefined, "v3-payoff-cio");
+    const summary = [`已结清 ${p.totalRounds} 轮，${p.winCount} 轮跑赢纯底仓。`];
+    if (hasTime) summary.push(`盈利轮占持仓时间的 ${p.winTimePct}%，持仓期对数年化超额 ${annual(p.annNetLogAlpha)}，折复利 ${annual(p.annNetCagrAlpha)}。`);
+    if (p.topShareNetPct !== null) summary.push(`前 ${p.topN} 轮贡献净超额的 ${p.topShareNetPct}%。`);
+    if (high && isLog) {
+      summary.push(`${p.byEntry ? "选项 A 子集" : "偏离年线 ≥+12%"}共 ${high.n} 轮，原始对数 EV ${pct(high.ev, true)}，Ω ${high.omega?.toFixed(2) ?? "∞"}，对数年化 ${annual(high.annNetLogAlpha)}，折复利 ${annual(high.annNetCagrAlpha)}。`);
+      if (high.ev < 0 && high.shrunkEv > 0) summary.push("收缩后 EV 为正，实际新开样本的平均对数超额仍为负。");
+    }
+    cioTake.append(node("strong", "参谋心法解读　"), document.createTextNode(summary.join("")));
+    panel.append(tablesWrap, cioTake);
     return panel;
   }
 
-  function renderFunding(parent, replay, trades, state, jump, label, v32, daily) {
-    const payoffPanel = renderPayoffAuditPanel(replay.rounds, daily, label);
+  function renderFunding(parent, replay, trades, state, jump, sizing, daily, annualRate) {
+    const {label, v32, twoTier} = sizing;
+    const payoffPanel = renderPayoffAuditPanel(replay, daily, label, annualRate, twoTier);
     if (payoffPanel) parent.append(payoffPanel);
     parent.append(node("h3", "每轮开仓到结清", "v3-subhead"));
     const rounds = replay.rounds;
@@ -1181,8 +1284,13 @@
       const {wrap, body} = table(label + " 融资轮次", ["开仓日", "结清 / 截止", label + " 账户", "一直持有", "收益差", "单轮融资净收益"]);
       for (const round of [...rounds].reverse()) {
         const opened = dateWithLink(round.start_date, "周检 " + round.open_signal_date, jump);
-        const detail = round.status === "closed" ? "周检 " + round.close_signal_date
-          : round.status === "stopped" ? (sessions[round.end_session] || "") + "模拟终止" : "持仓中 · 收盘";
+        let detail;
+        if (round.status === "closed") detail = "周检 " + round.close_signal_date;
+        else if (round.status === "stopped") detail = (sessions[round.end_session] || "") + "模拟终止";
+        else {
+          const stage = round.stage ?? daily.findLast(day => day.date === round.end_date)?.financingStage;
+          detail = "持仓中 · 收盘 " + parseFinancingStage(stage).label;
+        }
         const ended = dateWithLink(round.end_date, detail, jump);
         addRow(body, opened, ended, pct(round.strategy_return, true), pct(round.base_return, true),
           pct(round.excess_vs_base, true, " pp"), pct(round.net_return_pct, true));
@@ -1215,7 +1323,8 @@
         operation.append(tag);
         if (trade.v2_entry_reason) operation.append(node("small", trade.v2_entry_reason));
         const date = dateWithLink(trade.execution_date, "周检 " + trade.signal_date, jump);
-        const stageChange = (stages[trade.v2_stage_before] || "—") + " → " + (stages[trade.v2_stage_after] || "—");
+        const stageChange = parseFinancingStage(trade.v2_stage_before).shortLabel + " → " +
+          parseFinancingStage(trade.v2_stage_after).shortLabel;
         const end = node("span", trade.end_date);
         end.append(node("small", trade.complete ? "开盘" : "收盘 · 进行中"));
         addRow(body, date, operation, stageChange, end, pct(trade.v2_return, true),
@@ -1243,7 +1352,7 @@
     return states.get(host);
   }
 
-  function renderTimeline(daily, trades, replay, basis, scope, state, showFunding, label, v32) {
+  function renderTimeline(daily, trades, replay, basis, scope, state, showFunding, label) {
     const section = node("section", undefined, "v3-financing-timeline");
     section.id = "v3-financing-timeline";
     const dates = node("p", "", "v3-note");
@@ -1263,14 +1372,6 @@
     filters.setAttribute("aria-label", "融资时间轴区间");
     const chart = node("div", undefined, "v3-timeline-plot");
     const key = node("div", undefined, "v3-timeline-key");
-    key.append(node("b", "底部色带 · 收盘融资档位"));
-    const tiers = v32 ? [["tier45", "45%"], ["tier55", "55%"], ["tier65", "65%"], ["tier75", "75%"]]
-      : [["tier60", "60%"], ["tier65", "65%"], ["tier50", "50% 目标档"]];
-    for (const [tone, label] of [["active", "蓝色底纹 · 有融资"], ["flat", "仅底仓"], ...tiers]) {
-      const item = node("span", label);
-      item.dataset.tone = tone;
-      key.append(item);
-    }
     const reading = node("div", undefined, "v3-timeline-reading");
     const selected = node("strong");
     const detail = node("span");
@@ -1300,6 +1401,12 @@
       chartView?.disconnect();
       const interval = range === "all" ? null : intervalReplay(daily, from, to);
       const rows = interval?.rows || daily;
+      key.replaceChildren(node("b", "底部色带 · 收盘融资档位"));
+      for (const [tone, title] of [["active", "蓝色底纹 · 有融资"], ...window.financingKeys(label, rows)]) {
+        const item = node("span", title);
+        item.dataset.tone = tone;
+        key.append(item);
+      }
       const start = interval?.firstDate || rows[0].date, end = rows.at(-1).date;
       const visibleTrades = trades.filter(row => start <= row.execution_date && row.execution_date <= end);
       const market = marketLabel(replay.qqq_from, rows[0].date, end);
@@ -1314,7 +1421,7 @@
         after = visibleTrades.find(row => row.execution_date > day.date);
         previous.disabled = !before;
         next.disabled = !after;
-        selected.textContent = day.date + (day.isBaseline ? " 期初基准 · " : " 收盘 · ") + (stages[day.financingStage] || "—") +
+        selected.textContent = day.date + (day.isBaseline ? " 期初基准 · " : " 收盘 · ") + parseFinancingStage(day.financingStage).label +
           (replay.qqq_from && day.date < replay.qqq_from ? " · 指数代理" : "");
         const round = replay.rounds?.findLast(row => row.start_date <= day.date && row.end_date >= day.date);
         const execution = trade ? "当日开盘" + moves[trade.v2_action] + " · 周检 " + trade.signal_date +
@@ -1332,24 +1439,24 @@
   }
 
   function mount(host, margin, state, switchSample) {
-    const v32 = margin.strategy_version === "V3.2";
-    const label = v32 ? "V3.2" : "V3.1 旧版";
     const qqq = margin.full_replay || margin.replay;
     const replay = state.sample === "long" ? margin.extended_replay || qqq : qqq;
     const {daily, years, trades} = analyzeReplay(replay);
+    const sizing = backtestLabels(margin, daily);
+    const {v32, label, strategyLabel} = sizing;
     const first = daily[0], last = daily.at(-1);
     const yearsElapsed = (Date.parse(last.date) - Date.parse(first.date)) / (365.25 * dayMs);
     const annualized = value => yearsElapsed > 0 && Number.isFinite(value)
       ? 100 * ((value / margin.starting_nav) ** (1 / yearsElapsed) - 1) : null;
     const summary = replay.summary || margin.horizons[replay.horizon];
-    const basis = (replay.price_basis || margin.price_basis) === "dividend_adjusted" ? "分红复权" : "价格口径";
+    const basis = (replay.price_basis || margin.price_basis) === "dividend_adjusted" ? "分红复权" : "纯价格";
     const alwaysTerms = v32 ? {annualRate: margin.annual_rate, tradeCost: margin.trade_cost} : null;
 
     /* 0. Header: Title + Mode Switch + Freshness */
     const heading = node("header", undefined, "v3-backtest-heading");
     const identity = node("div");
     const period = node("p", "", "v3-note v3-summary-period");
-    identity.append(node("h2", v32 ? "V3.2 回测总览 · 趋势 65% / 修复 75%" : label + " 回测总览"), period);
+    identity.append(node("h2", sizing.heading), period);
     state.freshness = node("p", "", "v3-freshness");
     const headingRight = node("div", undefined, "v3-heading-right");
     const modeSwitch = node("div", undefined, "v3-mode-switch");
@@ -1395,7 +1502,7 @@
       pillGroup.append(btn);
     }
     const focusDefs = [
-      {key: "v2", curve: "strategy", navField: "strategyNav", label: v32 ? "V3.2 (65%/75%)" : label},
+      {key: "v2", curve: "strategy", navField: "strategyNav", label: strategyLabel},
       {key: "base", curve: "base", navField: "baseNav", label: "纯底仓 0% (QQQ)"},
       ...(v32 ? [
         {key: "always55", curve: "always55", navField: "always55Nav", label: "一直融资 65%"},
@@ -1426,7 +1533,7 @@
     const stage1Right = node("div", undefined, "v3-stage-right");
     stage1Right.append(stage1Badge, copyBriefBtn);
     const stage1 = makeStage("01", "核心结论与策略对照", stage1Right, "is-first");
-    const verdict = createVerdictBlock(annualized, state, v32, focusKey => {
+    const verdict = createVerdictBlock(annualized, state, v32, focusDefs, focusKey => {
       state.focus = focusKey;
       const sel = focusPicker.querySelector("select");
       if (sel) sel.value = focusKey;
@@ -1477,7 +1584,7 @@
       const focusMeta = focusDefs.find(item => item.key === state.focus) || focusDefs[0];
       if (key === "all") {
         const source = {};
-        for (const [k] of strategies) source[k] = summary?.[k] || replay.comparisons?.[k]?.summary;
+        for (const {key: k} of focusDefs) source[k] = summary?.[k] || replay.comparisons?.[k]?.summary;
         return {
           interval: null, source, shortWindow: false, focusMeta,
           metrics: institutionalMetrics(daily, focusMeta.navField),
@@ -1614,7 +1721,7 @@
       if (key === "years") {
         renderYears(deepBody, years, jump, label);
       } else if (key === "timeline") {
-        const tl = renderTimeline(daily, trades, replay, basis, null, state, () => showDeepTab("funding"), label, v32);
+        const tl = renderTimeline(daily, trades, replay, basis, null, state, () => showDeepTab("funding"), label);
         deepBody.append(tl.section);
         tl.start();
       } else if (key === "montecarlo") {
@@ -1624,7 +1731,7 @@
           deepBody.append(node("p", "蒙特卡洛推演模块正在加载。", "v3-note"));
         }
       } else if (key === "funding") {
-        renderFunding(deepBody, replay, trades, state, jump, label, v32, daily);
+        renderFunding(deepBody, replay, trades, state, jump, sizing, daily, margin.annual_rate);
       } else if (key === "rates") {
         deepBody.append(renderCosts(replay, margin, yearsElapsed, state));
       }
@@ -1713,7 +1820,7 @@
     const margin = snapshot?.readings?.QQQ?.margin;
     if (!["V3.2", "V3"].includes(margin?.strategy_version) || !margin.replay?.series?.length) return;
     const state = stateFor(host);
-    const key = [snapshot.updated, margin.strategy_version, margin.as_of, state.sample].join("/");
+    const key = [snapshot.updated, margin.strategy_version, margin.trend_sizing_mode, margin.as_of, state.sample].join("/");
     if (state.key !== key) {
       state.key = key;
       state.dispose?.();
@@ -1732,21 +1839,28 @@
   };
 
   const local = document.querySelector("[data-v3-local]");
-  if (local && location.protocol === "file:") {
-    const source = new URL("../../../Library/Application%20Support/WealthGuideV2/snapshot.js", document.currentScript.src);
+  const publicSnapshotAttr = local?.getAttribute("data-v3-public-snapshot");
+  if (local && (publicSnapshotAttr || location.protocol === "file:")) {
+    const source = publicSnapshotAttr
+      ? new URL(publicSnapshotAttr, location.href)
+      : new URL("../../../Library/Application%20Support/WealthGuideV2/snapshot.js", document.currentScript.src);
     let snapshot;
     let loading = false;
     function load() {
       if (loading) return;
       const script = node("script");
-      script.src = source.href + "?t=" + Date.now();
+      script.src = source.href + (source.search ? "&" : "?") + "t=" + Date.now();
       loading = true;
       const finish = success => {
         script.remove();
         loading = false;
         if (success) snapshot = window.wealthGuideV2;
-        const stale = !success || snapshot?.error || Date.now() - Date.parse(snapshot?.updated) > 75 * 60_000;
+        const maxAgeMs = publicSnapshotAttr ? 36 * 60 * 60_000 : 75 * 60_000;
+        const stale = !success || snapshot?.error || Date.now() - Date.parse(snapshot?.updated) > maxAgeMs;
         window.renderV3Backtest(local, snapshot, stale);
+        try {
+          window.dispatchEvent(new CustomEvent("wealth:snapshot-loaded", {detail: {snapshot, stale, success}}));
+        } catch {}
       };
       script.onload = () => finish(true);
       script.onerror = () => finish(false);
@@ -1762,6 +1876,6 @@
     }
     window.addEventListener("hashchange", route);
     route();
-    window.setInterval(load, 60_000);
+    window.setInterval(load, publicSnapshotAttr ? 300_000 : 60_000);
   }
 })();

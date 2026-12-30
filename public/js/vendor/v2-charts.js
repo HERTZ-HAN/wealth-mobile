@@ -110,14 +110,53 @@
     open: '开融资', topup: '加至 65% 档', trim: '止盈降档', hold: '维持融资',
     close: '结清融资', cash: '仅持底仓', stopped: '模拟终止',
   };
-  const financingStages = {
-    flat: ['仅底仓', 'flat'], first60: ['60% 待首检', 'tier60'], hold60: ['60% 档', 'tier60'],
-    hold35: ['35% 档', 'tier35'], hold45: ['45% 档', 'tier45'], hold55: ['55% 档', 'tier55'],
-    hold65: ['65% 档', 'tier65'], hold75: ['75% 档', 'tier75'], trim50: ['50% 目标档', 'tier50'], stopped: ['模拟终止', 'stopped'],
-  };
-  const financingKeys = label => label === 'V3.2'
-    ? [['flat', '仅底仓'], ['tier45', '45%'], ['tier55', '55%'], ['tier65', '65%'], ['tier75', '75%']]
-    : [['flat', '仅底仓'], ['tier60', '60%'], ['tier65', '65%'], ['tier50', '50% 目标档']];
+  const stageNumber = new Intl.NumberFormat('en-US', {maximumFractionDigits: 2});
+  function parseFinancingStage(stage) {
+    const result = (kind, pct, label, tone, shortLabel = label) => ({
+      kind, active: pct > 0, cap: pct === null ? null : pct / 100, pct,
+      label, shortLabel, tone, valid: kind !== 'empty' && kind !== 'unknown',
+    });
+    if (stage == null || stage === '') return result('empty', null, '—', null);
+    if (stage === 'flat') return result('flat', 0, '仅底仓', 'flat');
+    if (stage === 'stopped') return result('stopped', null, '模拟终止', 'stopped');
+    if (stage === 'first60') return result('legacy_v31', 60, '60% 待首检', 'tier60');
+    if (stage === 'trim50') return result('legacy_v31', 50, '50% 目标档', 'tier50');
+    const match = typeof stage === 'string' && /^hold(\d+(?:\.\d+)?(?:e[+-]?\d+)?)$/i.exec(stage);
+    const pct = match ? Number(match[1]) : NaN;
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 200) return result('unknown', null, '档位待核', 'unknown');
+    const tone = [35, 40, 45, 50, 55, 60, 65, 70, 75].includes(pct) ? 'tier' + pct : 'tierCustom';
+    const shortLabel = stageNumber.format(pct) + '%';
+    return result('hold', pct, shortLabel + ' 档', tone, shortLabel);
+  }
+
+  function financingKeys(label, rows = []) {
+    const tones = new Set();
+    const holds = new Set();
+    for (const row of rows) {
+      const stage = parseFinancingStage(Array.isArray(row) ? row[3] : row.financingStage);
+      tones.add(stage.tone);
+      if (stage.kind === 'hold') holds.add(stage.pct);
+    }
+    // V3.1 also used hold60. Its first60 and trim50 markers are not new-tier evidence.
+    const newTiers = [40, 50, 60, 70].some(pct => holds.has(pct));
+    const v32 = label === 'V3.2' || holds.has(40) || holds.has(50) || holds.has(70) ||
+      (holds.has(60) && !label?.startsWith('V3.1'));
+    const legacy = !newTiers && (holds.has(65) || holds.has(45));
+    const keys = [['flat', '仅底仓']];
+    if (v32) {
+      for (const pct of legacy ? [45, 55, 65, 75] : [40, 50, 55, 60, 70, 75]) {
+        keys.push(['tier' + pct, pct + '%']);
+      }
+    } else {
+      keys.push(['tier60', '60%'], ['tier65', '65%'], ['tier50', '50% 目标档']);
+    }
+    for (const [tone, title] of [['tierCustom', '溢价扣减档'], ['tier65', '65%'], ['tier45', '45%'],
+      ['tier35', '35%'], ['stopped', '模拟终止'], ['unknown', '档位待核']]) {
+      if (tones.has(tone) && !keys.some(([key]) => key === tone)) keys.push([tone, title]);
+    }
+    return keys;
+  }
+
   const oneDay = 86_400_000;
   const maxValuationAge = 9;
   const percent = (value, signed = false) => Number.isFinite(value)
@@ -253,14 +292,16 @@
 
   function intervalMarks(chart, rows, left, right, x, y1, y2, kind, getTone) {
     let start = 0;
+    let tone = rows.length ? getTone(rows[0]) : null;
     const edge = index => index === 0 ? left : index === rows.length ? right : (x(index - 1) + x(index)) / 2;
     for (let i = 1; i <= rows.length; i++) {
-      const tone = getTone(rows[start]);
-      if (i < rows.length && tone === getTone(rows[i])) continue;
+      const nextTone = i < rows.length ? getTone(rows[i]) : null;
+      if (tone === nextTone) continue;
       if (tone) chart.append(mark('rect', {
         class: 'v2-chart-' + kind, 'data-tone': tone, x: edge(start), y: y1, width: edge(i) - edge(start), height: y2 - y1,
       }));
       start = i;
+      tone = nextTone;
     }
   }
 
@@ -547,11 +588,11 @@
       }
       if (config.financingBackdrop) {
         intervalMarks(chart, rows, left, right, x, top, bottom, 'financed-backdrop', row =>
-          financingStages[row.financingStage]?.[1].startsWith('tier') ? 'financed' : null);
+          parseFinancingStage(row.financingStage).active ? 'financed' : null);
       }
       if (showSwitches || config.showStages) {
         intervalMarks(chart, rows, left, right, x, bottom + 3, bottom + 9, 'exposure-band',
-          row => financingStages[row.financingStage]?.[1]);
+          row => parseFinancingStage(row.financingStage).tone);
       }
       if (config.price && rows.length > 1) {
         const points = (key, data) => data.map(([i, row]) => x(i).toFixed(2) + ',' + y(row[key]).toFixed(2));
@@ -604,7 +645,7 @@
           const tail = rows[lastValid];
           const pulseTone = tail.state === '关' ? 'sleep'
             : tail.state === '可开' ? 'ok'
-            : (tail.financingStage && tail.financingStage !== 'flat' && tail.financingStage !== 'stopped') ? 'ok'
+            : parseFinancingStage(tail.financingStage).active ? 'ok'
             : 'accent';
           liveAnchor = mark('g', {class: 'wg-live-anchor', 'data-pulse-tone': pulseTone});
           liveAnchor.append(
@@ -898,8 +939,9 @@
     let flatDays = 0;
     let financedDays = 0;
     for (const r of fallSlice) {
-      if (r.financingStage === 'flat') flatDays += 1;
-      else if (r.financingStage && r.financingStage !== 'stopped') financedDays += 1;
+      const stage = parseFinancingStage(r.financingStage);
+      if (stage.kind === 'flat') flatDays += 1;
+      else if (stage.active) financedDays += 1;
     }
     const totalFallSessions = Math.max(1, flatDays + financedDays);
     const flatShare = Math.round((flatDays / totalFallSessions) * 100);
@@ -1057,7 +1099,14 @@
     };
   }
 
-  if (typeof module === 'object' && module.exports) module.exports = {historyView, seriesPath, summarizeBrush, drawdownEpisodes, explainDrawdownEpisode, compareStrategyPair, V2_GLOSSARY};
+  if (typeof window !== 'undefined') {
+    window.parseFinancingStage = parseFinancingStage;
+    window.financingKeys = financingKeys;
+  }
+  if (typeof module === 'object' && module.exports) module.exports = {
+    parseFinancingStage, financingKeys, historyView, seriesPath, summarizeBrush,
+    drawdownEpisodes, explainDrawdownEpisode, compareStrategyPair, V2_GLOSSARY,
+  };
   if (typeof document === 'undefined') return;
 
   let activePopover = null;
@@ -1374,7 +1423,7 @@
       const row = rows[index];
       if (!row) return;
       selected = index;
-      day.textContent = row.date + (row.isBaseline ? ' 期初基准 · ' : ' 收盘 · ') + (financingStages[row.financingStage]?.[0] || '—');
+      day.textContent = row.date + (row.isBaseline ? ' 期初基准 · ' : ' 收盘 · ') + parseFinancingStage(row.financingStage).label;
       input.value = String(index);
       input.setAttribute('aria-valuetext', day.textContent);
       const trade = byDate.get(row.date);
@@ -1597,7 +1646,7 @@
       prevSwitchBtn.disabled = prevSwitchIdx < 0;
       nextSwitchBtn.disabled = nextSwitchIdx < 0;
       const curRow = rows[index];
-      const stageName = financingStages[curRow?.financingStage]?.[0] || '—';
+      const stageName = parseFinancingStage(curRow?.financingStage).label;
       const curTrade = curRow ? byDate.get(curRow.date) : null;
       const tradeNote = curTrade ? ` · 当日开盘「${actions[curTrade.v2_action] || curTrade.v2_action}」` : '';
       switchSummary.innerHTML = `<i class="v3-switch-swatch"></i>蓝色底纹＝有融资区间（本区间开仓 <b>${openCount}</b> 次 · 结清 <b>${closeCount}</b> 次）｜ 当前 <b>${curRow?.date || '—'}</b>：<b>${stageName}</b>${tradeNote}`;
@@ -1644,7 +1693,7 @@
     inspection.append(inspectionMain, curveActions);
     unified.append(...panels.map(panel => panel.panel));
     const stages = element('div', 'v3-financing-key');
-    stages.append(element('span', '', '图底横条 · 收盘融资档位'), legend(financingKeys(label)));
+    stages.append(element('span', '', '图底横条 · 收盘融资档位'), legend(financingKeys(label, rows)));
     const tradeKeys = [['trade-open', '开仓'], ['trade-close', '结清']];
     if (label !== 'V3.2') tradeKeys.push(['trade-adjust', '调档']);
     const tradeKey = legend(tradeKeys);
@@ -1782,14 +1831,10 @@
       hudSignalChip.textContent = '信号：' + stateTransition;
       hudSignalChip.dataset.tone = signalStates[row.state]?.[1] || '';
 
-      const stage = financingStages[row.financingStage];
-      if (stage) {
-        hudExposureChip.hidden = false;
-        hudExposureChip.textContent = strategyLabel + ' 收盘 · ' + stage[0];
-        hudExposureChip.dataset.tone = stage[1];
-      } else {
-        hudExposureChip.hidden = true;
-      }
+      const stage = parseFinancingStage(row.financingStage);
+      hudExposureChip.hidden = stage.kind === 'empty';
+      hudExposureChip.textContent = strategyLabel + ' 收盘 · ' + stage.label;
+      hudExposureChip.dataset.tone = stage.tone || '';
 
       if (row.events?.length) {
         const ev = row.events[0];
@@ -1879,7 +1924,7 @@
       const signals = legend([['signal-on', '可新开'], ['signal-hold', '仅持有'], ['signal-off', '关闭']]);
       const labels = element('div', 'v2-chart-state-keys');
       const groups = [['图底色 · 收盘信号', signals]];
-      if (hasReplay) groups.push(['底横条 · ' + strategyLabel + ' 融资档位', legend(financingKeys(strategyLabel))]);
+      if (hasReplay) groups.push(['底横条 · ' + strategyLabel + ' 融资档位', legend(financingKeys(strategyLabel, rows))]);
       for (const [title, key] of groups) {
         const group = element('div', 'v2-chart-state-key');
         group.append(element('b', '', title), key);

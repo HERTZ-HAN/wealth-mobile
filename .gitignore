@@ -20,3 +20,7 @@ collector/refresh.lock
 *.bak
 node_modules/
 cloud/.wrangler/
+
+# Large public snapshots are distributed by the Actions cache and Pages.
+public/data/desktop-snapshot.js
+public/data/lei-snapshot.json

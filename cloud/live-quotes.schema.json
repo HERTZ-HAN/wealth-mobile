@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GET /api/live-quotes",
+  "description": "Reference prices only. A missing ticker is unavailable. Each row's symbol matches its map key.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "fetched_at", "ttl_sec", "quotes", "cn_etfs"],
+      "properties": {
+        "ok": { "const": true },
+        "fetched_at": { "type": "string", "format": "date-time" },
+        "ttl_sec": { "const": 45 },
+        "quotes": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/yahooSymbol" },
+          "additionalProperties": { "$ref": "#/$defs/yahooQuote" }
+        },
+        "cn_etfs": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/cnSymbol" },
+          "additionalProperties": { "$ref": "#/$defs/cnQuote" }
+        }
+      },
+      "anyOf": [
+        { "properties": { "quotes": { "minProperties": 1 } } },
+        { "properties": { "cn_etfs": { "minProperties": 1 } } }
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "error"],
+      "properties": {
+        "ok": { "const": false },
+        "error": { "type": "string", "minLength": 1 }
+      }
+    }
+  ],
+  "$defs": {
+    "yahooSymbol": {
+      "enum": ["QQQ", "QQQM", "^GSPC", "SMH", "NVDA", "TSLA", "AAPL", "MSFT", "META", "GOOGL", "AMD", "GLD", "IBIT", "^VIX", "^VIX3M", "^VVIX", "^VXN", "CNY=X"]
+    },
+    "cnSymbol": {
+      "enum": ["sh513100", "sz159941", "sh513300", "sh513110", "sz159501", "sz159632", "sz159659", "sh513870", "sh513390"]
+    },
+    "optionalPrice": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+    "quote": {
+      "type": "object",
+      "required": ["symbol", "price", "previousClose", "changePct", "marketState", "marketTime", "tradeDate"],
+      "properties": {
+        "price": { "type": "number", "exclusiveMinimum": 0 },
+        "previousClose": { "$ref": "#/$defs/optionalPrice" },
+        "changePct": { "type": ["number", "null"], "description": "Percentage change from previousClose. A value of 2 means 2%." },
+        "marketTime": { "type": "integer", "minimum": 1, "description": "Source timestamp in Unix seconds." },
+        "tradeDate": { "type": "string", "format": "date", "description": "Local exchange date of the tick." }
+      }
+    },
+    "yahooQuote": {
+      "$ref": "#/$defs/quote",
+      "unevaluatedProperties": false,
+      "required": ["regularMarketPrice", "preMarketPrice", "postMarketPrice"],
+      "properties": {
+        "symbol": { "$ref": "#/$defs/yahooSymbol" },
+        "marketState": { "enum": ["PRE", "REGULAR", "POST", "CLOSED", "UNKNOWN"] },
+        "regularMarketPrice": { "$ref": "#/$defs/optionalPrice" },
+        "preMarketPrice": { "$ref": "#/$defs/optionalPrice" },
+        "postMarketPrice": { "$ref": "#/$defs/optionalPrice" }
+      }
+    },
+    "cnQuote": {
+      "$ref": "#/$defs/quote",
+      "unevaluatedProperties": false,
+      "properties": {
+        "symbol": { "$ref": "#/$defs/cnSymbol" },
+        "marketState": { "enum": ["REGULAR", "CLOSED"] }
+      }
+    }
+  }
+}

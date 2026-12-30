@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
-"""
-财富手机APP · 云端与本机通用的纯公开行情采集入口
-- 100% 基于 Python 3.12 标准库，零第三方依赖，可直接运行于 GitHub Actions (ubuntu-latest)
-- 输出严格脱敏的 public/data/snapshot-public.js 与 public/data/analogs-public.js
-- 严禁采集或写入任何个人持仓、个人成本预警或本机绝对路径
-"""
-
+"""Collect public mobile, desktop and standalone LEI data for Pages."""
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 COLLECTOR_DIR = Path(__file__).resolve().parent
 APP_ROOT = COLLECTOR_DIR.parent
@@ -21,7 +17,15 @@ PUBLIC_DATA_DIR = APP_ROOT / "public" / "data"
 CACHE_DIR = COLLECTOR_DIR / ".cache"
 SEED_FRED_DIR = COLLECTOR_DIR / "seed" / "fred"
 
+# Legacy mobile modules import their siblings directly. All desktop imports
+# are package-relative so the two different strategy revisions never alias.
 sys.path.insert(0, str(COLLECTOR_DIR))
+sys.path.insert(0, str(APP_ROOT))
+
+from collector.snapshot_io import (
+    ANALOGS_PREFIX, CORE_PREFIX, DOMAIN, GUIDE_PREFIX, REPLAY_PREFIX,
+    parse_object, public_guide, read_object, utc_now, write_atomic, write_json,
+)
 
 
 def load_engine():
@@ -50,37 +54,36 @@ def configure_paths(engine=None) -> None:
         engine.ARCHIVED_INDEX = COLLECTOR_DIR / "ndx_full.json"
 
 
-def sanitize_public_snapshot(snapshot_path: Path, prefix: str = "window.wealthGuideV2 = ") -> None:
-    raw = snapshot_path.read_text(encoding="utf-8")
-    idx = raw.find("{")
-    end = raw.rfind("}")
-    if idx < 0 or end <= idx:
-        raise ValueError("公开快照 JSON 结构无效")
-    data = json.loads(raw[idx : end + 1])
-    if isinstance(data.get("semiconductor"), dict):
-        data["semiconductor"].pop("alerts", None)
-    data["public_mode"] = True
-    data["sanitized_at"] = datetime.now(timezone.utc).isoformat()
-    snapshot_path.write_text(
-        prefix + json.dumps(data, ensure_ascii=False, allow_nan=False) + ";\n",
-        encoding="utf-8",
+def sanitize_public_snapshot(snapshot_path: Path, prefix: str = GUIDE_PREFIX) -> None:
+    write_json(snapshot_path, public_guide(read_object(snapshot_path, prefix)), prefix)
+
+
+def compute_ev_snapshot(margin: dict) -> dict:
+    """Run the app's statistics on the public ledger before dropping daily marks."""
+    app = APP_ROOT / "public" / "js" / "mobile-app-v2.js"
+    script = """
+        const {computeV32Stats} = require(process.argv[1]);
+        const margin = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        process.stdout.write(JSON.stringify(computeV32Stats(margin)));
+    """
+    payload = {key: margin.get(key) for key in ("annual_rate", "price_basis", "extended_replay")}
+    result = subprocess.run(
+        ["node", "-e", script, str(app)], input=json.dumps(payload, allow_nan=False),
+        stdout=subprocess.PIPE, text=True, check=True, timeout=30,
     )
-    snapshot_path.chmod(0o644)
+    stats = json.loads(result.stdout)
+    if stats.get("dataSource") != "snapshot" or stats.get("asOfDate") != margin["extended_replay"]["series"][-1][0]:
+        raise ValueError("Cannot publish a deferred ledger with fallback or stale EV statistics")
+    return stats
 
 
-def build_split_snapshots(snapshot_path: Path) -> tuple[Path, Path]:
+def build_split_snapshots(snapshot_path: Path, output_dir: Path | None = None) -> tuple[Path, Path]:
     """从脱敏全量快照派生冷热分包，显著降低首屏冷启动载荷：
     - snapshot-core.js：剔除 3.6MB 级日频回测序列（replay/full_replay/extended_replay.series），
       保留首页、执行、行情与赔率所需的全部核心指标与 71 轮摘要；
     - snapshot-replay.js：仅包含 40 年日频回测净值序列，由「研究 → 历史回测」按需懒加载。
     """
-    raw = snapshot_path.read_text(encoding="utf-8")
-    idx = raw.find("{")
-    end = raw.rfind("}")
-    if idx < 0 or end <= idx:
-        raise ValueError("公开快照 JSON 结构无效")
-    full_data = json.loads(raw[idx : end + 1])
-
+    full_data = read_object(snapshot_path, GUIDE_PREFIX)
     qqq_margin = ((full_data.get("readings") or {}).get("QQQ") or {}).get("margin") or {}
     ext_replay = qqq_margin.get("extended_replay")
     full_replay = qqq_margin.get("full_replay")
@@ -104,25 +107,19 @@ def build_split_snapshots(snapshot_path: Path) -> tuple[Path, Path]:
         core_margin.pop("replay", None)
         core_margin.pop("full_replay", None)
         if isinstance(core_margin.get("extended_replay"), dict):
-            core_margin["extended_replay"] = {
-                "summary": core_margin["extended_replay"].get("summary"),
-                "rounds": core_margin["extended_replay"].get("rounds"),
-                "series_deferred": True,
-            }
+            keys = ("summary", "rounds", "price_basis", "macro_policy", "strategy_revision", "legacy_fallback_opens")
+            summary = {key: ext_replay[key] for key in keys if key in ext_replay}
+            if ext_replay.get("series"):
+                summary.update(series_deferred=True, ev_snapshot=compute_ev_snapshot(qqq_margin))
+            core_margin["extended_replay"] = summary
     core_data["split_mode"] = "core"
 
-    core_path = PUBLIC_DATA_DIR / "snapshot-core.js"
-    replay_path = PUBLIC_DATA_DIR / "snapshot-replay.js"
-    core_path.write_text(
-        "window.wealthGuideV2Core = " + json.dumps(core_data, ensure_ascii=False, allow_nan=False) + ";\n",
-        encoding="utf-8",
-    )
-    replay_path.write_text(
-        "window.wealthGuideV2Replay = " + json.dumps(replay_payload, ensure_ascii=False, allow_nan=False) + ";\n",
-        encoding="utf-8",
-    )
-    core_path.chmod(0o644)
-    replay_path.chmod(0o644)
+    directory = output_dir or PUBLIC_DATA_DIR
+    core_path = directory / "snapshot-core.js"
+    replay_path = directory / "snapshot-replay.js"
+    for path, prefix, data in ((core_path, CORE_PREFIX, core_data), (replay_path, REPLAY_PREFIX, replay_payload)):
+        body = prefix + json.dumps(data, ensure_ascii=False, allow_nan=False) + ";\n"
+        write_atomic(path, body.encode("utf-8"))
     return core_path, replay_path
 
 
@@ -157,49 +154,178 @@ def print_health_summary(snapshot_path: Path, ok: bool) -> None:
     print(f"半导体SMH : as_of={semi.get('as_of')} | error={bool(semi.get('error'))} | state={(semi.get('signal') or {}).get('state')} | macro={(semi.get('credit_ladder') or {}).get('macro_state')}")
     print(f"QQQM 建仓 : as_of={qm.get('as_of')} | data_health.ok={dh.get('ok')} | macro={dh.get('macro_state')} | price_stale={dh.get('price_stale')} | reason={dh.get('reason')}")
     print(f"国内纳指  : expected={cn.get('expected_day')} | quote_day={cn.get('quote_day')} | healthy={cn.get('healthy')} | own_healthy={cn.get('own_healthy')} | items={len(cn.get('items') or [])} | cheapest={cn.get('cheapest_code')}")
+    lr = data.get("lei_radar") or {}
+    lcomp = (lr.get("compression") or {}).get("weekly") or {}
+    lter = lr.get("qqqm_terrain") or {}
+    lmp = lr.get("macro_panel") or {}
+    print(f"观察雷达  : as_of={lr.get('as_of')} | Z={lcomp.get('z_pct')}% ({lcomp.get('state')}) | terrain={lter.get('status')} | macro={lmp.get('status')} ({len(lmp.get('cards') or {})}/5)")
     print("======================================")
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="采集并发布严格脱敏的公开市场快照")
-    parser.add_argument("--force", action="store_true", help="忽略冷却期强制重抓估值与历史拟合")
-    parser.add_argument("--split-only", action="store_true", help="仅基于现有 snapshot-public.js 派生冷热分包，不发起网络采集")
-    args = parser.parse_args()
+SNAPSHOTS = {
+    "mobile": ("snapshot-core.js", CORE_PREFIX),
+    "desktop": ("desktop-snapshot.js", GUIDE_PREFIX),
+    "lei": ("lei-snapshot.json", ""),
+}
+MOBILE_PARTS = {
+    "full": "snapshot-public.js",
+    "replay": "snapshot-replay.js",
+    "analogs": "analogs-public.js",
+}
+PART_PREFIXES = {"full": GUIDE_PREFIX, "replay": REPLAY_PREFIX, "analogs": ANALOGS_PREFIX}
 
-    if args.split_only:
+
+def manifest_entry(directory: Path, target: str) -> dict:
+    filename, prefix = SNAPSHOTS[target]
+    entry = {"path": f"/data/{filename}", "available": False}
+    if target == "mobile":
+        entry.update({part + "_path": "/data/" + name for part, name in MOBILE_PARTS.items()})
+    if target == "desktop":
+        entry["analogs_path"] = "/data/" + MOBILE_PARTS["analogs"]
+    path = directory / filename
+    if not path.is_file():
+        return entry
+    raw = path.read_bytes()
+    obj = parse_object(raw, prefix)
+    digest = sha256(raw).hexdigest()
+    entry.update(available=True, sha256=digest, version=digest[:24], bytes=len(raw))
+    # Report the actual file, including a missing observer or failed symbols.
+    # Generation and recovery enforce the stricter publication contracts.
+    if target == "lei":
+        if not isinstance(obj["symbols"], dict) or not isinstance(obj["failed"], list):
+            raise ValueError("Invalid LEI summary")
+        entry.update(generated_at=obj.get("generated_at"), checked_at=obj.get("checked_at"),
+                     market_session=obj.get("market_session"), symbol_count=len(obj["symbols"]),
+                     failed_count=len(obj["failed"]))
+        return entry
+    qqq = obj["readings"]["QQQ"]
+    entry.update(updated=obj.get("updated"), checked=obj.get("checked"),
+                 valid_until=obj.get("valid_until"), qqq_date=qqq["close"]["date"])
+    if target == "desktop":
+        entry["has_execution_gate"] = isinstance(qqq.get("execution_gate"), dict)
+    else:
+        # The version covers all four mobile resources. The primary hash and
+        # byte count still describe exactly the file at "path".
+        if obj.get("public_mode") is not True or not entry["updated"] or not entry["qqq_date"]:
+            raise ValueError("Missing public core metadata")
+        hashes = [digest]
+        for part, name in MOBILE_PARTS.items():
+            asset = directory / name
+            if not asset.is_file():
+                return {"available": False, **{k: v for k, v in entry.items() if k.endswith("path")}}
+            payload = asset.read_bytes()
+            sibling = parse_object(payload, PART_PREFIXES[part])
+            if part == "analogs":
+                if not sibling.get("assets"):
+                    raise ValueError("Missing analogs")
+            elif (sibling.get("public_mode") is not True or sibling.get("updated") != entry["updated"]
+                  or sibling.get("checked") != entry["checked"]):
+                raise ValueError("Inconsistent mobile generations")
+            value = sha256(payload).hexdigest()
+            entry[part + "_sha256"] = value
+            hashes.append(value)
+        entry["version"] = sha256("".join(hashes).encode("ascii")).hexdigest()[:24]
+    return entry
+
+
+def write_manifest(data_dir: Path | None = None) -> dict:
+    directory = data_dir or PUBLIC_DATA_DIR
+    manifest = dict(schema_version=1, domain=DOMAIN, generated_at=utc_now())
+    for target in SNAPSHOTS:
+        try:
+            manifest[target] = manifest_entry(directory, target)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            print(f"[manifest] Invalid {target} ({type(exc).__name__}).", file=sys.stderr)
+            manifest[target] = {"path": "/data/" + SNAPSHOTS[target][0], "available": False}
+    write_json(directory / "manifest.json", manifest)
+    return manifest
+
+
+def refresh_mobile(force: bool, split_only: bool = False) -> None:
+    # Derive and validate every split before changing any live mobile file.
+    full = PUBLIC_DATA_DIR / MOBILE_PARTS["full"]
+    with TemporaryDirectory(dir=CACHE_DIR) as temp:
+        stage = Path(temp)
+        candidate = stage / full.name
+        if full.is_file():
+            shutil.copyfile(full, candidate)
+        if not split_only:
+            engine = load_engine()
+            configure_paths(engine)
+            prior = engine.SNAPSHOT
+            try:
+                engine.SNAPSHOT = candidate
+                ok = engine.refresh_locked(force=force)
+            finally:
+                engine.SNAPSHOT = prior
+            sanitize_public_snapshot(candidate, engine.PREFIX)
+            data = read_object(candidate, engine.PREFIX)
+            if not data.get("readings", {}).get("QQQ", {}).get("close"):
+                raise ValueError("Mobile baseline missing")
+            print_health_summary(candidate, bool(ok))
+            if not ok:
+                print("[mobile] Degraded inputs. Preserving error flags and close dates.", file=sys.stderr)
+        core, replay = build_split_snapshots(candidate, stage)
+        if not split_only:
+            generated = COLLECTOR_DIR / "v2-analogs-data.js"
+            analogs = PUBLIC_DATA_DIR / MOBILE_PARTS["analogs"]
+            if generated.is_file():
+                try:
+                    raw = generated.read_bytes()
+                    latest = parse_object(raw, ANALOGS_PREFIX)
+                    current = read_object(analogs, ANALOGS_PREFIX) if analogs.is_file() else {}
+                    if latest["generated_at"] >= current.get("generated_at", "") and latest.get("assets"):
+                        write_atomic(analogs, raw)
+                    else:
+                        print("[analogs] Retaining newer or more complete file.", file=sys.stderr)
+                except (ValueError, KeyError, OSError, TypeError) as exc:
+                    print(f"[analogs] {type(exc).__name__}. Retaining previous file.", file=sys.stderr)
+            candidate.replace(full)
+        core.replace(PUBLIC_DATA_DIR / core.name)
+        replay.replace(PUBLIC_DATA_DIR / replay.name)
+    print("[mobile] Core and deferred replay built.")
+
+
+def refresh_target(target: str, force: bool = False, split_only: bool = False) -> None:
+    if target == "mobile":
+        refresh_mobile(force, split_only)
+    elif target == "desktop":
+        from collector.desktop import refresh_desktop_public as desktop
+        if not desktop.refresh_locked(force=force):
+            print("[desktop] Degraded inputs. Check data_health and macro state.", file=sys.stderr)
+    elif target == "lei":
+        from collector.lei import refresh_lei_public as lei
+        snap = lei.refresh_locked()
+        print(f"[lei] symbols={len(snap['symbols'])} failed={len(snap['failed'])}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", choices=("all", *SNAPSHOTS, "manifest"), default="all")
+    parser.add_argument("--force", action="store_true", help="Bypass collection cooldowns")
+    parser.add_argument("--split-only", action="store_true", help="Rebuild mobile splits without the network")
+    args = parser.parse_args()
+    if args.split_only and args.target not in ("all", "mobile"):
+        parser.error("--split-only applies to mobile only")
+    target = "mobile" if args.split_only else args.target
+    failed = set()
+    if target != "manifest":
         configure_paths()
-        snap_path = PUBLIC_DATA_DIR / "snapshot-public.js"
-        if not snap_path.is_file():
-            raise FileNotFoundError(f"未找到现有快照: {snap_path}")
-        core_path, replay_path = build_split_snapshots(snap_path)
-        print(
-            f"已派生冷热分包 -> core={core_path.stat().st_size / 1024:.1f} KB, "
-            f"replay={replay_path.stat().st_size / 1024:.1f} KB"
-        )
-        return 0
-    engine = load_engine()
-    configure_paths(engine)
-    ok = engine.refresh_locked(force=args.force)
-    if engine.SNAPSHOT.is_file():
-        sanitize_public_snapshot(engine.SNAPSHOT, getattr(engine, "PREFIX", "window.wealthGuideV2 = "))
-        core_path, replay_path = build_split_snapshots(engine.SNAPSHOT)
-        print(
-            f"已派生冷热分包 -> core={core_path.stat().st_size / 1024:.1f} KB, "
-            f"replay={replay_path.stat().st_size / 1024:.1f} KB"
-        )
-    # 同步历史拟合公开数据（如本次重建有更新）
-    generated_analogs = COLLECTOR_DIR / "v2-analogs-data.js"
-    if generated_analogs.is_file():
-        shutil.copyfile(generated_analogs, PUBLIC_DATA_DIR / "analogs-public.js")
-        print(f"已同步历史拟合数据 -> {PUBLIC_DATA_DIR / 'analogs-public.js'}")
-    # 再次确认 public/data/fred 不存在
-    legacy_public_fred = PUBLIC_DATA_DIR / "fred"
-    if legacy_public_fred.exists():
-        shutil.rmtree(legacy_public_fred, ignore_errors=True)
-    if engine.SNAPSHOT.is_file():
-        print_health_summary(engine.SNAPSHOT, bool(ok))
-    print(f"公开行情采集完成（ok={ok}） -> {engine.SNAPSHOT}")
-    return 0
+        for name in (SNAPSHOTS if target == "all" else [target]):
+            try:
+                refresh_target(name, force=args.force, split_only=args.split_only)
+            except Exception as exc:
+                failed.add(name)
+                print(f"[{name}] Collection failed ({type(exc).__name__}). Retaining previous output if present.",
+                      file=sys.stderr)
+    manifest = write_manifest()
+    for name in SNAPSHOTS:
+        item = manifest[name]
+        print(f"[manifest] {name}: {item.get('version', 'unavailable')}")
+    # A broken core build blocks publication. An isolated optional failure
+    # does not prevent the other collectors from producing their files.
+    required = "mobile" if target == "all" else target
+    return int(required in failed or (required != "manifest" and not manifest[required]["available"]))
 
 
 if __name__ == "__main__":

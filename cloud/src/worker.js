@@ -7,9 +7,13 @@
  * 2. 可选「换机找回」：亲友可自设 syncCode（找回名）+ 口令，服务端随机 16B 盐 + PBKDF2-SHA256 哈希存储；
  * 3. 管理员全景视图：仅持有 Worker Secret `ADMIN_PASSWORD` 验证通过后下发的短期 HMAC-SHA256 Token
  *    可列出全员建仓进展、修改备注昵称、代更新或清理无效记录；
- * 4. 管理员个人持仓黑卡（$230k/$620）绝不经过或存储于本服务，仍由前端 AES-256-GCM 独立加密托管。
+ * 4. The private vault stays encrypted on the client.
  */
 
+import { liveQuotes } from "./live-quotes.js";
+
+const DOMAIN = "otterwealth.win";
+const PAGES_BASE = "https://hertz-han.github.io/wealth-mobile";
 const MAX_STORE_BYTES = 262_144; // 单设备账本 JSON 上限 256KB
 const ADMIN_TOKEN_TTL_MS = 24 * 3600_000;
 const PBKDF2_ITERS = 100_000;
@@ -82,19 +86,18 @@ async function verifyAdminToken(authHeader, secret) {
 
 function resolveCorsOrigin(request, env) {
   const origin = request.headers.get("Origin") || "";
-  if (!origin) return "https://hertz-han.github.io";
-  const allowList = String(env.ALLOWED_ORIGINS || "https://hertz-han.github.io")
+  const allowList = String(env.ALLOWED_ORIGINS || `https://${DOMAIN},https://www.${DOMAIN},https://hertz-han.github.io`)
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
   if (allowList.includes(origin)) return origin;
   if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return origin;
-  return allowList[0] || "https://hertz-han.github.io";
+  return origin ? null : allowList[0];
 }
 
 function corsHeaders(origin) {
   return {
-    "Access-Control-Allow-Origin": origin,
+    ...(origin ? { "Access-Control-Allow-Origin": origin } : {}),
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Device-Id, X-Device-Secret",
     "Access-Control-Max-Age": "86400",
@@ -137,19 +140,85 @@ function summarizeStore(store) {
   return { bookCount: books.length, fillCount };
 }
 
-export default {
-  async fetch(request, env) {
-    const origin = resolveCorsOrigin(request, env);
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders(origin) });
+function safePath(rawUrl) {
+  // Check the raw path before URL parsing can collapse dot segments.
+  let path = rawUrl.split(/[?#]/, 1)[0].replace(/^https?:\/\/[^/\\]+/i, "");
+  for (let i = 0; i < 4; i++) {
+    if (path.startsWith("//") || /[\\\x00-\x1f\x7f]/.test(path) || path.split("/").includes("..")) return false;
+    if (!path.includes("%")) return true;
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      return false;
     }
+  }
+  return false;
+}
 
+function cachePolicy(url) {
+  const path = url.pathname;
+  const versioned = Boolean(url.searchParams.get("v"));
+  if (path === "/data/manifest.json") return [15, "no-store"];
+  if (path.startsWith("/data/")) return versioned ? [3600, "public, max-age=300"] : [30, "no-cache"];
+  if (path !== "/sw.js" && versioned && /\.(?:js|css|png|svg|ico)$/i.test(path)) return [86400, "public, max-age=86400"];
+  return [30, "no-cache"];
+}
+
+async function proxyPages(request, url, env) {
+  const { pathname, search } = url;
+  if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+  if (url.hostname === "www." + DOMAIN) return Response.redirect(`https://${DOMAIN}${pathname}${search}`, 301);
+  const base = (env.UPSTREAM_PAGES_BASE || PAGES_BASE).replace(/\/+$/, "");
+  const upstream = base + pathname + search;
+  const [cacheTtl, policy] = cachePolicy(url);
+  const isData = pathname.startsWith("/data/");
+  try {
+    // Never forward credentials, cookies or admin headers to GitHub Pages.
+    const response = await fetch(upstream, {
+      method: request.method, redirect: "manual",
+      cf: { cacheEverything: true, cacheTtl, cacheTtlByStatus: { "400-599": -1 } },
+    });
+    const headers = new Headers(response.headers);
+    headers.delete("Set-Cookie");
+    headers.delete("Access-Control-Allow-Credentials");
+    headers.delete("Access-Control-Allow-Origin");
+    if (isData) headers.set("Access-Control-Allow-Origin", "*");
+    headers.set("Cache-Control", response.status >= 400 ? "no-store" : policy);
+    if ([301, 302, 307, 308].includes(response.status) && headers.has("Location")) {
+      const next = new URL(headers.get("Location"), upstream);
+      const root = new URL(base);
+      if (next.origin === root.origin && (next.pathname === root.pathname || next.pathname.startsWith(root.pathname + "/"))) {
+        const path = next.pathname.slice(root.pathname.length) || "/";
+        headers.set("Location", url.origin + path + next.search + next.hash);
+      }
+    }
+    return new Response(request.method === "HEAD" ? null : response.body, { status: response.status, headers });
+  } catch {
+    const headers = new Headers({ "Cache-Control": "no-store" });
+    if (isData) headers.set("Access-Control-Allow-Origin", "*");
+    return new Response(null, { status: 502, headers });
+  }
+}
+
+export default {
+  async fetch(request, env = {}) {
+    if (!safePath(request.url)) return new Response(null, { status: 400 });
     const url = new URL(request.url);
     const p = url.pathname;
+    if (p === "/api/live-quotes") return liveQuotes(request, url);
+    if (p !== "/api" && !p.startsWith("/api/")) return proxyPages(request, url, env);
+
+    const origin = resolveCorsOrigin(request, env);
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: { ...corsHeaders(origin), "Cache-Control": "no-store" } });
+    }
 
     try {
       if (p === "/api/health" && request.method === "GET") {
-        return jsonResp({ ok: true, service: "wealth-mobile-sync", hasDb: Boolean(env.DB) }, 200, origin);
+        return jsonResp({
+          ok: true, service: "wealth-mobile-sync", hasDb: Boolean(env.DB),
+          domain: DOMAIN, features: ["sync", "proxy", "live-quotes"],
+        }, 200, origin);
       }
 
       if (!env.DB) {

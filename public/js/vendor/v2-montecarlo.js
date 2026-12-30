@@ -68,6 +68,59 @@
     return `<button type="button" class="help-tip" data-tip-title="${esc(title)}" data-tip="${esc(text)}" aria-label="${esc(title)}说明">?</button>`;
   }
 
+  const DIM_Z_THRESHOLD = Math.sqrt(20 / 252);
+
+  function parseStageCap(stage) {
+    if (stage === "first60") return 0.60;
+    if (stage === "trim50") return 0.50;
+    const match = typeof stage === "string" && /^hold(\d+(?:\.\d+)?(?:e[+-]?\d+)?)$/i.exec(stage);
+    const pct = match ? Number(match[1]) : 0;
+    return Number.isFinite(pct) && pct > 0 && pct <= 200 ? pct / 100 : 0;
+  }
+
+  function legacyLamp(cap) {
+    if (cap > 1) cap /= 100;
+    if ([0.35, 0.40, 0.45, 0.50, 0.55].includes(cap)) return 1;
+    if ([0.60, 0.65, 0.70, 0.75].includes(cap)) return 0;
+    return null;
+  }
+
+  // One set of accumulators per simulation. Seed each EMA with its first complete SMA.
+  function compressionWindow(prices, returns, first = 0) {
+    const widths = new Float64Array(20);
+    let s20, s60, s120, e20, e60, e120, sum, squares, count;
+    function push(i) {
+      if (i === first) {
+        s20 = s60 = s120 = sum = squares = count = 0;
+        widths.fill(Infinity);
+      }
+      const n = i - first + 1;
+      const px = prices[i];
+      s20 += px - (n > 20 ? prices[i - 20] : 0);
+      s60 += px - (n > 60 ? prices[i - 60] : 0);
+      s120 += px - (n > 120 ? prices[i - 120] : 0);
+      if (n >= 20) e20 = n === 20 ? s20 / 20 : e20 + (2 / 21) * (px - e20);
+      if (n >= 60) e60 = n === 60 ? s60 / 60 : e60 + (2 / 61) * (px - e60);
+      const lr = returns[i], old = n > 60 ? returns[i - 60] : 0;
+      sum += lr - old;
+      squares += lr * lr - old * old;
+      if (n < 120) return;
+      e120 = n === 120 ? s120 / 120 : e120 + (2 / 121) * (px - e120);
+      const lo = Math.min(s20 / 20, s60 / 60, s120 / 120, e20, e60, e120);
+      const hi = Math.max(s20 / 20, s60 / 60, s120 / 120, e20, e60, e120);
+      widths[count++ % 20] = (hi - lo) / lo * 100;
+    }
+
+    function trendCap() {
+      if (!count) return 0.65;
+      let bwMin20 = Infinity;
+      for (let i = 0; i < widths.length; i++) bwMin20 = Math.min(bwMin20, widths[i]);
+      const vol60 = Math.sqrt(Math.max(0, squares - sum * sum / 60) / 59 * 252) * 100;
+      return vol60 > 0 && bwMin20 / vol60 < DIM_Z_THRESHOLD ? 0.70 : 0.60;
+    }
+    return {push, trendCap};
+  }
+
   /**
    * 账户 A（机构级 v2.0）：纳指 V3.2 全路径依赖状态机 + Politis-Romano 平稳分块自举蒙特卡洛
    *
@@ -106,7 +159,7 @@
       if (Number.isFinite(b) && b > 0) {
         dates.push(String(series[i][0] || ""));
         basePrices.push(b);
-        stageTags.push(String(series[i]?.[3] || "flat"));
+        stageTags.push(series[i]?.[3]);
       }
     }
     const nRets = basePrices.length - 1;
@@ -117,7 +170,8 @@
     const redLamp = new Uint8Array(nRets);
 
     const dailyHaircutFactor = driftHaircutAnnual !== 0 ? Math.exp(Math.log(1 + driftHaircutAnnual) / 252) : 1;
-    let curRed = 0;
+    let curRed = 0, redLampDays = 0;
+    let hasDecisionLamp = false;
     let dIdx = 0;
     for (let i = 1; i <= nRets; i++) {
       const rawR = (basePrices[i] / basePrices[i - 1]) * dailyHaircutFactor;
@@ -127,21 +181,28 @@
       const dt = dates[i];
       while (dIdx < decisions.length && String(decisions[dIdx].execution_date || "") <= dt) {
         const dec = decisions[dIdx];
-        const rsn = String(dec.v2_entry_reason || "");
-        if (rsn.includes("红灯") || dec.v2_entry_cap === 0.35 || dec.v2_entry_cap === 0.45) curRed = 1;
-        else if (rsn.includes("绿灯") || dec.v2_entry_cap === 0.65 || dec.v2_entry_cap === 0.75) curRed = 0;
+        const state = dec.v2_light_state;
+        const reason = String(dec.v2_entry_reason || "");
+        const lamp = state === "red" ? 1 : state === "green" ? 0 :
+          reason.includes("红灯") ? 1 : reason.includes("绿灯") ? 0 : legacyLamp(dec.v2_entry_cap);
+        if (lamp !== null) {
+          curRed = lamp;
+          hasDecisionLamp = true;
+        }
         dIdx += 1;
       }
-      const stg = stageTags[i];
-      if (stg.includes("35") || stg.includes("45")) curRed = 1;
-      else if (stg.includes("65") || stg.includes("75")) curRed = 0;
+      // The held amount reflects the opening week and must never override a later light.
+      if (!hasDecisionLamp) curRed = legacyLamp(parseStageCap(stageTags[i])) ?? curRed;
       redLamp[i - 1] = curRed;
+      redLampDays += curRed;
     }
 
     // 自适应窗口（生产 10,167 日全量使用标准 200/20 日窗口；单元测试短序列自动平滑适配）
     const maLongWin = Math.min(200, Math.max(20, Math.floor(basePrices.length * 0.55)));
     const maShortWin = Math.min(20, Math.max(5, Math.floor(maLongWin / 10)));
-    const warmLen = Math.min(basePrices.length, Math.max(maLongWin + 5, 252));
+    // Reserve a year for warm-up. Short histories only use observed prices.
+    const warmLen = basePrices.length >= 120 ? 252 : basePrices.length;
+    const warmFrom = Math.max(0, warmLen - basePrices.length);
 
     const totalDays = Math.round(horizonYears * 252);
     const stepDays = 21;
@@ -172,6 +233,9 @@
 
     const pxBuf = new Float64Array(warmLen + totalDays);
     const lrBuf = new Float64Array(warmLen + totalDays);
+    const compression = compressionWindow(pxBuf, lrBuf, warmFrom);
+    const capCounts = new Uint32Array(101);
+    let initCapSum = 0;
 
     // 预计算当前实盘终点热身缓冲（用于 current / stress_drift 模式）
     const tailWarmPx = new Float64Array(warmLen);
@@ -181,16 +245,11 @@
     for (let i = 0; i < basePrices.length; i++) {
       if (basePrices[i] > tailHistoricalHigh) tailHistoricalHigh = basePrices[i];
     }
-    for (let i = 0; i < warmLen; i++) {
+    for (let i = warmFrom; i < warmLen; i++) {
       tailWarmPx[i] = basePrices[tailOffset + i];
-      tailWarmLr[i] = i === 0 ? 0 : Math.log(tailWarmPx[i] / tailWarmPx[i - 1]);
+      tailWarmLr[i] = i === warmFrom ? 0 : Math.log(tailWarmPx[i] / tailWarmPx[i - 1]);
     }
-    const tailLastStage = stageTags[stageTags.length - 1] || "flat";
-    const tailInitCap = tailLastStage.includes("75") ? 0.75
-      : tailLastStage.includes("65") ? 0.65
-      : tailLastStage.includes("55") ? 0.55
-      : tailLastStage.includes("45") ? 0.45
-      : tailLastStage.includes("35") ? 0.35 : 0;
+    const tailInitCap = parseStageCap(stageTags.at(-1));
 
     const rng = mulberry32(seed);
     const maxWarmStart = Math.max(0, basePrices.length - warmLen);
@@ -203,21 +262,23 @@
       if (regime === "unconditional" && maxWarmStart > 0) {
         const wStart = Math.floor(rng() * (maxWarmStart + 1));
         pathHistHigh = 0;
-        for (let i = 0; i < warmLen; i++) {
+        for (let i = warmFrom; i < warmLen; i++) {
           const v = basePrices[wStart + i];
           pxBuf[i] = v;
           lrBuf[i] = i === 0 ? 0 : Math.log(v / pxBuf[i - 1]);
           if (v > pathHistHigh) pathHistHigh = v;
         }
-        const stg = stageTags[wStart + warmLen - 1] || "flat";
-        initCap = stg.includes("75") ? 0.75 : stg.includes("65") ? 0.65 : stg.includes("55") ? 0.55 : stg.includes("45") ? 0.45 : stg.includes("35") ? 0.35 : 0;
+        initCap = parseStageCap(stageTags[wStart + warmLen - 1]);
       } else {
         pxBuf.set(tailWarmPx, 0);
         lrBuf.set(tailWarmLr, 0);
         initCap = tailInitCap;
       }
 
-      // 初始化 O(1) 滑动窗口累加器
+      initCapSum += initCap;
+      for (let i = warmFrom; i < warmLen; i++) compression.push(i);
+
+      // Initialize the signal windows.
       let sumLong = 0;
       for (let i = warmLen - maLongWin; i < warmLen; i++) sumLong += pxBuf[i];
       let sumShort = 0;
@@ -277,6 +338,7 @@
           const debtNow = vPrincipal + vInterestDue;
           const eqNow = vShares * prevPx - debtNow;
           if (pendingAction === 1 && vPrincipal <= 1e-9 && eqNow > 0) {
+            capCounts[Math.round(pendingCap * 100)]++;
             const borrow = pendingCap * eqNow;
             const buyShares = (borrow * (1 - tradeCost)) / prevPx;
             vPrincipal = borrow;
@@ -307,6 +369,7 @@
         const px = prevPx * r;
         pxBuf[pos] = px;
         lrBuf[pos] = lr;
+        compression.push(pos);
         if (px > pathHistHigh) pathHistHigh = px;
 
         // 盘中极端下影校准：仅在单日大跌 >4% 时计入合理下影线压力，避免常态阴线重复扣减
@@ -421,7 +484,7 @@
               pendingAction = -1;
             }
           } else if (volOk && trendStart) {
-            const baseCap = repair ? 0.75 : 0.65;
+            const baseCap = repair ? 0.75 : compression.trendCap();
             const cap = redLamp[blockIdx] ? Math.max(0, Math.round((baseCap - 0.20) * 100) / 100) : baseCap;
             if (cap > 0) {
               pendingAction = 1;
@@ -488,6 +551,9 @@
       driftHaircutAnnual,
       avgBlockDays,
       sampleDays: nRets,
+      redLampDays,
+      meanInitialCap: regime === "unconditional" ? initCapSum / paths : tailInitCap,
+      entryCapCounts: Object.fromEntries([40, 45, 50, 55, 60, 65, 70, 75].map(pct => [pct, capCounts[pct]])),
       elapsedMs,
       probMargin95: mcProbMargin95(winPositivePct, paths),
       cagr: {
@@ -928,7 +994,7 @@
         ? "估值回归压力（扣除年化 4% 历史顺风，保留全部崩盘波动）"
         : regime === "unconditional"
         ? "40 年任意起点无条件稳态"
-        : "当前实盘状态出发（继承最新波动率与空仓防守起点）";
+        : `当前回放终点出发（继承最新波动率与融资比例 ${Number((res.meanInitialCap * 100).toFixed(2))}%）`;
 
       const v32StopTone = res.v32StopPct === 0 ? "mc-ok" : "mc-neg";
       const v32StopText = res.v32StopPct === 0 ? "0.00% 强平" : `${fmt2.format(res.v32StopPct)}% 强平`;
@@ -936,7 +1002,7 @@
       wrap.innerHTML = `
         <div class="mc-head">
           <div>
-            <h3 class="mc-title">纳指 V3.2 机构级蒙特卡洛推演（${fmt0.format(res.paths)} 条全状态机路径）${tipBtn("机构级平稳分块自举 + 全状态机清算", "不同于简单拼接历史策略净值，本引擎采用 Politis-Romano (1994) 平稳自举法（随机几何块长均值 25 日）合成底层市场路径，并在每条路径上逐周真实重演 V3.2 的 MA200、20日波动率、双灯降档及券商 150% 展期 / 130% 追保 / 115% 极值强平清算规则。")}</h3>
+            <h3 class="mc-title">纳指 V3.2 蒙特卡洛推演（${fmt0.format(res.paths)} 条全状态机路径）${tipBtn("机构级平稳分块自举 + 全状态机清算", "不同于简单拼接历史策略净值，本引擎采用 Politis-Romano (1994) 平稳自举法（随机几何块长均值 25 日）合成底层市场路径，并沿合成路径重算均线、波动率和开仓额度，按历史周检灯色降档。模拟 150% 展期、130% 追保和 115% 极值强平。")}</h3>
             <p class="mc-sub">${regimeNote} · 样本 ${fmt0.format(res.sampleDays)} 交易日 · 95% 抽样误差 ±${fmt2.format(res.probMargin95)}pp · 耗时 ${res.elapsedMs}ms</p>
           </div>
           <div class="mc-controls">
@@ -956,7 +1022,7 @@
         </div>
 
         <div class="mc-verdict-banner">
-          <strong>实算底线（零硬编码）：</strong>在 <b>${fmt0.format(res.paths)}</b> 条未来 ${horizonYears} 年路径（${regime === "stress_drift" ? "年化回报强扣 4% 压力情景" : "真实状态机逐日清算"}）下，V3.2 常态中位年化 <b>${pct(res.cagr.p50, true)}</b>（纯底仓中位 <b>${pct(res.cagr.baseP50, true)}</b>），跑赢或持平纯底仓概率 <b>${fmt1.format(res.beatBasePct)}%</b>；同批路径中「一直融资 65%」触发强平/拒展率为 <b class="mc-neg">${fmt2.format(res.always55StopPct)}%</b>，V3.2 实算强平率为 <b>${fmt2.format(res.v32StopPct)}%</b>（盘中曾触及 &lt;240% 内部警戒线概率 ${fmt1.format(res.v32Below240Pct)}%）。
+          <strong>实算底线（零硬编码）：</strong>在 <b>${fmt0.format(res.paths)}</b> 条未来 ${horizonYears} 年路径（${regime === "stress_drift" ? "年化回报强扣 4% 压力情景" : "按日模拟清算"}）下，V3.2 常态中位年化 <b>${pct(res.cagr.p50, true)}</b>（纯底仓中位 <b>${pct(res.cagr.baseP50, true)}</b>），跑赢或持平纯底仓概率 <b>${fmt1.format(res.beatBasePct)}%</b>；同批路径中「一直融资 65%」触发强平/拒展率为 <b class="mc-neg">${fmt2.format(res.always55StopPct)}%</b>，V3.2 实算强平率为 <b>${fmt2.format(res.v32StopPct)}%</b>（盘中曾触及 &lt;240% 内部警戒线概率 ${fmt1.format(res.v32Below240Pct)}%）。
         </div>
 
         <div class="mc-kpi-grid">
@@ -985,7 +1051,7 @@
         <div id="v3-mc-cone" data-mc-cone-host></div>
 
         <p class="mc-governance-note">
-          <strong>机构可信度边界说明：</strong>蒙特卡洛对<strong>「强平破产率、CVaR 95% 尾部回撤与波动带宽」</strong>可信度高（美股肥尾与波动聚集规律稳定）；对<strong>「中位收益率」</strong>可信度中等（受过去 40 年美股长期顺风影响），做底线规划时请重点切换查看<strong>「估值回归 −4%/年」</strong>压力档。
+          <strong>无量纲压缩两档（趋势压紧 70% / 拉开 60% · 修复 75% · 双灯红灯降 20pp）</strong>。红灯对应 50% / 40% / 55%。合成路径每 5 个交易日周检，次日开盘成交用前收近似，盘中低点用收盘价估算，单日跌超 4% 时追加下影压力。仅模拟美元底仓，未模拟场内相对溢价。
         </p>
       `;
 
@@ -1156,6 +1222,8 @@
   }
 
   const exported = {
+    parseStageCap,
+    compressionWindow,
     mulberry32,
     quantileSorted,
     cvarBelowSorted,

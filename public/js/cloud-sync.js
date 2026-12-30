@@ -2,8 +2,10 @@
 
 // Guest ledgers and administrator sessions never share the private vault payload.
 (() => {
-  // 部署 Cloudflare Worker 后回填真实地址（如 "https://wealth-mobile-sync.xxx.workers.dev"）
-  const SYNC_API_BASE = "https://wealth-mobile-sync.hertz-wealth.workers.dev";
+  const canonicalOrigin = "https://otterwealth.win";
+  const origin = window.location?.origin;
+  const SYNC_API_BASE = [canonicalOrigin, "https://www.otterwealth.win"].includes(origin)
+    ? origin : canonicalOrigin;
 
   const GUEST_STORE_KEY = "wm_guest_qqqm_books.v1";
   const DEVICE_CRED_KEY = "wm_sync_device_cred.v1";
@@ -474,6 +476,7 @@
   });
 
   window.wealthCloudSync = Object.freeze({
+    apiBase,
     isConfigured,
     getStatus,
     getOrCreateDeviceCred,

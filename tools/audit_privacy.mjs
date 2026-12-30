@@ -17,25 +17,63 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
 
-const TEXT_EXTS = new Set([".html", ".js", ".css", ".json", ".webmanifest", ".svg", ".txt"]);
+const TEXT_EXTS = new Set([".py", ".toml", ".yml", ".yaml", ".html", ".js", ".css", ".json", ".webmanifest", ".svg", ".txt"]);
 
 const RULES = [
   { id: "NO_HOLDING_COMMENTS", regex: /(?:个人持仓|持仓黑卡|持仓成本)[^\n]{0,36}\$\d{3,}(?:[kK]|\s*\/)/, desc: "公开脚本不得在注释中携带持仓数字" },
-  { id: "NO_CREDENTIAL_LITERALS", regex: /\b(?:api[_-]?key|app[_-]?secret|admin[_-]?password|access[_-]?token|password)\s*[:=]\s*["'][^"'$\s]{6,}["']/i, desc: "公开文件不得包含硬编码凭据" },
-  { id: "NO_HUAXI", regex: /华西|\bhuaxi\b/i, desc: "禁止包含个人券商（华西）信息" },
-  { id: "NO_LOCAL_PORTS", regex: /127\.0\.0\.1:8765|localhost:18766/i, desc: "禁止包含本机资产/提醒端口" },
-  { id: "NO_HOME_PATH", regex: /\/Users\/hertz/i, desc: "禁止包含本机用户名与绝对路径" },
-  { id: "NO_FAMILY_ASSET", regex: /familyTotalWealth\s*:\s*230000|\b230000\b/, desc: "禁止包含个人家庭总资产数字" },
-  { id: "NO_EQUITY_ASSET", regex: /totalEquity\s*:\s*175000|\b175000\b/, desc: "禁止包含个人账户权益数字" },
-  { id: "NO_SMH_VALUE", regex: /smhValue\s*:\s*36000/, desc: "禁止包含个人 SMH 持仓市值" },
-  {
-    id: "NO_PERSONAL_COST_620",
-    regex: /smhAvgCost\s*:\s*620|解套\s*\$620|冲击\s*\$620|成本价（\$620）|杜绝\s*\$620|防\s*\$620|price:\s*620|avg_cost.*620|SELL_APPROACH_COST/,
-    desc: "禁止包含 SMH 个人成本价（$620）或成本预警",
-  },
-  { id: "NO_PERSONAL_COMMISSION", regex: /万\s*0\.45/, desc: "禁止包含个人协商佣金条款" },
-  { id: "NO_SEMI_ALERTS_IN_SNAPSHOT", regex: /"armed_rules"\s*:|"SELL_APPROACH_COST"/, desc: "公开快照严禁包含个人成本哨兵 alerts" },
+  { id: "NO_CREDENTIAL_LITERALS", regex: /\b(?:api[_-]?key|app[_-]?secret|admin[_-]?password|access[_-]?token|password)["']?\s*[:=]\s*["'][^"'$\s]{6,}["']/i, desc: "禁止硬编码凭据" },
+  { id: "NO_HUAXI", regex: /华西|\bhuaxi\b/i, desc: "禁止个人券商信息" },
+  { id: "NO_LOCAL_PORTS", regex: /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|%3a)(?:8765|18766)\b|\b\w*port["']?\s*[:=]\s*["']?(?:8765|18766)\b/i, desc: "禁止本机资产或提醒服务" },
+  { id: "NO_HOME_PATH", regex: /(?:\/|%2f)Users(?:\/|%2f)hertz/i, desc: "禁止本机用户路径" },
+  { id: "NO_PRIVATE_CONFIG", regex: /wide_tracker|armed_rules|SELL_APPROACH_COST|semiconductor\s*\.\s*alerts|(?:semi|wide)_alert_config\.json|user-state\.json|v2_semi_alerts|osascript|LaunchAgent/i, desc: "禁止个人监控、配置或本机脚本" },
+  { id: "NO_HOLDING_TOTALS", regex: /(?<![\w.])(?:230|175|36)[,_]?000(?:\.0+)?(?![\w.])/, desc: "禁止个人持仓或总资产数值" },
+  { id: "NO_PERSONAL_COST", regex: /(?:smhAvgCost|avg_?cost|cost_?basis|cost_?price|price|解套|冲击|成本价?|杜绝|防)["'\s:=（$]*620(?:\.0+)?(?![\d.])/i, desc: "禁止个人成本价" },
+  { id: "NO_PERSONAL_COMMISSION", regex: /万\s*0\.45/, desc: "禁止个人协商佣金条款" },
 ];
+
+const PACKS = new Map([
+  ["data/snapshot-public.js", "wealthGuideV2"],
+  ["data/snapshot-core.js", "wealthGuideV2Core"],
+  ["data/snapshot-replay.js", "wealthGuideV2Replay"],
+  ["data/analogs-public.js", "wealthGuideAnalogs"],
+  ["data/desktop-snapshot.js", "wealthGuideV2"],
+  ["data/lei-snapshot.json", null],
+  ["data/manifest.json", null],
+]);
+
+// Never evaluate recovered JS. Scan both the raw bytes and decoded JSON so
+// escaped keys and string literals cannot conceal private configuration.
+function inspectPack(rel, content) {
+  const name = PACKS.get(rel);
+  let payload = content.trim();
+  if (name) {
+    if (name === "wealthGuideAnalogs") payload = payload.replace(/^\/\/[^\n]*\n/, "");
+    const prefix = "window." + name + " = ";
+    if (!payload.startsWith(prefix) || !payload.endsWith(";")) throw new Error("Invalid wrapper");
+    payload = payload.slice(prefix.length, -1);
+  }
+  const value = JSON.parse(payload);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid object");
+  if (name?.startsWith("wealthGuideV2") && value.public_mode !== true) throw new Error("Not public");
+  if (rel === "data/desktop-snapshot.js" && (value.cloud_source !== "otterwealth.win" || !value.sanitized_at)) {
+    throw new Error("Missing desktop public metadata");
+  }
+  if (rel === "data/lei-snapshot.json" && value.cloud_source !== "otterwealth.win") {
+    throw new Error("Missing LEI public metadata");
+  }
+  const decoded = JSON.stringify(value);
+  if (/"(?:alerts|avg_cost|smhAvgCost|familyTotalWealth|smhValue|totalEquity|semiProfile|qqqmStore|managedAccounts|decisionJournal|financingV32|user_state|deviceSecret|password|api_key|secret_hash|pass_hash|pass_salt|store_json|syncCode|adminPassword)"\s*:/i.test(decoded)) {
+    throw new Error("Private data field");
+  }
+  // LEI event offsets count public bars. They occasionally equal a private
+  // default, so only exclude integer offsets in the scanner's index fields.
+  const fields = rel === "data/lei-snapshot.json"
+    ? decoded.replace(/"\w+_idx":\d+(?=[,}])/g, "") : decoded;
+  if (/(?<![\w.])(?:620|8765|18766)(?:\.0+)?(?![\w.])/.test(fields)) {
+    throw new Error("Unexpected private default in public data");
+  }
+  return decoded;
+}
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -52,7 +90,16 @@ function main() {
     console.error("❌ 隐私与目录卫生门禁失败：public/data/fred 不应存在于公开静态目录中，请将其移至 collector/.cache/fred！");
     process.exit(1);
   }
-  const files = walk(PUBLIC_DIR);
+  const root = path.dirname(PUBLIC_DIR);
+  const workflows = path.join(root, ".github/workflows");
+  const files = [
+    ...walk(PUBLIC_DIR),
+    ...(fs.existsSync(workflows) ? walk(workflows) : []),
+    ...["collector", "collector/desktop", "collector/lei"].flatMap(dir =>
+      fs.readdirSync(path.join(root, dir)).filter(name => name.endsWith(".py")).map(name => path.join(root, dir, name))),
+    ...walk(path.join(root, "cloud/src")),
+    path.join(root, "cloud/wrangler.toml"),
+  ];
   const violations = [];
   let scanned = 0;
 
@@ -60,10 +107,10 @@ function main() {
     const ext = path.extname(file).toLowerCase();
     if (!TEXT_EXTS.has(ext)) continue;
     scanned += 1;
-    const rel = path.relative(PUBLIC_DIR, file);
+    const rel = path.relative(PUBLIC_DIR, file).split(path.sep).join("/");
     const content = fs.readFileSync(file, "utf8");
 
-    if (rel === path.join("data", "vault.enc.json")) {
+    if (rel === "data/vault.enc.json") {
       const obj = JSON.parse(content);
       const forbiddenPlainKeys = [
         "financingV32", "semiProfile", "qqqmStore", "decisionJournal",
@@ -89,8 +136,19 @@ function main() {
       continue;
     }
 
+    let decoded = "";
+    if (PACKS.has(rel)) {
+      try {
+        decoded = inspectPack(rel, content);
+      } catch (error) {
+        violations.push({ rel, rule: "PUBLIC_PACK", detail: error instanceof SyntaxError ? "Invalid JSON" : error.message });
+      }
+    }
+    if (rel.startsWith("../") && /\b(?:620|8765|18766)\b/.test(content)) {
+      violations.push({ rel, rule: "NO_LOCAL_DEFAULTS", detail: "上云脚本不得硬编码私人成本和端口" });
+    }
     for (const rule of RULES) {
-      const match = content.match(rule.regex);
+      const match = content.match(rule.regex) || decoded.match(rule.regex);
       if (match) {
         const line = content.slice(0, match.index).split("\n").length;
         violations.push({
@@ -111,7 +169,7 @@ function main() {
     process.exit(1);
   }
 
-  console.log(`✅ 隐私零泄露门禁审计通过！共扫描 ${scanned} 个公开文件，0 处个人持仓/隐私泄露。`);
+  console.log(`✅ 隐私零泄露门禁审计通过！共扫描 ${scanned} 个公开文件和云端源文件，0 处个人持仓/隐私泄露。`);
 }
 
 main();

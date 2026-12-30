@@ -376,10 +376,12 @@
       if (!healthy) {
         t.qqqm = {text: "数据暂停 · 顺延", tone: "warn"};
       } else {
-        const modeTxt = reg.id === "defense_24w" || reg.code === "R" ? "防守24周" : "顺风6周";
+        const isDef = reg.id === "defense_36w" || reg.id === "defense_24w" || reg.code === "R";
+        const panicOn = Boolean(isDef && qSys.panic_accel?.active);
+        const modeTxt = isDef ? (panicOn ? "防守36周·恐慌双倍" : "防守36周") : "顺风3周";
         t.qqqm = {
           text: `${modeTxt}` + (cheap ? ` · 优选 ${cheap}` : ""),
-          tone: reg.id === "defense_24w" || reg.code === "R" ? "warn" : "good",
+          tone: isDef ? "warn" : "good",
         };
       }
     }
@@ -757,13 +759,13 @@
       {
         id: "mod-qqqm-builder",
         category: "现货与工具",
-        tag: "建仓系统 V3.3",
+        tag: "建仓系统 V3.4",
         priority: 93,
         live: live.qqqm?.text || "美元+人民币双通道",
         liveTone: live.qqqm?.tone || "good",
-        title: "QQQM & 人民币纳指 ETF 多账本纯时间建仓系统 V3.3",
-        subtitle: "支持美元 QQQM + 人民币纳指 ETF（513390/513100 等）双通道分批（顺风 6 周 / 防守 24 周）、实时溢价 PK 与成交记账",
-        keywords: ["qqqm", "建仓", "建仓系统", "v3.3", "纯时间", "多账本", "人民币etf", "双通道", "513390", "513100", "513870", "159696", "159941", "溢价pk", "防守24周", "顺风6周", "短债", "分批", "抄底", "买点", "jiancang"],
+        title: "QQQM & 人民币纳指 ETF 多账本建仓系统 V3.4（方案 A2）",
+        subtitle: "支持美元 QQQM + 人民币纳指 ETF（513390/513100 等）双通道分批（顺风 3 周 / 防守 36 周 + VIX≥35 恐慌双倍）、实时溢价 PK 与成交记账",
+        keywords: ["qqqm", "建仓", "建仓系统", "v3.4", "a2", "方案a2", "纯时间", "多账本", "人民币etf", "双通道", "513390", "513100", "513870", "159696", "159941", "溢价pk", "防守36周", "顺风3周", "恐慌双倍", "vix35", "短债", "分批", "抄底", "买点", "jiancang"],
         href: isCalcPage ? "../index.html#qqqm-builder" : null,
         tab: "qqqm",
         target: "#qqqm-builder",
