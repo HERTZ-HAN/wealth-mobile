@@ -118,10 +118,14 @@ def v2(prices, threshold, historical_high):
     vol_ok = volatility < threshold
     trend_keep, trend_start = price >= lower or repair, price >= upper or repair
     keep, start = vol_ok and trend_keep, vol_ok and trend_start
+    # Keep the raw measurement if rounding would reverse the displayed gate.
+    shown_vol = round(volatility * 100, 2)
+    if vol_ok and shown_vol >= threshold * 100:
+        shown_vol = volatility * 100
     return {
         "state": "可开" if start else "持有不新开" if keep else "关",
         "keep": keep, "start": start, "price": round(price, 2), "ma200": round(ma200, 2),
-        "volatility": round(volatility * 100, 2), "threshold": round(threshold * 100),
+        "volatility": shown_vol, "threshold": round(threshold * 100),
         "ma20": round(ma20, 2), "ma20_up": ma20_up, "above_ma20": above_ma20, "drawdown": round(drawdown * 100, 2),
         "repair": repair, "drawdown_ok": drawdown_ok, "vol_ok": vol_ok, "trend_keep": trend_keep, "trend_start": trend_start,
         "lower": round(lower, 2), "upper": round(upper, 2),
@@ -900,7 +904,12 @@ def refresh_locked(*, force=False):
         _log_err(f"V2 qqqm_system refresh failed: {error}")
         if isinstance(snapshot.get("qqqm_system"), dict):
             from . import v2_qqqm as _v2q
-            snapshot["qqqm_system"] = _v2q.mark_qqqm_system_stale(snapshot["qqqm_system"], now, type(error).__name__)
+            cur_macro = ((snapshot.get("readings") or {}).get("QQQ") or {}).get("financing_plan", {}).get("macro") or {}
+            snapshot["qqqm_system"] = _v2q.mark_qqqm_system_stale(
+                snapshot["qqqm_system"], now, type(error).__name__,
+                macro_state=cur_macro.get("state"),
+                macro_stale=cur_macro.get("state") not in ("green", "red"),
+            )
     if not snapshot.get("error"):
         try:
             if (snapshot.get("qqqm_system") or {}).get("stale"):

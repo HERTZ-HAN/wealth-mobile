@@ -51,15 +51,19 @@ function harness() {
     if (url.includes("analogs-public.js")) return new Response(h.pack.analogs);
     throw new Error("Unexpected fetch " + url);
   };
+  vm.runInNewContext(source("js/vendor/v2-ev-core.js"), {window});
+  h.core = window.wealthEvCore;
   const app = source("js/mobile-app-v2.js").replace(/\}\)\(\);\s*$/, [
     "renderApp = () => { onRender(); };",
     "return { state, loadPublicData, checkManifest, startFreshness, checkLiveQuotes, openExchange, ensureReplayLoaded,",
+    "         snapshotIssue, weeklyIssue, entryIssue, semiIssue, cnBoard, computeEntryContext, computeV32Decision,",
+    "         computeSemiSummary, rebuildFinancingPositionsFromHistory, manualRefreshAll,",
     "         busy: () => checkingManifest || loadingPack, version: () => currentPack.version };",
     "})();",
   ].join("\n"));
   h.app = vm.runInNewContext(app, {
     window, document: h.document, navigator: h.navigator, location: new URL(root), fetch,
-    Date: class extends Date { static now() { return h.now; } },
+    Date: class extends Date { constructor(...args) { super(...(args.length ? args : [h.now])); } static now() { return h.now; } },
     TextDecoder, AbortSignal, onRender: () => { h.renders += 1; },
     setInterval(fn, delay) { timers[delay] = fn; },
   });
@@ -134,19 +138,18 @@ test("Cold boot uses cached packs once, then checks on foreground, focus, reconn
   assert.equal(h.renders, 2);
 });
 
-test("Offline foreground and periodic checks refresh expiry without repainting the view", async () => {
-  const h = harness();
-  await h.app.loadPublicData();
+test("Offline checks repaint once when the hard expiry changes the decision", async () => {
+  const h = await marketFixture();
   h.navigator.onLine = false;
-  h.app.state.snapshot.valid_until = new Date(h.now - 6 * 3600000).toISOString();
   h.app.startFreshness();
   assert.equal(h.nodes["appbar-dot"]["is-warn"], false);
-  h.now += 300000;
+  h.now = Date.parse(h.app.state.snapshot.valid_until);
+  await h.timers[300000]();
   await h.timers[300000]();
   assert.match(h.nodes["appbar-sub-text"].textContent, /已过期/);
   assert.equal(h.nodes["appbar-dot"]["is-warn"], true);
   assert.equal(h.calls.length, 2);
-  assert.equal(h.renders, 1);
+  assert.equal(h.renders, 2);
 });
 
 test("Version-only update, malformed or mismatched files, open editor and stale manifest", async () => {
@@ -356,4 +359,196 @@ test("Service worker bypasses APIs and manifest, stores versioned data under bar
   await commit("quota", "2026-12-30T15:15:00Z");
   assert.equal(await (await request(file)).text(), core);
   assert.equal(await (await request("data/analogs-public.js")).text(), before);
+});
+
+async function marketFixture() {
+  const h = harness();
+  h.now = Date.parse("2026-12-30T12:57:00Z");
+  const day = "2026-12-29", checked = "2026-12-30T09:47:00Z";
+  const close = {date: day, price: 100};
+  const valid_until = "2026-12-30T16:30:00-05:00";
+  const feed = {as_of: day, checked, valid_until};
+  const series = {BAA10Y: {date: "2026-12-23", state: "green"}, NFCI: {date: "2026-12-11", state: "green"}};
+  const w = {date: "2026-12-24", keep: true, start: true, volatility: 25, vol_ok: true};
+  const cn = {code: "513390", price: 2.3, quote_at: "2026-12-30T07:00:00Z", quote_day: "2026-12-30",
+    nav_date: day, same_fx_date: day, same_us_date: day, est_prem_pct: 1.1, tradable: true, status: "ready"};
+  const premium = {state: "ready", date: cn.quote_day, execution_date: "2026-12-31",
+    index_date: day, fx_date: day, nav_date: day};
+  const entry = {status: "ready", cap: .7, kind: "trend"};
+  const q = {close, weekly: [w], financing_plan: {...w, version: "V3.2", macro: {state: "green", series},
+    usd: entry, etfs: {"513390": {...entry, premium}}}};
+  const sys = {...feed, qqqm: {close: 260}, weekly_lock: {locked_regime_code: "G", lock_date: w.date},
+    towers: {regime: {code: "G"}}, factors: {macro_state: "green"}, data_health: {ok: true, native_qqqm_ok: true},
+    cn_etfs: {healthy: true, items: [cn], quote_day: cn.quote_day}};
+  const checks = ["baa_green", "deep_dd", "vol_calm", "above_ma20_3d", "ma20_up"];
+  const semi = {...feed, metrics: {date: day, close: 250, dd_252: -20, vol20: 44.999, dev200: -10,
+    above_ma20_3d: true, ma20_up: true}, signal: {state: "blue"}, credit_ladder: {macro_state: "green"},
+    triggers: {buy_checklist: checks.map(id => ({id, passed: true}))}};
+  const snap = {public_mode: true, ...feed, updated: checked, readings: {QQQ: q, "^GSPC": {close}},
+    etfs: {funds: {"513390": cn}}, qqqm_system: sys, semiconductor: semi};
+  h.pack.core = "window.wealthGuideV2Core = " + JSON.stringify(snap) + ";";
+  Object.assign(h.pack.mobile, {checked, updated: checked, valid_until, sha256: digest(h.pack.core)});
+  assert.equal(await h.app.loadPublicData(), true);
+  return h;
+}
+
+test("20:57 BJT verified close stays usable in the gap, rechecks at open, and expires exactly at the deadline", async () => {
+  const h = await marketFixture(), a = h.app, s = a.state.snapshot;
+  const original = JSON.stringify(s);
+  for (const check of [a.snapshotIssue, a.weeklyIssue, a.entryIssue, a.semiIssue]) assert.equal(check(s), "");
+  assert.equal(a.computeV32Decision("513390").issue, "");
+  assert.equal(a.cnBoard(s).items[0].quote_date, "2026-12-30");
+  assert.equal(await a.checkManifest(true), true);
+  h.now = Date.parse("2026-12-30T14:30:00Z");
+  assert.match(a.snapshotIssue(s), /待核验/);
+  assert.equal(await a.checkManifest(true), true);
+  assert.equal(a.entryIssue(s), "");
+  h.now += 75 * 60000;
+  h.manifest = () => Response.json({schema_version: 1, mobile: {...h.pack.mobile, sha256: ""}});
+  assert.equal(await a.checkManifest(true), false);
+  assert.match(a.semiIssue(s), /待核验/);
+  h.now = Date.parse(s.valid_until);
+  await a.checkManifest(true);
+  assert.match(a.snapshotIssue(s), /过期/);
+  assert.equal(JSON.stringify(s), original);
+  s.valid_until = "2026-12-31T21:30:00Z";
+  assert.match(a.snapshotIssue(s), /收盘/);
+});
+
+test("A verified generation never grants missing closes, future prices, stale lights or inconsistent SMH gates", async () => {
+  const h = await marketFixture(), a = h.app, s = a.state.snapshot;
+  await a.checkManifest(true);
+  const reject = (change, check) => {
+    const copy = structuredClone(s);
+    change(copy);
+    assert.ok(check(copy));
+  };
+  reject(x => delete x.readings["^GSPC"].close.price, a.snapshotIssue);
+  reject(x => x.qqqm_system.stale = true, a.entryIssue);
+  reject(x => x.qqqm_system.qqqm.is_proxy = true, a.entryIssue);
+  reject(x => x.qqqm_system.data_health.macro_stale = true, a.entryIssue);
+  reject(x => x.readings.QQQ.financing_plan.macro.series.NFCI.state = "stale", a.weeklyIssue);
+  reject(x => x.readings.QQQ.financing_plan.macro.series.BAA10Y.date = "2026-12-29", a.entryIssue);
+  reject(x => x.semiconductor.metrics.vol20 = 45, a.semiIssue);
+  reject(x => x.semiconductor.triggers.buy_checklist.pop(), a.semiIssue);
+  reject(x => x.semiconductor.credit_ladder.macro_state = "stale", a.semiIssue);
+  assert.equal(h.core.formatVol(29.999), "29.999%");
+  assert.equal(h.core.formatVol(44.999, 45), "44.999%");
+  assert.equal(h.core.formatTerm(1), "持平（1.000）");
+  assert.equal(h.core.termRatio({ratio: null}), null);
+  for (const fields of [{quote_date: "2026-12-29"}, {quote_at: "2026-12-30T06:59:59Z"},
+    {quote_at: "2026-12-31T07:00:00Z"}, {nav_date: "2026-12-30"}, {quote_at: null}]) {
+    const copy = structuredClone(s);
+    Object.assign(copy.qqqm_system.cn_etfs.items[0], fields);
+    assert.equal(a.cnBoard(copy).items[0].tradable, false);
+  }
+  delete s.etfs.funds["513390"];
+  assert.ok(a.computeV32Decision("513390").issue);
+});
+
+test("Two fills use shares times execution price, first date, weighted mean and per-symbol financing history", async () => {
+  const {app: a} = await marketFixture();
+  const book = {market: "qqqm_usd", amount: 2000, startDate: "2026-12-01", fills: [
+    {shares: 1.5, fillPrice: 260, date: "2026-12-18", amount: 888},
+    {shares: 2.5, fillPrice: 240, date: "2026-12-11", amount: 999},
+  ]};
+  const ctx = a.computeEntryContext(null, {book, store: {}});
+  assert.equal(ctx.fills.length, 2);
+  assert.equal(ctx.spent, 990);
+  assert.equal(ctx.avgFill, 247.5);
+  assert.equal(ctx.remCash, 1010);
+  assert.equal(ctx.firstFillDate, "2026-12-11");
+  assert.equal(ctx.effectiveStart, ctx.firstFillDate);
+  assert.equal(ctx.isPaused, false);
+  const cur = {positions: {}, history: [{symbol: "513390", date: "2026-12-10", action: "flat"},
+    {symbol: "QQQ", date: "2026-12-21", action: "flat"},
+    {symbol: "513390", date: "2026-12-18", action: "held", cap: .6}]};
+  a.rebuildFinancingPositionsFromHistory(cur, "513390");
+  assert.equal(cur.positions["513390"].cap, .6);
+  cur.history.pop();
+  a.rebuildFinancingPositionsFromHistory(cur, "513390");
+  assert.equal(cur.positions["513390"].status, "flat");
+});
+
+test("Manual refresh reports only verified snapshots and current-session references", async () => {
+  const h = await marketFixture();
+  const makeQuote = () => ({price: 100, marketState: "PRE", marketTime: h.now / 1000, tradeDate: "2026-12-30"});
+  h.quotes = {ok: true, quotes: {QQQ: makeQuote()}};
+  const s = JSON.stringify(h.app.state.snapshot);
+  const ok = await h.app.manualRefreshAll();
+  assert.equal(ok.snapshotOk, true);
+  assert.equal(ok.quotesOk, true);
+  h.manifest = () => new Response("", {status: 200});
+  h.quotes.quotes.QQQ.marketTime++;
+  const bad = await h.app.manualRefreshAll();
+  assert.equal(bad.snapshotOk, false);
+  assert.equal(bad.quotesOk, false);
+  assert.equal(JSON.stringify(h.app.state.snapshot), s);
+});
+
+test("Vault envelopes bypass every cache and invalid HTTP successes cannot replace a data pack", async () => {
+  const events = {}, seen = [];
+  const sw = {location: {href: root + "sw.js"}, addEventListener(name, fn) {events[name] = fn;}};
+  let produce;
+  vm.runInNewContext(source("sw.js"), {
+    self: sw, URL, Response, caches: {open: async () => ({match: async () => new Response("old")})},
+    fetch: async (req, opts) => { seen.push(opts); return produce(); },
+  });
+  function read(path) {
+    let response;
+    events.fetch({request: new Request(root + path), respondWith(r) {response = r;}});
+    return response;
+  }
+  assert.equal(read("api/vault/blob"), undefined);
+  for (const suffix of ["", "?v=old", "?t=1"]) {
+    for (const response of [() => new Response(""), () => Response.json({}), () => {throw new Error("offline");}]) {
+      produce = response;
+      assert.equal((await read("data/vault.enc.json" + suffix)).type, "error");
+      assert.equal(seen.at(-1).cache, "no-store");
+      assert.equal(seen.at(-1).credentials, "omit");
+    }
+  }
+  produce = () => Response.json({configured: false});
+  assert.equal((await (await read("data/vault.enc.json")).json()).configured, false);
+  produce = () => new Response("");
+  assert.equal((await read("data/snapshot-core.js?v=update")).type, "error");
+  produce = () => { throw new Error("offline"); };
+  assert.equal((await read("data/snapshot-core.js?v=update")).type, "error");
+});
+
+test("PWA install rejects empty packs and a valid install can reopen offline without a stored vault", async () => {
+  const events = {}, stores = new Map();
+  let offline = false, empty = true, activated = false;
+  const sw = {location: {href: root + "sw.js"}, addEventListener(name, fn) {events[name] = fn;},
+    skipWaiting() {activated = true;}};
+  const open = async name => {
+    if (!stores.has(name)) stores.set(name, new Map());
+    const files = stores.get(name);
+    return {
+      async addAll(requests) { for (const req of requests) files.set(req.url, new Response("shell")); },
+      async put(req, res) { files.set(req.url || req, res); },
+      async match(key) { return files.get(key.url || key)?.clone(); },
+    };
+  };
+  vm.runInNewContext(source("sw.js"), {self: sw, URL, Response, Request, caches: {open},
+    fetch: async req => {
+      if (offline) throw new Error("offline");
+      assert.equal(req.cache, "no-store");
+      return new Response(empty && req.url.includes("analogs") ? "" : "confirmed");
+    }});
+  const install = () => new Promise((resolve, reject) => events.install({
+    waitUntil(work) {work.then(resolve, reject);},
+  }));
+  await assert.rejects(install(), /Invalid data pack/);
+  assert.equal(activated, false);
+  empty = false;
+  await install();
+  assert.ok(activated);
+  offline = true;
+  const request = path => new Promise(resolve => events.fetch({request: new Request(root + path), respondWith: resolve}));
+  assert.equal(await (await request("?source=pwa")).text(), "shell");
+  assert.equal(await (await request("data/snapshot-core.js")).text(), "confirmed");
+  assert.equal(await (await request("data/analogs-public.js")).text(), "confirmed");
+  assert.equal((await request("data/vault.enc.json")).type, "error");
+  for (const files of stores.values()) assert.ok(![...files.keys()].some(key => /vault\.enc|\/api\/|manifest\.json/.test(key)));
 });

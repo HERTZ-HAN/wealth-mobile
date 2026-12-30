@@ -6,6 +6,7 @@ from decimal import Decimal
 import json
 import math
 from pathlib import Path
+from random import Random
 import ssl
 from statistics import fmean, median, stdev
 from urllib.parse import quote
@@ -15,7 +16,8 @@ _SSL_CTX = ssl.create_default_context()
 _SSL_CTX.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0x80)
 
 from guide_sessions import (
-    NY, US_MARKET_HOLIDAYS, confirmed_close_from_meta, expected_close, last_source_close,
+    NY, US_MARKET_HOLIDAYS, _is_us_trading_day, confirmed_close_from_meta, expected_close, last_source_close,
+    us_week_lock_day,
 )
 
 V32_TREND_TIGHT_CAP = .70
@@ -310,7 +312,16 @@ def valid_ohlcv(bar):
             and bar["low"] <= min(bar["open"], bar["close"]) <= max(bar["open"], bar["close"]) <= bar["high"])
 
 
-def build_chart_series(bars, *, max_bars=252, warmup=200, include_profile=False):
+# Extend the shared calendar to cover both the chart and its warmup.
+_CHART_CLOSURES = US_MARKET_HOLIDAYS | {
+    "2023-01-02", "2023-01-16", "2023-02-20", "2023-04-07", "2023-05-29",
+    "2023-06-19", "2023-07-04", "2023-09-04", "2023-11-23", "2023-12-25",
+    "2024-01-01", "2024-01-15", "2024-02-19", "2024-03-29", "2024-05-27",
+    "2024-06-19", "2024-07-04", "2024-09-02", "2024-11-28", "2024-12-25",
+}
+
+
+def build_chart_series(bars, *, max_bars=756, warmup=200, include_profile=False):
     """Pack completed sessions without rounding the inputs to the profile or clocks."""
     def iso_day(bar):
         try:
@@ -319,15 +330,25 @@ def build_chart_series(bars, *, max_bars=252, warmup=200, include_profile=False)
         except (KeyError, TypeError, ValueError):
             return None
 
+    def adjacent(day, before):
+        if not day or day >= before:
+            return False
+        cursor = min(date.fromisoformat(before), date(2031, 1, 1)) - timedelta(days=1)
+        while cursor.year >= 2023 and cursor.isoformat() > day:
+            if cursor.weekday() < 5 and cursor.isoformat() not in _CHART_CLOSURES:
+                return False
+            cursor -= timedelta(days=1)
+        return True
+
     try:
-        max_bars, warmup = min(max_bars, 252), min(warmup, 200)
+        max_bars, warmup = min(max_bars, 756), min(warmup, 200)
         if not bars or min(len(bars), max_bars) < 60 or warmup < 0:
             return None
         window = bars[-max_bars:]
         compact = []
         for bar in window:
             day = iso_day(bar)
-            if not day or (compact and day <= compact[-1][0]) or not valid_ohlcv(bar):
+            if not day or (compact and not adjacent(compact[-1][0], day)) or not valid_ohlcv(bar):
                 return None
             prices = [round(bar[key], 2) for key in ("open", "high", "low", "close")]
             compact.append([day, *prices, int(round(bar["volume"]))])
@@ -338,7 +359,7 @@ def build_chart_series(bars, *, max_bars=252, warmup=200, include_profile=False)
         lookback = max(warmup, 252 - len(window)) if include_profile else warmup
         for bar in reversed(bars[-max_bars - lookback:-max_bars]):
             day = iso_day(bar)
-            if not day or day >= before or not _positive(bar.get("close")):
+            if not adjacent(day, before) or not _positive(bar.get("close")):
                 break
             prefix.append(bar["close"])
             before = day
@@ -368,7 +389,7 @@ def _events(bars):
                 if i - broken > 5:
                     del pending[name]
                 elif sign * (bar["close"] - pivot[extreme]) < 0:
-                    if i >= len(bars) - 60:
+                    if i >= len(bars) - 756:
                         events.append(dict(day=str(bar["date"]), name=name, price=pivot[extreme],
                                            pivot=str(pivot["date"]), broken=str(bars[broken]["date"])))
                     del pending[name]
@@ -583,7 +604,7 @@ def _entry_rounds(replay, signals, as_of):
     rounds = []
     for row in replay["rounds"]:
         sig, start, end = row["open_signal_date"], row["start_date"], row["end_date"]
-        if sig > as_of or start > as_of or end > as_of:
+        if sig > as_of or end > as_of or start > as_of:
             continue
         if not sig < start <= end or date.fromisoformat(sig).isoformat() != sig:
             raise ValueError("Invalid entry chronology")
@@ -599,7 +620,7 @@ def _entry_rounds(replay, signals, as_of):
             strat_ret=_odds_number(row.get("strategy_return")), base_ret=_odds_number(row.get("base_return")),
             excess=_odds_number(row.get("excess_vs_base")), hold_days=positions[end] - positions[start],
         ))
-    return rounds
+    return rounds, series[-61][0] if len(series) >= 61 else None
 
 
 def _summarize_odds(subset, *, prior=None, kappa=8.0):
@@ -736,23 +757,400 @@ def _entry_buckets(closed, current):
 def build_entry_odds(qqq, replay_signals=None, *, as_of=None):
     """Join weekly features to the longest ledger before the mobile snapshot drops daily marks."""
     try:
+        day = qqq["close"]["date"]
+        if as_of is None:
+            as_of = day
+        close_day = date.fromisoformat(as_of)
+        if as_of != day or close_day.isoformat() != as_of or not _is_us_trading_day(close_day):
+            return None
         margin = qqq.get("margin") or {}
         source = "extended" if margin.get("extended_replay") else "full"
         replay = margin.get(source + "_replay") or {}
         if not replay.get("rounds"):
             return None
-        cutoff = as_of or (qqq.get("close") or {}).get("date") or "9999-12-31"
-        rounds = _entry_rounds(replay, (replay_signals or {}).get(source) or {}, cutoff)
+        rounds, mature_through = _entry_rounds(replay, (replay_signals or {}).get(source) or {}, as_of)
         closed = [r for r in rounds if r["status"] == "closed"]
         current = _current_entry(qqq)
-        result = dict(rounds=rounds, current=current, buckets=_entry_buckets(closed, current))
+        result = dict(rounds=rounds, current=current, buckets=_entry_buckets(closed, current),
+                      mature_through_60d=mature_through)
         json.dumps(result, allow_nan=False)
         return result
     except (KeyError, IndexError, TypeError, ValueError, AttributeError, ArithmeticError):
         return None
 
 
-def build_lei_snapshot(qqq, radar_input, qqqm_chart, cache_dir, now, *, force=False):
+_FORECAST_WINDOWS = {5: "下周周检 (1周)", 20: "1 个月 (4周)", 60: "1 季度 (12周)"}
+_NEUTRAL_PATHS = 3000
+
+
+def _forecast_iv(day, changes, stress, factors):
+    """Use only option observations available for this close."""
+    stress = stress if isinstance(stress, dict) else {}
+    factors = factors if isinstance(factors, dict) else {}
+    series = stress.get("series")
+    stale = stress.get("state") == "stale" or stress.get("error") or stress.get("stale")
+
+    def current(value, stamp):
+        if _positive(value) and (stamp == day or (not stamp and not stale)):
+            return value
+
+    def quote(key):
+        row = series.get(key) if isinstance(series, dict) else None
+        if isinstance(row, dict):
+            return current(row.get("value"), row.get("date"))
+
+    vix, vix3m = quote("vix"), quote("vix3m")
+    vxn = current(factors.get("vxn_iv_pct"), factors.get("vxn_date") or factors.get("vix_date"))
+    if not vxn or not 5 < vxn < 120 or factors.get("stale"):
+        vxn = None
+    if vxn:
+        source, label = "vxn", f"纳指期权 VXN {vxn:.2f}%"
+        iv30 = vxn
+        iv90 = vxn * min(1.5, max(.75, vix3m / vix)) if vix and vix3m else vxn
+    elif vix:
+        source, label = "vix_proxy", f"标普期权 VIX {vix:.2f} 折算"
+        iv30 = iv90 = vix * 1.25
+    else:
+        source, label = "hist60", "期权暂缺 · 改用近60日历史波动标尺"
+        iv30 = iv90 = min(45., max(15., stdev(changes[-60:]) * math.sqrt(252) * 100))
+    meta = dict(iv_source=source, iv_label=label, vxn=vxn, vix=vix, vix3m=vix3m)
+    return meta, min(.50, max(.12, iv30 / 100)), min(.50, max(.12, iv90 / 100))
+
+
+def _forecast_regime(qqq):
+    close = qqq["close"]
+    weekly = next((row for row in reversed(qqq.get("weekly") or []) if row.get("date", "") <= close["date"]), {})
+    plan = qqq.get("financing_plan") or {}
+    if plan.get("date", "") > close["date"]:
+        plan = {}
+    usd = plan.get("usd") or {}
+    signal = close if "state" in close or "start" in close or "keep" in close else weekly
+    comp = (close.get("compression") or weekly.get("compression") or plan.get("compression")
+            or usd.get("compression") or {})
+    trend_cap = {"tight": V32_TREND_TIGHT_CAP, "wide": V32_TREND_WIDE_CAP}.get(comp.get("state"), .65)
+    light = (usd.get("light_state") or (plan.get("macro") or {}).get("state")
+             or close.get("light_state") or weekly.get("light_state"))
+    if light not in ("green", "red"):
+        raise ValueError("Unconfirmed credit lights")
+    discount = .20 if light == "red" else 0.
+    kind = usd.get("kind")
+    if kind not in ("repair", "trend"):
+        if signal.get("state") == "可开" or signal.get("start"):
+            kind = "repair" if signal.get("repair", weekly.get("repair")) else "trend"
+        elif signal.get("state") in ("持有不新开", "仅持有") or signal.get("keep"):
+            return "hold_band", 1.65, 1 + trend_cap, discount
+        elif signal.get("state") in ("关", "关闭") or signal.get("keep") is False:
+            return "risk_off", 1., 1 + trend_cap, discount
+        else:
+            raise ValueError("Missing financing state")
+    cap = usd.get("cap")
+    if not _positive(cap) and not (usd.get("kind") == kind and cap == 0):
+        cap = (.75 if kind == "repair" else trend_cap) - discount
+    return kind + "+" + light, 1 + cap, 1 + trend_cap, discount
+
+
+def _forecast_samples(replay, day, regime):
+    """Index complete forward windows by execution close or weekly signal close."""
+    positions, prices = {}, []
+    previous = None
+    for row in replay["series"]:
+        if row[0] > day:
+            break
+        if (previous and row[0] <= previous) or not _positive(row[2]):
+            raise ValueError("Invalid base NAV history")
+        previous = row[0]
+        positions[previous] = len(prices)
+        prices.append(row[2])
+    returns = [math.log(b / a) for a, b in zip(prices, prices[1:])]
+    decisions = replay["decisions"]
+    if regime in ("hold_band", "risk_off"):
+        states = ("仅持有", "持有不新开") if regime == "hold_band" else ("关", "关闭")
+        ordered = sorted(decisions, key=lambda d: d["signal_date"])
+
+        def spaced(only_matching):
+            starts = []
+            for row in ordered:
+                i = positions.get(row["signal_date"])
+                if i is None or i + 60 > len(returns) or (starts and i - starts[-1] < 20):
+                    continue
+                if not only_matching or row.get("signal_state") in states:
+                    starts.append(i)
+            return starts
+
+        return returns, spaced(False), spaced(True)
+
+    openings = {d["signal_date"]: (d.get("v2_entry_kind"), d.get("v2_light_state"))
+                for d in decisions if d.get("v2_action") == "open"}
+    key = tuple(regime.split("+"))
+    base, same = [], []
+    for row in replay.get("rounds") or []:
+        if row.get("status") != "closed" or row["end_date"] > day:
+            continue
+        signal, start = row["open_signal_date"], row["start_date"]
+        i = positions.get(start)
+        if i is None or i + 60 > len(returns) or not signal < start <= row["end_date"]:
+            continue
+        base.append(i)
+        if openings.get(signal) == key:
+            same.append(i)
+    return returns, base, same
+
+
+def _forecast_draws(returns, base, same, weight, rng, sig30, sig90, n_sim):
+    """Center each phase on its pool mean, preserving variation between weeks."""
+    # Realized shocks already survive in the rolling price window, not in new draws.
+    targets = [sig30] * 60
+    if sig90 != sig30:
+        for day in range(21, 61):
+            w = (day - 20) / 40
+            targets[day - 1] = sig30 * (1 - w) + sig90 * w
+
+    def pool(starts, lo, hi, prior=None):
+        values = [r for i in starts for r in returns[i + lo:i + hi]]
+        mu = fmean(values)
+        vol = max(.08, stdev(values) * math.sqrt(252))
+        adj_mu = mu if prior is None else prior + .80 * (mu - prior)
+        blocks = [tuple(r - mu for r in values[j:j + 5]) for j in range(0, len(values), 5)]
+        scales = [min(1.75, max(.55, target / vol)) for target in targets]
+        return blocks, adj_mu, scales
+
+    phases = []
+    for lo, hi in ((0, 20), (20, 60)):
+        baseline = pool(base, lo, hi)
+        conditional = pool(same, lo, hi, baseline[1]) if same else baseline
+        phases.extend([(baseline, conditional)] * ((hi - lo) // 5))
+
+    for i in range(max(n_sim, _NEUTRAL_PATHS)):
+        path, neutral = [], []
+        for week, (baseline, conditional) in enumerate(phases):
+            blocks, drift, scales = conditional if rng.random() < weight else baseline
+            block = rng.choice(blocks)
+            if i < n_sim:
+                path.extend(drift + shock * scales[j] for j, shock in enumerate(block, week * 5))
+            if i < _NEUTRAL_PATHS:
+                neutral.extend(shock * scales[j] for j, shock in enumerate(block, week * 5))
+        yield path, neutral
+
+
+def _first_review_info(day):
+    close = date.fromisoformat(day)
+    lock = us_week_lock_day(close)
+    if lock <= close:
+        lock = us_week_lock_day(close + timedelta(weeks=1))
+    offset = sum(_is_us_trading_day(close + timedelta(days=i)) for i in range(1, (lock - close).days + 1))
+    if not 1 <= offset <= 5:
+        raise ValueError("Invalid weekly review offset")
+    return offset, lock
+
+
+def _first_check_offset(day):
+    return _first_review_info(day)[0]
+
+
+def _forecast_path(path, prices, peak, lev, trend_lev, buckets, qqqm=None, *, neutral=False,
+                   first_check_offset=5, credit_discount=0., review_bucket=None):
+    """Mark each close with the previous leverage, then apply the weekly switch."""
+    closes = prices[-200:]
+    m_closes = qqqm[-200:] if qqqm else []
+    base = strat = 1.
+    unlocked = False
+    exited_once = False
+    first_exit_reason = None
+    defense_hit_once = False
+    for day, change in enumerate(path, 1):
+        gross = math.exp(change)
+        base *= gross
+        strat *= gross + (lev - 1) * (gross - 1 - .028 / 252)
+        price = prices[-1] * base
+        peak = max(peak, price)
+        closes.append(price)
+        if qqqm:
+            m_closes.append(qqqm[-1] * base)
+        review = day >= first_check_offset and (day - first_check_offset) % 5 == 0
+        if neutral:
+            if day not in buckets and (not review_bucket or day != first_check_offset):
+                continue
+        elif day not in buckets and not review:
+            continue
+
+        ma = {"20": fmean(closes[-20:]), "200": fmean(closes[-200:])}
+        vol = math.sqrt(252 * _variance(closes[-21:])) * 100
+        check = _switch(price, ma, peak, price > closes[-21], vol, 30.)
+        first = review_bucket if day == first_check_offset else None
+        horizon = buckets.get(day)
+        if neutral:
+            if first is not None:
+                first["neutral"] += check["keep"]
+            if horizon is not None:
+                horizon["neutral"] += check["keep"]
+            continue
+        reason = None
+        if not check["keep"]:
+            trend = check["below"] and not check["repair"]
+            reason = "both" if trend and vol >= 30 else "trend" if trend else "vol"
+        if qqqm:
+            # Share the cent-rounded deviation when a review is also a horizon.
+            deviation = round((round(m_closes[-1], 2) / round(fmean(m_closes[-200:]), 2) - 1) * 100, 2)
+            if review and deviation <= -2.:
+                defense_hit_once = True
+        if review:
+            if lev > 1 and not check["keep"]:
+                lev = 1.
+                if not exited_once:
+                    exited_once = True
+                    first_exit_reason = reason
+            elif lev == 1 and check["start"]:
+                lev = (1.75 if check["repair"] else trend_lev) - credit_discount
+                unlocked = True
+        if horizon is None and first is None:
+            continue
+        if horizon is not None:
+            horizon["strat"].append(strat)
+            horizon["base"].append(base)
+            if exited_once and "ever_exits" in horizon:
+                horizon["ever_exits"][first_exit_reason] += 1
+            if defense_hit_once and "ever_defense" in horizon:
+                horizon["ever_defense"] += 1
+        for bucket in (first, horizon):
+            if bucket is None:
+                continue
+            bucket["reopen"] += unlocked
+            if reason:
+                bucket["exits"][reason] += 1
+            if qqqm:
+                bucket["defense"] += deviation <= -2.
+
+
+def _forecast_quantiles(navs):
+    ordered = sorted(navs)
+    result = {}
+    for p in (20, 50, 80):
+        lo, remainder = divmod((len(ordered) - 1) * p, 100)
+        value = ordered[lo]
+        if remainder:
+            value += (ordered[lo + 1] - value) * remainder / 100
+        result["p" + str(p)] = value
+    return result
+
+
+def _forecast_summary(buckets, spot, m_spot, n_sim, review_bucket):
+    def returns(sample, quantiles):
+        return {k: round((v - 1) * 100, 1) for k, v in dict(quantiles, mean=fmean(sample)).items()}
+
+    def pct(count):
+        return round(1000 * count / n_sim) / 10
+
+    def neutral_stay(bucket):
+        return round(100 * bucket["neutral"] / _NEUTRAL_PATHS, 1)
+
+    def defense_split(bucket):
+        prob = pct(bucket["defense"])
+        return prob, round(100 - prob, 1)
+
+    def exit_split(exits):
+        # Allocate rounded tenths by largest remainder so the breakdown always adds up.
+        exit_ticks = round(sum(exits.values()) * 1000 / n_sim)
+        ticks = {k: count * 1000 // n_sim for k, count in exits.items()}
+        order = sorted(exits, key=lambda k: exits[k] * 1000 % n_sim, reverse=True)
+        for k in order[:exit_ticks - sum(ticks.values())]:
+            ticks[k] += 1
+        return exit_ticks / 10, {k: v / 10 for k, v in ticks.items()}
+
+    def signals(bucket):
+        prob, reasons = exit_split(bucket["exits"])
+        return dict(stay_prob=round(100 - prob, 1), reopen_prob=pct(bucket["reopen"]),
+                    exit_prob=prob, exit_reasons=reasons)
+
+    review = dict(days=review_bucket["days"], date=review_bucket["date"], **signals(review_bucket),
+                  neutral_stay_prob=neutral_stay(review_bucket))
+    if m_spot:
+        review["qqqm_defense_prob"], review["qqqm_smooth_prob"] = defense_split(review_bucket)
+    horizons, neutral, defense = [], {}, []
+    for day, bucket in buckets.items():
+        base, strat = bucket["base"], bucket["strat"]
+        quantiles = _forecast_quantiles(base)
+
+        def prices(close):
+            return {k: round(close * v, 2) for k, v in quantiles.items()}
+
+        ever_exit, first_reasons = exit_split(bucket["ever_exits"])
+        horizons.append(dict(
+            days=day, weeks=day // 5, label=_FORECAST_WINDOWS[day],
+            win_prob=pct(sum(s > 1 for s in strat)), beat_base_prob=pct(sum(s > b for s, b in zip(strat, base))),
+            ever_exit_prob=ever_exit, ever_exit_reasons=first_reasons,
+            **signals(bucket), strat=returns(strat, _forecast_quantiles(strat)),
+            base=returns(base, quantiles), price=prices(spot)))
+        neutral[f"w{day // 5}_stay_prob"] = neutral_stay(bucket)
+        if m_spot:
+            prob, smooth = defense_split(bucket)
+            defense.append(dict(days=day, weeks=day // 5, defense_prob=prob, smooth_prob=smooth,
+                                ever_defense_prob=pct(bucket["ever_defense"]), price=prices(m_spot)))
+    return dict(horizons=horizons, neutral_stress=neutral, qqqm_defense=defense or None, next_review=review)
+
+
+def build_conditional_forecast(qqq, radar, qqqm_radar=None, *, vol_stress=None, qqqm_factors=None, n_sim=10000):
+    """Build an observation-only forecast from completed sessions, without global RNG state."""
+    try:
+        day = qqq["close"]["date"]
+        seed = int(day.replace("-", ""))
+
+        def history(node, minimum):
+            node = node or {}
+            prices = node.get("history") or []
+            stamp = (node.get("today") or {}).get("date") or (node.get("dates") or [day])[-1]
+            if (node.get("status", "ready") == "ready" and stamp == day
+                    and len(prices) >= minimum and all(map(_positive, prices[-minimum:]))):
+                return list(prices[-minimum:])
+
+        prices = history(radar, 200)
+        if not prices or type(n_sim) is not int or n_sim < 1:
+            return None
+        qqqm = history(qqqm_radar, 230)
+        peak = max(max(prices), (radar.get("today") or {}).get("peak") or 0.)
+        regime, init_lev, trend_lev, discount = _forecast_regime(qqq)
+        first_check_offset, review_date = _first_review_info(day)
+        margin = qqq.get("margin") or {}
+        for source in ("extended_replay", "full_replay"):
+            replay = margin.get(source)
+            if not replay or not replay.get("series") or replay.get("decisions") is None:
+                continue
+            try:
+                changes, base, same = _forecast_samples(replay, day, regime)
+            except (KeyError, IndexError, TypeError, ValueError, AttributeError, ArithmeticError):
+                continue
+            if base:
+                break
+        else:
+            return None
+        weight = len(same) / (len(same) + 12.)
+        recent = [math.log(b / a) for a, b in zip(prices[-61:], prices[-60:])]
+        iv, sig30, sig90 = _forecast_iv(day, recent, vol_stress, qqqm_factors)
+
+        def counts():
+            return dict(reopen=0, neutral=0, defense=0, exits=dict(vol=0, trend=0, both=0))
+
+        buckets = {d: dict(strat=[], base=[], ever_exits=dict(vol=0, trend=0, both=0), ever_defense=0, **counts())
+                   for d in _FORECAST_WINDOWS}
+        review_bucket = dict(days=first_check_offset, date=review_date.isoformat(), **counts())
+        draws = _forecast_draws(changes, base, same, weight, Random(seed), sig30, sig90, n_sim)
+        for path, neutral in draws:
+            if path:
+                _forecast_path(path, prices, peak, init_lev, trend_lev, buckets, qqqm,
+                               first_check_offset=first_check_offset, credit_discount=discount, review_bucket=review_bucket)
+            if neutral:
+                _forecast_path(neutral, prices, peak, 1., 1., buckets, neutral=True,
+                               first_check_offset=first_check_offset, review_bucket=review_bucket)
+        summary = _forecast_summary(buckets, prices[-1], qqqm[-1] if qqqm else None, n_sim, review_bucket)
+        result = dict(as_of=day, regime=regime, regime_n=len(same), base_n=len(base),
+                      regime_weight_pct=round(100 * weight, 1), n_sim=n_sim, **iv,
+                      vol_anchor_pct=round(sig30 * 100, 2), vol_anchor_90_pct=round(sig90 * 100, 2), **summary)
+        return result if len(json.dumps(result, allow_nan=False)) < 3000 else None
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, ArithmeticError):
+        return None
+
+
+def build_lei_snapshot(qqq, radar_input, qqqm_chart, cache_dir, now, *, force=False,
+                       vol_stress=None, qqqm_factors=None):
     """保留周检与日收盘各自的日期，原生日线缺失时不使用代理价格。"""
     close = qqq["close"]
     weekly = (qqq.get("weekly") or [{}])[-1]
@@ -772,6 +1170,329 @@ def build_lei_snapshot(qqq, radar_input, qqqm_chart, cache_dir, now, *, force=Fa
         series = build_chart_series(source, include_profile=symbol == "QQQ")
         if series is not None and series["bars"][-1][0] == close["date"]:
             chart[symbol] = series
+    if "vxn_quote" in radar_input:
+        quote = radar_input.get("vxn_quote") or {}
+        if (isinstance(quote, dict) and isinstance(qqqm_factors, dict)
+                and quote.get("date") == close["date"] and quote.get("value") == qqqm_factors.get("vxn_iv_pct")):
+            qqqm_factors = dict(qqqm_factors, vxn_date=quote["date"])
+        else:
+            qqqm_factors = None
     return dict(as_of=close["date"], compression=compression, radar=radar, qqqm_terrain=build_qqqm_terrain(bars),
                 macro_panel=collect_lei_macro_panel(dates, closes, cache_dir, now, force=force), chart=chart,
-                entry_odds=build_entry_odds(qqq, radar_input.get("replay_signals")))
+                entry_odds=build_entry_odds(qqq, radar_input.get("replay_signals"), as_of=close["date"]),
+                forecast=build_conditional_forecast(qqq, radar["QQQ"], radar.get("QQQM"),
+                                                    vol_stress=vol_stress, qqqm_factors=qqqm_factors))
+
+
+def _audit_anchors(forecast):
+    """Reconstruct both targets from the stored option quotes, independent of realized vol."""
+    source = forecast.get("iv_source")
+    vxn, vix, vix3m = (forecast.get(k) for k in ("vxn", "vix", "vix3m"))
+    actual = forecast.get("vol_anchor_pct"), forecast.get("vol_anchor_90_pct")
+    detail = f"{source}  30d/90d (%)={actual[0]}/{actual[1]}"
+    if source == "vxn" and _positive(vxn) and 5 < vxn < 120:
+        ratio = min(1.5, max(.75, vix3m / vix)) if _positive(vix) and _positive(vix3m) else 1.
+        targets = vxn, vxn * ratio
+    elif source == "vix_proxy" and vxn is None and _positive(vix):
+        targets = (1.25 * vix,) * 2
+    elif source == "hist60" and vxn is None and vix is None:
+        return _positive(actual[0]) and 15 <= actual[0] <= 45 and actual[0] == actual[1], detail
+    else:
+        return False, detail + "  invalid IV source or quote"
+    expected = tuple(round(min(.50, max(.12, value / 100)) * 100, 2) for value in targets)
+    return actual == expected, f"{detail}  expected={expected[0]}/{expected[1]}"
+
+
+def _finite_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _probability(value):
+    return _finite_number(value) and 0 <= value <= 100
+
+
+def _ordered_quantiles(row, *, price=False):
+    if not isinstance(row, dict):
+        return False
+    lo, mid, hi = (row.get(k) for k in ("p20", "p50", "p80"))
+    return (all(map(_finite_number, (lo, mid, hi))) and lo <= mid <= hi
+            and (lo > 0 if price else _finite_number(row.get("mean"))))
+
+
+def _valid_windows(rows):
+    return (isinstance(rows, list) and len(rows) == len(_FORECAST_WINDOWS)
+            and all(isinstance(row, dict) and row.get("days") == days and row.get("weeks") == days // 5
+                    for row, days in zip(rows, _FORECAST_WINDOWS)))
+
+
+def _valid_exit_split(prob, reasons):
+    return (_probability(prob) and isinstance(reasons, dict) and set(reasons) == {"vol", "trend", "both"}
+            and all(map(_probability, reasons.values())) and math.isclose(sum(reasons.values()), prob))
+
+
+def _signal_error(row):
+    if not all(_probability(row.get(k)) for k in ("stay_prob", "exit_prob", "reopen_prob")):
+        return "probability outside [0, 100]"
+    if not math.isclose(row["stay_prob"] + row["exit_prob"], 100.):
+        return "stay + exit != 100%"
+    if not _valid_exit_split(row["exit_prob"], row.get("exit_reasons")):
+        return "invalid exit breakdown"
+
+
+def _audit_probabilities(forecast, horizons):
+    if not _valid_windows(horizons):
+        return False, "Expected 5d, 20d and 60d forecasts"
+    risk_off = forecast.get("regime") == "risk_off"
+    previous = previous_exit = 0.
+    for h in horizons:
+        label = f"{h['days']}d"
+        if not all(_probability(h.get(k)) for k in ("win_prob", "beat_base_prob")):
+            return False, f"{label} probability outside [0, 100]"
+        if error := _signal_error(h):
+            return False, f"{label} {error}"
+        if h["reopen_prob"] < previous:
+            return False, f"{label} cumulative reopening probability decreased"
+        previous = h["reopen_prob"]
+        if "ever_exit_prob" in h or "ever_exit_reasons" in h:
+            ever = h.get("ever_exit_prob")
+            if not _valid_exit_split(ever, h.get("ever_exit_reasons")):
+                return False, f"{label} invalid first exit breakdown"
+            if ever < previous_exit:
+                return False, f"{label} cumulative exit probability decreased"
+            if risk_off and ever > h["reopen_prob"]:
+                return False, f"{label} exits exceed risk-off reopenings"
+            previous_exit = ever
+        for key in ("strat", "base", "price"):
+            if not _ordered_quantiles(h.get(key), price=key == "price"):
+                return False, f"{label} invalid {key} distribution"
+    if "next_review" in forecast:
+        review = forecast["next_review"]
+        if not isinstance(review, dict):
+            return False, "Invalid next_review"
+        days = review.get("days")
+        if type(days) is not int or not 1 <= days <= 5:
+            return False, "Invalid next_review offset"
+        try:
+            lock = date.fromisoformat(review.get("date"))
+            close = date.fromisoformat(forecast.get("as_of"))
+        except (TypeError, ValueError):
+            return False, "Invalid next_review or forecast date"
+        if lock.isoformat() != review["date"] or lock <= close:
+            return False, "Expected a future ISO next_review date"
+        if error := _signal_error(review):
+            return False, f"next_review {error}"
+        week = horizons[0]
+        if review["reopen_prob"] > week["reopen_prob"]:
+            return False, "next_review reopen exceeds 5d cumulative probability"
+        if (not risk_off and "ever_exit_prob" in week
+                and (week["ever_exit_prob"] != review["exit_prob"] or week["ever_exit_reasons"] != review["exit_reasons"])):
+            return False, "5d first exits differ from next_review"
+        if days == 5 and any(review[k] != week[k] for k in ("stay_prob", "exit_prob", "reopen_prob", "exit_reasons")):
+            return False, "next_review signals differ from 5d"
+    return True, "5d/20d/60d probabilities, exit breakdowns and quantiles OK"
+
+
+def _audit_neutral(forecast, horizons):
+    neutral = forecast.get("neutral_stress")
+    weight = forecast.get("regime_weight_pct")
+    if not _valid_windows(horizons) or not isinstance(neutral, dict) or not _probability(weight):
+        return False, "Missing neutral comparison or invalid regime weight"
+    comparisons = []
+    for h in horizons:
+        key = f"w{h['weeks']}_stay_prob"
+        control, stay = neutral.get(key), h.get("stay_prob")
+        if not _probability(control) or not _probability(stay):
+            return False, f"Invalid {key}"
+        comparisons.append(f"{h['weeks']}w={control}/{stay}")
+        strat, base = h.get("strat"), h.get("base")
+        if (forecast.get("regime") != "risk_off" and weight > 0
+                and isinstance(strat, dict) and isinstance(base, dict)
+                and _finite_number(strat.get("mean")) and _finite_number(base.get("mean"))
+                and strat["mean"] > base["mean"] and control > stay + 3):
+            return False, f"{h['weeks']}w neutral {control}% exceeds stay {stay}% by >3 pp"
+    review = forecast.get("next_review")
+    if isinstance(review, dict):
+        control = review.get("neutral_stay_prob")
+        if not _probability(control) or (review.get("days") == 5 and control != neutral["w1_stay_prob"]):
+            return False, "Invalid next_review neutral stay probability"
+    return True, "neutral/stay (%)  " + "  ".join(comparisons)
+
+
+def _audit_qqqm(day, today, radar, chart_day, terrain, horizons, defense, review):
+    split = (review.get("qqqm_defense_prob"), review.get("qqqm_smooth_prob")) if isinstance(review, dict) else None
+    if not radar or radar.get("status") == "unavailable":
+        if split is not None and split != (None, None):
+            return False, "Unexpected next_review defense split without QQQM"
+        return defense is None, "QQQM unavailable, defense forecast must be absent"
+    current = radar.get("today")
+    if (radar.get("status") != "ready" or not isinstance(current, dict) or current.get("date") != day
+            or chart_day != day or terrain.get("status") != "ready" or terrain.get("date", day) != day):
+        return False, f"Check QQQM radar, chart and terrain for {day}"
+    if not _valid_windows(horizons) or not _valid_windows(defense):
+        return False, "Missing or mismatched QQQM forecast windows"
+    if split is not None:
+        if not all(map(_probability, split)) or not math.isclose(sum(split), 100.):
+            return False, "Invalid next_review QQQM defense split"
+        if "ever_defense_prob" in defense[0] and defense[0]["ever_defense_prob"] != split[0]:
+            return False, "5d cumulative QQQM defense differs from next_review"
+        if review.get("days") == 5 and split != (defense[0].get("defense_prob"), defense[0].get("smooth_prob")):
+            return False, "next_review QQQM defense split differs from 5d"
+    if not _positive(today.get("price")) or not _positive(current.get("price")):
+        return False, "Invalid QQQ or QQQM spot"
+    ratio = current["price"] / today["price"]
+    previous_defense = 0.
+    for h, m in zip(horizons, defense):
+        if "ever_defense_prob" in m:
+            ever = m["ever_defense_prob"]
+            if not _probability(ever) or ever < previous_defense:
+                return False, f"{m['days']}d invalid cumulative QQQM defense probability"
+            previous_defense = ever
+        if (not _probability(m.get("defense_prob")) or not _probability(m.get("smooth_prob"))
+                or not math.isclose(m["defense_prob"] + m["smooth_prob"], 100.)):
+            return False, f"{m['days']}d invalid QQQM defense split"
+        if (not _ordered_quantiles(m.get("price"), price=True)
+                or not _ordered_quantiles(h.get("price"), price=True)
+                or any(abs(m["price"][k] - h["price"][k] * ratio) > .01 for k in ("p20", "p50", "p80"))):
+            return False, f"{m['days']}d QQQM price quantiles out of sync"
+    return True, f"{day}  QQQM/QQQ={ratio:.6f}  3 defense windows OK"
+
+
+def _eligible_entry_count(odds, margin, chart, day, total):
+    """Count execution dates with 60 forward sessions using only the published prefix."""
+    if type(total) is not int or not day:
+        return None
+    if "rounds" not in odds:
+        return total
+    try:
+        closed = [r for r in odds["rounds"] if r["status"] == "closed"]
+        if len(closed) != total or any(not r["sig"] < r["start"] <= r["end"] <= day for r in closed):
+            return None
+        # Older snapshots have no stored cutoff. Prefer the original replay when present.
+        replay = margin.get("extended_replay") or margin.get("full_replay") or {}
+        series = replay.get("series") or chart.get("bars") or []
+        dates = [r[0] for r in series if r[0] <= day]
+        cutoff = dates[-61] if len(dates) >= 61 else odds.get("mature_through_60d")
+        if not cutoff or cutoff >= day:
+            return None
+        return sum(r["start"] <= cutoff for r in closed)
+    except (TypeError, AttributeError, KeyError, IndexError):
+        return None
+
+
+def audit_lei_snapshot(snapshot, detailed=False):
+    """Audit a completed snapshot without mutating it or consulting external sources."""
+    checks, warnings = [], []
+
+    def check(name, ok, detail):
+        checks.append(dict(id=name, ok=bool(ok), detail=detail))
+
+    def section(obj, *keys):
+        for key in keys:
+            obj = obj.get(key)
+            if not isinstance(obj, dict):
+                return {}
+        return obj
+
+    def chart_day(symbol):
+        bars = section(node, "chart", symbol).get("bars")
+        if isinstance(bars, list) and bars and isinstance(bars[-1], list) and bars[-1]:
+            return bars[-1][0]
+
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    day = section(snapshot, "readings", "QQQ", "close").get("date")
+    try:
+        day = date.fromisoformat(day).isoformat()
+    except (TypeError, ValueError):
+        day = None
+    node = section(snapshot, "lei_radar")
+    today = section(node, "radar", "QQQ", "today")
+    odds = section(node, "entry_odds")
+    forecast = section(node, "forecast")
+    horizons = forecast.get("horizons")
+    dates = {"lei_radar.as_of": node.get("as_of"), "QQQ.today.date": today.get("date"),
+             "chart.QQQ": chart_day("QQQ"), "forecast.as_of": forecast.get("as_of"),
+             "entry_odds.current.date": section(odds, "current").get("date")}
+    mismatch = [f"{k}={v}" for k, v in dates.items() if v != day]
+    date_detail = f"QQQ close={day}  " + (", ".join(mismatch) or "all aligned") if day else "Invalid QQQ close date"
+    check("date_sync", day and not mismatch, date_detail)
+    check("no_double_vol", *_audit_anchors(forecast))
+    check("probability_conservation", *_audit_probabilities(forecast, horizons))
+    check("neutral_control_sanity", *_audit_neutral(forecast, horizons))
+
+    # Hold and risk-off forecasts sample spaced signals instead of closed entry rounds.
+    regime, base_n = forecast.get("regime"), forecast.get("base_n")
+    rounds = section(odds, "buckets", "all").get("n")
+    strict = section(odds, "buckets", "strict_match")
+    n, whipsaw = strict.get("n"), strict.get("whipsaw20_pct")
+    comparable = regime not in ("hold_band", "risk_off")
+    eligible = _eligible_entry_count(odds, section(snapshot, "readings", "QQQ", "margin"),
+                                     section(node, "chart", "QQQ"), day, rounds) if comparable else None
+    coherent = type(base_n) is int and base_n > 0 and (not comparable or base_n == eligible)
+    detail = f"{regime}  base_n={base_n}  closed={rounds}  eligible_60d={eligible}"
+    exit20 = horizons[1].get("exit_prob") if _valid_windows(horizons) else None
+    if comparable and _probability(whipsaw) and _probability(exit20):
+        gap = round(abs(whipsaw - exit20), 1)
+        comparison = f"whipsaw20 vs 4w exit gap={gap:.1f} pp (n={n})"
+        detail += "  " + comparison
+        if type(n) is int and n >= 8 and gap > 30:
+            warnings.append(comparison)
+    check("cross_module_coherence", coherent, detail)
+
+    stress = section(snapshot, "vol_stress")
+    stamps = {key: section(stress, "series", key).get("date") for key in ("vix", "vix3m", "vvix")}
+    stale = stress.get("state") == "stale"
+    check("vol_stress_freshness", stale or (day and all(d == day for d in stamps.values())),
+          "Marked stale" if stale else "  ".join(f"{key}={stamp}" for key, stamp in stamps.items()))
+    check("qqqm_dual_sync", *_audit_qqqm(day, today, section(node, "radar", "QQQM"), chart_day("QQQM"),
+                                         section(node, "qqqm_terrain"), horizons, forecast.get("qqqm_defense"),
+                                         forecast.get("next_review")))
+
+    vol = today.get("vol")
+    try:
+        json.dumps(node, allow_nan=False)
+        valid_vol = _finite_number(vol) and vol >= 0
+        check("boundary_display_safety", valid_vol,
+              f"QQQ today.vol={vol:.2f}%  finite JSON" if valid_vol else "Invalid QQQ today.vol")
+    except (TypeError, ValueError):
+        check("boundary_display_safety", False, "Non-finite or non-JSON value in lei_radar")
+    try:
+        forecast_size = len(json.dumps(forecast))
+        audit_size = len(json.dumps(node["audit"])) if "audit" in node else 0
+        check("payload_budget", forecast_size < 3000 and audit_size < 900,
+              f"forecast={forecast_size}/3000 B  audit={audit_size}/900 B")
+    except (TypeError, ValueError):
+        check("payload_budget", False, "Cannot measure forecast or audit size")
+
+    failed = [c["id"] for c in checks if not c["ok"]]
+    report = dict(ok=not failed, as_of=day, passed=len(checks) - len(failed), total=len(checks),
+                  warnings=warnings, failed_checks=failed)
+    if detailed:
+        report["checks"] = checks
+    return report
+
+
+def _audit_cli():
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(description="Audit a WealthGuideV2 snapshot without refreshing it.")
+    default_path = Path(__file__).resolve().parents[1] / "public/data/snapshot-public.js"
+    parser.add_argument("--audit", required=True, nargs="?", const=default_path, type=Path, metavar="snapshot_path")
+    args = parser.parse_args()
+    try:
+        raw = args.audit.expanduser().read_text(encoding="utf-8").strip()
+        snapshot = json.loads(raw.removeprefix("window.wealthGuideV2 = ").strip().removesuffix(";"))
+    except (OSError, ValueError) as error:
+        print(f"Cannot read {args.audit} ({error})", file=sys.stderr)
+        return 1
+    report = audit_lei_snapshot(snapshot, detailed=True)
+    print(f"LEI  {report['as_of']}  {report['passed']}/{report['total']}")
+    for row in report["checks"]:
+        print(f"{'PASS' if row['ok'] else 'FAIL'}  {row['id']:<26}  {row['detail']}")
+    for warning in report["warnings"]:
+        print(f"WARN  {warning}")
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_audit_cli())

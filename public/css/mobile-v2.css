@@ -1656,20 +1656,45 @@ form .meta-box { margin: 0 !important; }
 
 /* 同步冲突提示条、周中预警条、持仓守护三防线与历史删除行 */
 .sync-alert-bar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 16px;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 14px;
   background: var(--warn-soft);
   border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent);
 }
-.sync-alert-copy { flex: 1 1 180px; min-width: 0; }
-.sync-alert-copy strong { display: block; font-size: 13.5px; color: var(--warn); line-height: 1.35; }
+.sync-alert-bar.is-current {
+  background: var(--ok-soft);
+  border-color: color-mix(in srgb, var(--ok) 22%, transparent);
+}
+.sync-alert-copy { min-width: 0; overflow-wrap: anywhere; }
+.sync-alert-copy strong { display: block; font-size: 12.5px; color: var(--warn); line-height: 1.35; }
+.is-current .sync-alert-copy strong { color: var(--ok); }
 .sync-alert-copy small { display: block; margin-top: 2px; font-size: 11.5px; color: var(--ink-2); line-height: 1.45; }
-.sync-alert-ops { display: flex; flex-wrap: wrap; gap: 6px; }
+.sync-alert-ops { display: grid; gap: 6px; }
+.sync-alert-ops .mini-action-btn { min-height: 36px; font-size: 12px; }
+.vault-comparison {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  padding: 12px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.vault-comparison div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 6px; }
+.vault-comparison small { color: var(--ink-2); font-size: 12px; }
+.vault-warning { color: var(--warn); }
+#pull-form [hidden] { display: none; }
+#pull-form .form-msg:empty { display: none; }
+@media (max-width: 359px) {
+  .sync-alert-bar { grid-template-columns: 1fr; }
+  .sync-alert-ops { grid-auto-flow: column; }
+}
 .mini-action-btn.is-brand {
   color: var(--on-brand);
   background: var(--brand);

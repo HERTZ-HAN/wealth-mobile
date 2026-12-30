@@ -15,7 +15,7 @@ import { liveQuotes } from "./live-quotes.js";
 const DOMAIN = "otterwealth.win";
 const PAGES_BASE = "https://hertz-han.github.io/wealth-mobile";
 const MAX_STORE_BYTES = 262_144; // 单设备账本 JSON 上限 256KB
-const MAX_VAULT_BYTES = 262_144; // 个人盲密文包上限 256KB
+const MAX_VAULT_BYTES = 512 * 1024; // Allow base64 expansion of the 256 KiB desktop state.
 const VAULT_SLOT_DEFAULT = "primary";
 const ADMIN_TOKEN_TTL_MS = 24 * 3600_000;
 const PBKDF2_ITERS = 100_000;
@@ -147,35 +147,51 @@ function summarizeStore(store) {
   return { bookCount: books.length, fillCount };
 }
 
-function validateEncryptedVaultEnvelope(envObj) {
-  if (!envObj || typeof envObj !== "object" || Array.isArray(envObj)) return null;
-  if (envObj.configured !== true) return null;
-  if (!["wealth-vault-enc-v1", "wealth-vault-enc-v2"].includes(envObj.format)) return null;
-  if (envObj.kdf !== "PBKDF2-SHA256" || envObj.cipher !== "AES-256-GCM") return null;
-  const iters = Number(envObj.iterations);
-  if (!Number.isInteger(iters) || iters < 100_000 || iters > 2_000_000) return null;
-  const updatedAt = String(envObj.updatedAt || "");
-  if (!updatedAt || !Number.isFinite(Date.parse(updatedAt))) return null;
+function hasOnlyFields(obj, allowed) {
+  return obj && typeof obj === "object" && !Array.isArray(obj) &&
+    Object.keys(obj).every(key => allowed.includes(key));
+}
+
+function vaultDate(value) {
+  return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(value)
+    && Number.isFinite(Date.parse(value));
+}
+
+function validEncryptedSlot(slot) {
+  if (!vaultDate(slot?.updatedAt)) return false;
+  try {
+    for (const key of ["salt", "iv", "ciphertext"]) {
+      const s = slot[key];
+      if (typeof s !== "string" || s.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(s)) return false;
+    }
+    return atob(slot.salt).length === 16 && atob(slot.iv).length === 12 && atob(slot.ciphertext).length > 16;
+  } catch {
+    return false;
+  }
+}
+
+export function validateEncryptedVaultEnvelope(envObj) {
+  if (envObj?.configured !== true || envObj.kdf !== "PBKDF2-SHA256" || envObj.cipher !== "AES-256-GCM") return null;
+  if (!Number.isInteger(envObj.iterations) || envObj.iterations < 100_000 || envObj.iterations > 2_000_000) return null;
+  const serialized = JSON.stringify(envObj);
+  if (enc.encode(serialized).length > MAX_VAULT_BYTES || !vaultDate(envObj.updatedAt)) return null;
+  for (const key of FORBIDDEN_VAULT_PLAIN_KEYS) {
+    if (serialized.includes(`"${key}"`)) return null;
+  }
+  const common = ["configured", "format", "kdf", "iterations", "cipher", "updatedAt"];
+  const slotKeys = ["salt", "iv", "ciphertext", "updatedAt"];
   if (envObj.format === "wealth-vault-enc-v1") {
-    if (typeof envObj.salt !== "string" || envObj.salt.length < 12) return null;
-    if (typeof envObj.iv !== "string" || envObj.iv.length < 12) return null;
-    if (typeof envObj.ciphertext !== "string" || envObj.ciphertext.length < 24) return null;
-  } else {
-    if (typeof envObj.namespace !== "string" || envObj.namespace.length < 16) return null;
-    if (!envObj.envelopes || typeof envObj.envelopes !== "object" || Array.isArray(envObj.envelopes)) return null;
-    const entries = Object.entries(envObj.envelopes);
+    if (!hasOnlyFields(envObj, [...common, ...slotKeys]) || !validEncryptedSlot(envObj)) return null;
+  } else if (envObj.format === "wealth-vault-enc-v2") {
+    if (!hasOnlyFields(envObj, [...common, "namespace", "envelopes"]) ||
+        typeof envObj.namespace !== "string" || !/^[a-zA-Z0-9_.:-]{16,128}$/.test(envObj.namespace)) return null;
+    const entries = Object.entries(envObj.envelopes || {});
     if (!entries.length || entries.length > 50) return null;
     for (const [slotId, slot] of entries) {
-      if (!/^[a-f0-9]{64}$/.test(slotId)) return null;
-      if (!slot || typeof slot.salt !== "string" || typeof slot.iv !== "string" || typeof slot.ciphertext !== "string") return null;
+      if (!/^[a-f0-9]{64}$/.test(slotId) || !hasOnlyFields(slot, slotKeys) || !validEncryptedSlot(slot)) return null;
     }
-  }
-  const serialized = JSON.stringify(envObj);
-  if (enc.encode(serialized).length > MAX_VAULT_BYTES) return null;
-  for (const key of FORBIDDEN_VAULT_PLAIN_KEYS) {
-    if (Object.hasOwn(envObj, key) || serialized.includes(`"${key}"`)) return null;
-  }
-  return { serialized, updatedAt };
+  } else return null;
+  return { serialized, updatedAt: envObj.updatedAt };
 }
 
 function safePath(rawUrl) {
@@ -196,6 +212,7 @@ function safePath(rawUrl) {
 function cachePolicy(url) {
   const path = url.pathname;
   const versioned = Boolean(url.searchParams.get("v"));
+  if (path === "/data/vault.enc.json") return [0, "no-store"];
   if (path === "/data/manifest.json") return [15, "no-store"];
   if (path.startsWith("/data/")) return versioned ? [3600, "public, max-age=300"] : [30, "no-cache"];
   if (path !== "/sw.js" && versioned && /\.(?:js|css|png|svg|ico)$/i.test(path)) return [86400, "public, max-age=86400"];
@@ -398,11 +415,11 @@ export default {
         const row = await env.DB.prepare(
           "SELECT envelope_json, revision, vault_updated_at, updated_at FROM private_vaults WHERE slot_key = ?"
         ).bind(VAULT_SLOT_DEFAULT).first();
-        if (!row) return jsonResp({ ok: true, exists: false }, 200, origin);
+        if (!row) return jsonResp({ ok: true, exists: false, revision: 0, vaultUpdatedAt: null }, 200, origin);
         return jsonResp({
           ok: true,
           exists: true,
-          revision: Number(row.revision) || 1,
+          revision: Number(row.revision),
           vaultUpdatedAt: row.vault_updated_at,
           updatedAt: row.updated_at,
           envelope: JSON.parse(row.envelope_json),
@@ -412,40 +429,34 @@ export default {
       if (p === "/api/vault/blob" && request.method === "POST") {
         const ok = await verifyAdminToken(request.headers.get("Authorization"), String(env.ADMIN_PASSWORD || ""));
         if (!ok) return jsonResp({ error: "管理员会话已失效或未授权" }, 401, origin);
-        const body = await request.json();
-        const checked = validateEncryptedVaultEnvelope(body?.envelope);
+        const body = await request.json().catch(() => null);
+        if (!hasOnlyFields(body, ["envelope", "expectedRevision", "force"]) ||
+            (body.force !== undefined && typeof body.force !== "boolean") ||
+            (body.expectedRevision != null && (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0))) {
+          return jsonResp({ error: "密文请求字段无效" }, 400, origin);
+        }
+        const checked = validateEncryptedVaultEnvelope(body.envelope);
         if (!checked) {
           return jsonResp({ error: "密文格式无效或包含禁止的明文字段" }, 400, origin);
         }
         const nowIso = new Date().toISOString();
-        const existing = await env.DB.prepare(
-          "SELECT revision, vault_updated_at FROM private_vaults WHERE slot_key = ?"
-        ).bind(VAULT_SLOT_DEFAULT).first();
-        const expected = body?.expectedRevision;
-        const force = body?.force === true;
-        if (existing) {
-          const curRev = Number(existing.revision) || 1;
-          if (!force && expected !== undefined && expected !== null && Number(expected) !== curRev) {
-            return jsonResp({
-              error: "云端已有更新版本，请先同步核对后再推送",
-              conflict: true,
-              revision: curRev,
-              vaultUpdatedAt: existing.vault_updated_at,
-            }, 409, origin);
-          }
-          const nextRev = curRev + 1;
-          await env.DB.prepare(
-            "UPDATE private_vaults SET envelope_json = ?, revision = ?, vault_updated_at = ?, updated_at = ? WHERE slot_key = ?"
-          ).bind(checked.serialized, nextRev, checked.updatedAt, nowIso, VAULT_SLOT_DEFAULT).run();
-          return jsonResp({ ok: true, revision: nextRev, vaultUpdatedAt: checked.updatedAt, updatedAt: nowIso }, 200, origin);
+        // Compare and increment in a single statement, including first insert races.
+        const expected = body.expectedRevision ?? 0;
+        const saved = await env.DB.prepare(
+          "INSERT INTO private_vaults (slot_key, envelope_json, revision, vault_updated_at, updated_at) " +
+          "SELECT ?1, ?2, 1, ?3, ?4 WHERE ?5 = 0 OR ?6 OR EXISTS (SELECT 1 FROM private_vaults WHERE slot_key = ?1) " +
+          "ON CONFLICT(slot_key) DO UPDATE SET envelope_json = excluded.envelope_json, " +
+          "revision = private_vaults.revision + 1, vault_updated_at = excluded.vault_updated_at, " +
+          "updated_at = excluded.updated_at WHERE ?6 OR private_vaults.revision = ?5 RETURNING revision"
+        ).bind(VAULT_SLOT_DEFAULT, checked.serialized, checked.updatedAt, nowIso, expected, body.force === true ? 1 : 0).first();
+        if (!saved) {
+          const current = await env.DB.prepare(
+            "SELECT revision, vault_updated_at FROM private_vaults WHERE slot_key = ?"
+          ).bind(VAULT_SLOT_DEFAULT).first();
+          return jsonResp({ error: "云端已有更新版本，请先同步核对后再推送", conflict: true,
+            revision: current?.revision ?? 0, vaultUpdatedAt: current?.vault_updated_at ?? null }, 409, origin);
         }
-        if (!force && expected !== undefined && expected !== null && Number(expected) !== 0) {
-          return jsonResp({ error: "版本冲突", conflict: true, revision: 0 }, 409, origin);
-        }
-        await env.DB.prepare(
-          "INSERT INTO private_vaults (slot_key, envelope_json, revision, vault_updated_at, updated_at) VALUES (?, ?, 1, ?, ?)"
-        ).bind(VAULT_SLOT_DEFAULT, checked.serialized, checked.updatedAt, nowIso).run();
-        return jsonResp({ ok: true, revision: 1, vaultUpdatedAt: checked.updatedAt, updatedAt: nowIso }, 200, origin);
+        return jsonResp({ ok: true, revision: saved.revision, vaultUpdatedAt: checked.updatedAt, updatedAt: nowIso }, 200, origin);
       }
 
       // 6. 管理员密码兑换 24h 签名会话 Token（不存储密码于前端）

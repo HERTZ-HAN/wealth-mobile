@@ -1250,8 +1250,11 @@ def build_semiconductor_payload(
         "signal_markers": signal_markers,
         "research_benchmarks": RESEARCH_BENCHMARKS,
     }
-    # The optional desktop-only view depends on a private module. Keep its unavailable state.
-    payload["lei_view"] = {"available": False, "reason": "SMH 量价指标暂不可用"}
+    try:
+        from .v2_smh_view import build_smh_lei_view
+        payload["lei_view"] = build_smh_lei_view(days, s_px, smh_ohlcv, payload["triggers"], metrics)
+    except (ImportError, ArithmeticError, KeyError, TypeError, ValueError):
+        payload["lei_view"] = {"available": False, "reason": "SMH 量价指标暂不可用"}
     for key in ("dd_252", "dev200", "scissors_pp", "vol20"):
         metrics[key] = _round2(metrics[key])
     return payload

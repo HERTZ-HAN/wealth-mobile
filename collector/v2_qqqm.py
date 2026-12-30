@@ -1,14 +1,14 @@
-"""QQQM & 人民币场内纳指 ETF 双通道极简建仓系统 V3.4 方案 A2（后端采集、单一真相源状态机与动态实证引擎）。
+"""QQQM & 人民币场内纳指 ETF 双通道存量建仓系统 V3.4（方案 A2：后端采集、单一真相源状态机与动态实证引擎）。
 
-V3.4 方案 A2 核心规则（双灯 + 200日年线纯时间纪律 + 极端恐慌双倍吃笔，Fail-Closed 故障即停）：
-1. 唯一真相源建仓节奏状态机：
+V3.4（方案 A2 · 39 年 NDX + 27 年 QQQ 全收益实证优选版）核心规则（Fail-Closed 故障即停）：
+1. 唯一真相源双态纯时间纪律 + 极端恐慌双倍吃笔门禁：
    - ⏸ 数据暂停（data_paused）：宏观双灯过期/缺失或核心行情/信用数据缺失时强制暂停建议（严禁静默当绿灯）。
    - 🟣 防守慢接（defense_36w）：宏观双灯亮红 OR 绝对信用冻结 OR 极端估值泡沫 OR 跌破 MA200 下方 2%
-     → 10 笔 · 精确 36 周按月慢买（首笔 10% + 后续 9 笔各 10%，每 20 交易日 1 笔）。
+     → 10 笔 · 精确 36 周（约 9 个月）按月慢买（首笔 10% + 后续 9 笔各 10%，每 20 交易日 1 笔）。
    - 🟢 绿灯顺风（normal_3w）：数据正常、双灯绿灯、无泡沫且站在 MA200 上方（偏离 > -2%）
-     → 4 笔 · 精确 3 周每周买完（每 5 交易日买 25%，压缩空仓等待成本）。
-   - 🔥 极端恐慌双倍吃笔门禁（panic_accel，Fail-Closed）：仅防守慢接期且同时满足新鲜 VIX ≥ 35 且 2 年回撤 ≤ −15% 时激活，
-     已入场账本距上笔成交满 10 个交易日冷却后可提前执行一笔双倍份额买入。
+     → 4 笔 · 精确 3 周每周买完（每 5 交易日买 25%，大幅压缩牛市等待成本）。
+   - 🔥 极端恐慌双倍吃笔（panic_accel，仅防守态且 VIX 新鲜有效时激活）：
+     → 防守态下同时满足 VIX ≥ 35 且 QQQM 距 2 年高点回撤 ≥ 15%，距上笔成交满 10 个交易日可提前双倍吃笔（2 / 剩余笔数，不超余款）。
 2. 前后端 100% 统一中途变档公式 `calc_remaining_tranches`；历史周表按周五收盘日计算 `macro_lights`。
 3. 人民币场内 ETF 严格同刻对齐（只用严格早于报价日的美股收盘与汇率算同刻溢价，绝不混入未发生的夜盘美股），
    原子绑定报价与时间戳，自动剔除交易所停牌标的，历史 T-2 中位数按真实沪深交易日历回溯。
@@ -22,6 +22,7 @@ import csv
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from http.client import HTTPException
+from itertools import groupby
 import json
 import math
 from pathlib import Path
@@ -35,6 +36,8 @@ from zoneinfo import ZoneInfo
 
 from guide_sessions import (GRACE, US_MARKET_HOLIDAYS, _is_us_trading_day, closing_tick, confirmed_close_from_meta,
                             expected_close, last_source_close, next_confirmation, us_regular_close_time, us_week_lock_day)
+from v2_lei_radar import _CHART_CLOSURES
+from v2_margin import ohlcv_fields
 import v32_macro
 try:
     import v32_premium
@@ -95,7 +98,7 @@ def count_us_trading_days_between(d1: date, d2: date) -> int:
 
 
 def resolve_weekly_lock_state(dates: list[str], last_i: int, ny_today: date) -> dict:
-    """判定 QQQM V3.3 每周五美股收盘锁定生效日与下次判定窗口（与账户 A 及内置 27 年回测完全同频）。"""
+    """判定 QQQM V3.4 每周五美股收盘锁定生效日与下次判定窗口（与账户 A 及内置 27 年回测完全同频）。"""
     latest_dt = date.fromisoformat(dates[last_i])
     this_week_lock = us_week_lock_day(ny_today)
     if latest_dt > ny_today:
@@ -215,6 +218,9 @@ def _resolve_research_market_dir(data_dir: Path) -> Path:
     return data_dir / "data/market"
 
 
+COLLECTOR = Path(__file__).resolve().parent
+
+
 def _resolve_vol_cache_csv(data_dir: Path, filename: str) -> Path | None:
     path = data_dir / "vol_stress_cache" / filename
     return path if path.is_file() else None
@@ -239,12 +245,32 @@ def _fetch_yahoo_json(url: str, timeout: int = 12) -> dict:
     raise ValueError(f"Yahoo fetch failed: {url}")
 
 
+# Extend the LEI chart calendar through 2022 for the five-year window only.
+_QQQM_CHART_CLOSURES = _CHART_CLOSURES | {
+    "2022-01-17", "2022-02-21", "2022-04-15", "2022-05-30", "2022-06-20",
+    "2022-07-04", "2022-09-05", "2022-11-24", "2022-12-26",
+}
+
+
+def _qqqm_chart_session(day):
+    return day.weekday() < 5 and day.isoformat() not in _QQQM_CHART_CLOSURES
+
+
+def _qqqm_ohlcv_bar(close, opening, high, low, volume):
+    """Validate the native quote independently of any close-only fallback."""
+    if type(close) not in (int, float) or not math.isfinite(close) or close <= 0:
+        return None
+    fields = ohlcv_fields(close, opening, high, low, volume)
+    if None in (fields["open"], fields["high"], fields["low"]):
+        return None
+    return {**fields, "close": round(close, 2)}
+
+
 def fetch_qqqm_and_vxn() -> dict:
-    """并发拉取 QQQM 日线/盘前盘后、^VXN、近3月 ^VIX/^VIX3M/CNY=X，以及人民币场内6只纳指ETF现价、近90日K线与官方净值历史。"""
+    """并发拉取 QQQM 日线/盘前盘后、^VXN、近3月 ^VIX/^VIX3M/CNY=X，以及人民币场内6只纳指ETF现价与官方净值。"""
     out: dict = {
-        "qqqm_daily": {}, "qqqm_meta": {}, "qqqm_ext": None, "vxn": None,
-        "vix_recent": {}, "vix3m_recent": {}, "fx_recent": {},
-        "cn_quotes": {}, "cn_navs": {}, "cn_recent_bars": {}, "cn_nav_hist": {},
+        "qqqm_daily": {}, "qqqm_ohlcv": {}, "qqqm_meta": {}, "qqqm_ext": None, "vxn": None,
+        "vix_recent": {}, "vix3m_recent": {}, "fx_recent": {}, "cn_quotes": {}, "cn_navs": {}, "cn_recent_bars": {}, "cn_nav_hist": {},
     }
 
     def _get_daily():
@@ -254,21 +280,38 @@ def fetch_qqqm_and_vxn() -> dict:
         q0 = ((res.get("indicators") or {}).get("quote") or [{}])[0]
         cl = q0.get("close") or []
         op = q0.get("open") or []
+        hi, lo, vol = q0.get("high"), q0.get("low"), q0.get("volume")
         source_close = last_source_close(meta)
         bars_dt = {}
         opens_dt = {}
+        ohlcv_dt = {}
+
+        def aligned(column):
+            return isinstance(column, (list, tuple)) and len(column) == len(ts)
+
+        # Never guess which session is missing from a shortened quote column.
+        native_daily = (meta.get("symbol", "QQQM") == "QQQM" and meta.get("dataGranularity", "1d") == "1d"
+                        and all(aligned(column) for column in (op, hi, lo, cl)))
+        if not aligned(vol):
+            vol = None
         for i, (t, c) in enumerate(zip(ts, cl)):
             day = datetime.fromtimestamp(t, NY).date()
             if i < len(op) and isinstance(op[i], (int, float)) and math.isfinite(op[i]) and op[i] > 0:
                 opens_dt[day] = float(op[i])
             if isinstance(c, (int, float)) and math.isfinite(c) and c > 0 and day <= source_close:
                 bars_dt[day] = float(c)
+                if native_daily and _qqqm_chart_session(day):
+                    bar = _qqqm_ohlcv_bar(c, op[i], hi[i], lo[i], vol[i] if vol is not None else None)
+                    if bar is not None:
+                        ohlcv_dt[day.isoformat()] = bar
+                    else:
+                        ohlcv_dt.pop(day.isoformat(), None)
         # Yahoo 日线 bar 收盘价滞后为 None 时，安全使用常规收盘时间戳的 regularMarketPrice 补齐
         confirmed = confirmed_close_from_meta(meta, bars_dt, opens=opens_dt, max_delay_seconds=5)
         if confirmed is not None and confirmed[0] <= source_close:
             bars_dt[confirmed[0]] = confirmed[1]
         bars = {d.isoformat(): v for d, v in bars_dt.items()}
-        return bars, meta
+        return bars, meta, ohlcv_dt
 
     def _get_intraday():
         res = _fetch_yahoo_json("https://{host}/v8/finance/chart/QQQM?range=1d&interval=5m&includePrePost=true")
@@ -430,7 +473,7 @@ def fetch_qqqm_and_vxn() -> dict:
         return recent
 
     def _get_cn_nav_hist() -> dict[str, dict[str, float]]:
-        cache_dir = Path(__file__).resolve().parent / ".cache" / "etf"
+        cache_dir = COLLECTOR / ".cache" / "etf"
         cache_dir.mkdir(parents=True, exist_ok=True)
         hists: dict[str, dict[str, float]] = {}
         today_iso = datetime.now(BJ).date().isoformat()
@@ -489,7 +532,7 @@ def fetch_qqqm_and_vxn() -> dict:
             try:
                 val = fut.result()
                 if key == "daily":
-                    out["qqqm_daily"], out["qqqm_meta"] = val
+                    out["qqqm_daily"], out["qqqm_meta"], out["qqqm_ohlcv"] = val
                 elif key == "ext":
                     out["qqqm_ext"] = val
                 elif key == "vxn":
@@ -519,8 +562,8 @@ def _load_local_archive_series(data_dir: Path) -> tuple[dict[str, float], dict[s
     dff_map: dict[str, float] = {}
     research_market_dir = _resolve_research_market_dir(data_dir)
 
-    seed_dir = Path(__file__).resolve().parent / "seed"
-    for candidate in (Path(__file__).resolve().parent / "ndx_full.json", data_dir / "ndx_full.json", research_market_dir / "ndx_full.json"):
+    seed_dir = COLLECTOR / "seed"
+    for candidate in (COLLECTOR / "ndx_full.json", data_dir / "ndx_full.json", research_market_dir / "ndx_full.json"):
         if candidate.is_file():
             try:
                 res = json.loads(candidate.read_text(encoding="utf-8"))["chart"]["result"][0]
@@ -577,7 +620,7 @@ def _load_structural_archive_series(data_dir: Path) -> tuple[dict[str, float], d
     nfci_map: dict[str, float] = {}
     research_market_dir = _resolve_research_market_dir(data_dir)
 
-    seed_dir = Path(__file__).resolve().parent / "seed"
+    seed_dir = COLLECTOR / "seed"
     for cand in (research_market_dir / "GSPC.json", seed_dir / "GSPC.json", data_dir / "GSPC.json"):
         if cand.is_file():
             try:
@@ -668,7 +711,7 @@ def classify_structural_dna(
 def calc_remaining_tranches(done_n: int, rem_cash: float, total_budget: float, target_tranches: int) -> int:
     """前后端 100% 统一的中途变档剩余笔数公式（杜绝回测与页面出现两套执行口径）。
 
-    - 未成交（done_n == 0）：严格按目标档位总笔数（顺风 4 笔 / 防守 10 笔）；
+    - 未成交（done_n == 0）：严格按目标档位总笔数（顺风 4 笔 / 防守 7 笔）；
     - 已成交 >= 1 笔：剩余笔数 = max(1, target_tranches - done_n, ceil(rem_cash / (total_budget * 0.255)))，
       既保证按当前档位总笔数对齐，又保证从防守切回顺风时单笔永不超过约 25% 上限且每买 1 笔严格递减收敛。
     """
@@ -808,6 +851,54 @@ def classify_regime(
         "rest_pct": 25,
         "step_days": 5,
         "summary": dip_note,
+    }
+
+
+def calc_objective_thermo_point(
+    fwd_pe: float | None,
+    pe_prem: float | None,
+    ret_1y_pct: float | None,
+    vol20_pct: float | None,
+) -> dict:
+    """严格零未来泄漏、固定物理标尺的二维客观位置与波动引擎（M35 × Vol20%）。
+
+    设计说明（探索性实证 + 独立红队复核后的诚实定位）：
+    - 用固定物理标尺描述估值与过去一年价格节奏（非严格样本外最优预测器，仅作市场状态与历史情景对照）：
+        1) 纳指前瞻 12M P/E（T-1 已确认且限龄有效）：38x -> 0分，12x -> 100分
+        2) 纳指/标普前瞻 P/E 相对溢价（同窗匹配且限龄有效）：1.65x -> 0分，0.90x -> 100分
+        3) 过去 1 年（252 交易日）指数涨跌幅均值回归：+55% -> 0分，-35% -> 100分
+      若任一原料缺失、陈旧断档或非有限数（NaN/Inf），诚实返回 None，绝不编造或截断伪造。
+    - Y 轴（短期路径波动）：纯物理 20 日年化实现波动率 Vol20%（10%->0, 30%->50 警戒线, 50%+->100）。
+    """
+    def _finite(v) -> float | None:
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        fv = float(v)
+        return fv if math.isfinite(fv) else None
+
+    def _clamp(v: float, lo: float = 0.0, hi: float = 100.0) -> float:
+        return max(lo, min(hi, v))
+
+    fpe_v = _finite(fwd_pe)
+    prem_v = _finite(pe_prem)
+    ret_v = _finite(ret_1y_pct)
+    vol_v = _finite(vol20_pct)
+
+    sub_pe = round(_clamp((38.0 - fpe_v) / 26.0 * 100.0), 1) if (fpe_v is not None and fpe_v > 0) else None
+    sub_prem = round(_clamp((1.65 - prem_v) / 0.75 * 100.0), 1) if (prem_v is not None and prem_v > 0) else None
+    sub_ret1y = round(_clamp((55.0 - ret_v) / 90.0 * 100.0), 1) if ret_v is not None else None
+    m35 = (
+        round((sub_pe + sub_prem + sub_ret1y) / 3.0, 1)
+        if (sub_pe is not None and sub_prem is not None and sub_ret1y is not None)
+        else None
+    )
+    vol_sc = round(_clamp((vol_v - 10.0) / 40.0 * 100.0), 1) if (vol_v is not None and vol_v >= 0) else None
+    return {
+        "m35_score": m35,
+        "sub_pe": sub_pe,
+        "sub_prem": sub_prem,
+        "sub_ret1y": sub_ret1y,
+        "vol20_scaled": vol_sc,
     }
 
 
@@ -1220,7 +1311,7 @@ def _collect_cn_etf_board(
                 bar_map[d_r] = float(c_r)
 
         nav_hist: dict[str, float] = {}
-        etf_cache_dir = Path(__file__).resolve().parent / ".cache" / "etf"
+        etf_cache_dir = data_dir / "etf"
         for ddir in (etf_data_dir, etf_live_dir, etf_cache_dir):
             np_file = ddir / f"{code}.js"
             if np_file.is_file():
@@ -1248,7 +1339,7 @@ def _collect_cn_etf_board(
                 continue
             p_v = cand.get("price")
             qa = cand.get("quote_at")
-            if not (isinstance(p_v, (int, float)) and math.isfinite(p_v) and p_v > 0 and isinstance(qa, str)):
+            if not (type(p_v) in (int, float) and math.isfinite(p_v) and p_v > 0 and isinstance(qa, str)):
                 continue
             try:
                 dt_qa = datetime.fromisoformat(qa)
@@ -1256,10 +1347,11 @@ def _collect_cn_etf_board(
                     continue
             except ValueError:
                 continue
-            if dt_qa > now_dt + timedelta(minutes=5):
+            if dt_qa > now_dt:
                 continue
             qd = dt_qa.astimezone(BJ).date().isoformat()
-            if not _is_cn_trading_session(qd):
+            if (not _is_cn_trading_session(qd) or cand.get("quote_error")
+                    or any(cand.get(key) and cand[key] != qd for key in ("quote_date", "quote_day"))):
                 continue
             age_d = (today_bj - date.fromisoformat(qd)).days
             if age_d < 0 or age_d > 7:
@@ -1278,7 +1370,10 @@ def _collect_cn_etf_board(
                 "suspended": bool(cand["suspended"]) if has_explicit_susp else None,
             })
 
-        valid_q_cands.sort(key=lambda x: (x["quote_day"], x["prio"], x["quote_dt"]), reverse=True)
+        # Prefer the actual closing print over a higher-priority intraday tick.
+        close_due = expected_day < today_bj or local_bj.hour >= 15
+        valid_q_cands.sort(key=lambda x: (x["quote_day"], close_due and x["quote_dt"].astimezone(BJ).hour >= 15,
+                                         x["prio"], x["quote_dt"]), reverse=True)
         chosen_q = valid_q_cands[0] if valid_q_cands else None
 
         # 停牌状态防丢失铁律：已确认停牌的证券，绝不允许被缺乏停牌字段的备选源洗白，必须取得更新且明确非停牌的主源证据才能复牌！
@@ -1311,7 +1406,9 @@ def _collect_cn_etf_board(
             suspended = True if (prev_susp or (turnover_wan is not None and float(turnover_wan) <= 0.0)) else False
 
         quote_age_days = (today_bj - date.fromisoformat(quote_day)).days if quote_day else 999
-        quote_stale = chosen_q is None or quote_day != expected_day.isoformat() or not 0 <= quote_age_days <= 7
+        # Intraday ticks cannot substitute for the expected closing print.
+        quote_stale = (chosen_q is None or (not close_due and chosen_q["src"] == "prev") or quote_day != expected_day.isoformat() or not 0 <= quote_age_days <= 7
+                       or (close_due and chosen_q["quote_dt"].astimezone(BJ).hour < 15))
 
         # 收集官方单位净值候选，严格分离「同刻已知净值 (nd < quote_day)」与「盘后已出同日净值 (nd == quote_day)」！
         raw_nav_cands: list[tuple[str, float]] = []
@@ -1322,8 +1419,8 @@ def _collect_cn_etf_board(
         if isinstance(q_prev, dict) and q_prev.get("nav_date") and q_prev.get("nav"):
             raw_nav_cands.append((str(q_prev["nav_date"])[:10], float(q_prev["nav"])))
         if nav_hist:
-            ld = max(nav_hist.keys())
-            raw_nav_cands.append((ld, nav_hist[ld]))
+            # A new same-day NAV must not displace the last known earlier NAV.
+            raw_nav_cands.extend(nav_hist.items())
 
         clean_nav_cands = [
             (nd, nv) for nd, nv in raw_nav_cands
@@ -1415,6 +1512,7 @@ def _collect_cn_etf_board(
             "turnover_wan": turnover_wan,
             "quote_at": quote_at,
             "quote_day": quote_day,
+            "quote_date": quote_day,
             "nav": round(float(nav_val), 4) if nav_val is not None else None,
             "nav_date": nav_date,
             "est_nav": est_nav,
@@ -1462,6 +1560,7 @@ def _collect_cn_etf_board(
         "usdcny_date": latest_fx_date,
         "us_ref_date": latest_ndx_date,
         "quote_day": low_valid[0]["quote_day"] if low_valid else None,
+        "quote_date": low_valid[0]["quote_day"] if low_valid else None,
         "overnight_us_date": any_overnight["overnight_us_date"] if any_overnight else None,
         "overnight_us_chg_pct": any_overnight["overnight_us_chg_pct"] if any_overnight else None,
         "default_rf_pct": 1.50,
@@ -1472,6 +1571,35 @@ def _collect_cn_etf_board(
     }
 
 
+def _compact_qqqm_ohlcv(qqqm_ohlcv, cutoff_iso):
+    """Pack native bars only. Check full weeks before trimming the daily window."""
+    if not isinstance(qqqm_ohlcv, dict) or not qqqm_ohlcv:
+        return [], []
+    cutoff = date.fromisoformat(cutoff_iso)
+    by_day = {}
+    for ds in sorted(d for d in qqqm_ohlcv if _is_valid_iso_date(d) and d <= cutoff_iso):
+        day = date.fromisoformat(ds)
+        raw = qqqm_ohlcv[ds]
+        if day.isoformat() != ds or not _qqqm_chart_session(day) or not isinstance(raw, dict):
+            continue
+        bar = _qqqm_ohlcv_bar(raw.get("close"), raw.get("open"), raw.get("high"), raw.get("low"), raw.get("volume"))
+        if bar is not None:
+            by_day[day] = [ds, bar["open"], bar["high"], bar["low"], bar["close"], bar["volume"]]
+
+    weekly = []
+    for _, group in groupby(by_day, key=lambda d: d.isocalendar()[:2]):
+        days = list(group)
+        monday = days[0] - timedelta(days=days[0].weekday())
+        sessions = (monday + timedelta(days=i) for i in range(5))
+        if days != [d for d in sessions if d <= cutoff and _qqqm_chart_session(d)]:
+            continue
+        week = [by_day[d] for d in days]
+        volumes = [row[5] for row in week if row[5] is not None]
+        weekly.append([week[-1][0], week[0][1], max(row[2] for row in week), min(row[3] for row in week),
+                       week[-1][4], sum(volumes) if volumes else None])
+    return list(by_day.values())[-504:], weekly
+
+
 def collect_qqqm_system(
     previous: dict | None,
     snapshot: dict,
@@ -1479,8 +1607,8 @@ def collect_qqqm_system(
     now: datetime,
     cache_dir: Path | None = None,
 ) -> dict:
-    """采集并计算 QQQM V3.1 极简稳健建仓系统全部实时指标、历史周表与动态实证对照。"""
-    data_dir = cache_dir.parent if cache_dir else Path(__file__).resolve().parent / ".cache"
+    """采集并计算 QQQM V3.4 极简稳健建仓系统全部实时指标、历史周表与动态实证对照。"""
+    data_dir = cache_dir.parent if cache_dir else COLLECTOR / ".cache"
     ndx_map, vix_map, baa_map, dff_map = _load_local_archive_series(data_dir)
     spx_map, nfci_map = _load_structural_archive_series(data_dir)
 
@@ -1610,6 +1738,39 @@ def collect_qqqm_system(
             res[i] = last
         return ([None] * lag + res[:-lag]) if lag > 0 else res
 
+    # 带严格新鲜度限龄与来源日期追踪的前向填充（根治 2005 年 574 天估值断档与跨期错配）
+    def ffill_dated_bounded(
+        src: dict[str, float], lag: int = 1, max_age_days: int = 14
+    ) -> tuple[list[float | None], list[str | None], list[int | None]]:
+        raw_vals: list[float | None] = [None] * N
+        raw_obs: list[str | None] = [None] * N
+        sds = sorted(k for k in src.keys() if _is_valid_iso_date(k))
+        si = 0
+        last_v = None
+        last_d = None
+        for i, d in enumerate(dates):
+            while si < len(sds) and sds[si] <= d:
+                last_v = src[sds[si]]
+                last_d = sds[si]
+                si += 1
+            raw_vals[i] = last_v
+            raw_obs[i] = last_d
+        if lag > 0:
+            raw_vals = [None] * lag + raw_vals[:-lag]
+            raw_obs = [None] * lag + raw_obs[:-lag]
+        vals: list[float | None] = [None] * N
+        obs: list[str | None] = [None] * N
+        ages: list[int | None] = [None] * N
+        for i, d in enumerate(dates):
+            if raw_vals[i] is None or raw_obs[i] is None:
+                continue
+            age = (date.fromisoformat(d) - date.fromisoformat(raw_obs[i])).days
+            ages[i] = age
+            if 0 <= age <= max_age_days:
+                vals[i] = raw_vals[i]
+                obs[i] = raw_obs[i]
+        return vals, obs, ages
+
     px = [ndx_map[d] for d in dates]
     vix_s = ffill(vix_map)
     vix3m_map: dict[str, float] = {}
@@ -1634,8 +1795,8 @@ def collect_qqqm_system(
     vix3m_s = ffill(vix3m_map)
     baa_s = ffill(baa_map, 2)
     dff_s = ffill(dff_map, 1)
-    fpe_s = ffill(fpe_map, 1)
-    fpe_spx_s = ffill(fpe_spx_map, 1)
+    fpe_s, fpe_obs_s, fpe_age_s = ffill_dated_bounded(fpe_map, lag=1, max_age_days=14)
+    fpe_spx_s, fpe_spx_obs_s, fpe_spx_age_s = ffill_dated_bounded(fpe_spx_map, lag=1, max_age_days=14)
     nfci_s = ffill(nfci_map, 5)
     spx_s = ffill(spx_map, 0)
 
@@ -1779,7 +1940,12 @@ def collect_qqqm_system(
         baa_v = round(float(baa_s[idx_i]), 2) if baa_s[idx_i] is not None else None
         fq_v = round(float(fpe_s[idx_i]), 2) if fpe_s[idx_i] is not None else None
         fs_v = round(float(fpe_spx_s[idx_i]), 2) if fpe_spx_s[idx_i] is not None else None
-        prem_v = round(fq_v / fs_v, 3) if (fq_v and fs_v and fs_v > 0) else None
+        # 严格两市场估值观测日期匹配（差距 <= 7 天且均在 14 天新鲜期内），杜绝断档跨期错配
+        prem_v = None
+        if fq_v and fs_v and fs_v > 0 and fpe_obs_s[idx_i] and fpe_spx_obs_s[idx_i]:
+            obs_gap = abs((date.fromisoformat(fpe_obs_s[idx_i]) - date.fromisoformat(fpe_spx_obs_s[idx_i])).days)
+            if obs_gap <= 7:
+                prem_v = round(fq_v / fs_v, 3)
         rel3_v = None
         if idx_i >= 756 and spx_s[idx_i] and spx_s[idx_i - 756] and px[idx_i - 756] > 0:
             rel3_v = round(((px[idx_i] / px[idx_i - 756]) / (spx_s[idx_i] / spx_s[idx_i - 756]) - 1.0) * 100.0, 1)
@@ -1989,9 +2155,19 @@ def collect_qqqm_system(
             m200_qm = round((ma200[i] or px[i]) * ndx_to_qqqm, 2)
             dd_i = round((dd2y[i] or 0.0) * 100.0, 1)
         v20_i = round((vol20[i] or 0.0) * 100.0, 1)
+        ret_1y_i = round((px[i] / px[i - 252] - 1.0) * 100.0, 1) if (i >= 252 and px[i - 252] > 0) else None
+        thermo_i = calc_objective_thermo_point(dna_i["fwd_pe"], dna_i["pe_prem"], ret_1y_i, v20_i)
+        research_px_i = round(float(px[i]), 2)
 
-        # 紧凑行结构（保持列位兼容，索引 7 保留 0.0 占位不再输出伪概率，索引 10 为统一状态码 G/R）
+        # 紧凑行结构（保持 0..10 与 0..17 既有列位 100% 兼容；尾部追加纯物理客观坐标原料与未经未来 QQQM 缩放的原生 NDX 研究价格）
         row_compact = [d_iso, p_qm, m20_qm, m60_qm, m200_qm, odds_i, risk_i, 0.0, v20_i, dd_i, sc]
+        row_daily_ext = row_compact + [
+            dna_i["fwd_pe"],
+            dna_i["pe_prem"],
+            ret_1y_i,
+            thermo_i["m35_score"],
+            research_px_i,
+        ]
         row_weekly_dna = row_compact + [
             dna_i["nfci"],
             dna_i["baa"],
@@ -2000,9 +2176,12 @@ def collect_qqqm_system(
             dna_i["rel_3y_pct"],
             dna_i["ma200_slope_pct"],
             dna_i["code"],
+            ret_1y_i,
+            thermo_i["m35_score"],
+            research_px_i,
         ]
         if i >= daily_start:
-            history_daily.append(row_compact)
+            history_daily.append(row_daily_ext)
         week_buckets_full[iso_cal] = row_weekly_dna
         if i >= start_15y:
             week_buckets_15y[iso_cal] = row_weekly_dna
@@ -2053,6 +2232,15 @@ def collect_qqqm_system(
     rf_pct = round(float(dff_s[last_i] or 3.88), 2)
     baa_lag_date = dates[max(0, last_i - 2)]
     cn_etfs_board = _collect_cn_etf_board(data_dir, ndx_map, live_bundle, snapshot, previous, now=now)
+    ret_1y_last = round((px[last_i] / px[last_i - 252] - 1.0) * 100.0, 1) if (last_i >= 252 and px[last_i - 252] > 0) else None
+    vol20_last_pct = round(fi_last["vol20"] * 100.0, 1)
+    thermo_last = calc_objective_thermo_point(dna_last["fwd_pe"], dna_last["pe_prem"], ret_1y_last, vol20_last_pct)
+    thermo_valid_from = next((r[0] for r in history_weekly_full if len(r) > 19 and r[19] is not None), None)
+    pe_gap_weeks_excluded = sum(
+        1 for r in history_weekly_full
+        if thermo_valid_from and r[0] >= thermo_valid_from and (len(r) <= 19 or r[19] is None)
+    )
+    last_completed_week_date = dates[last_i] if lock_meta["is_week_locked_now"] else lock_date
     data_health_ok = regime_close["code"] != "P" and not (macro_stale or price_stale or dna_last["data_missing"])
     vix_live_num = round(float(vix_latest_val or vix_s[last_i] or 0.0), 2)
     vix_live_date = vix_latest_date or (dates[last_i] if vix_s[last_i] is not None else None)
@@ -2064,6 +2252,10 @@ def collect_qqqm_system(
         dd2y_pct=qqqm_dd2y_exact,
         data_ok=data_health_ok,
     )
+
+    ohlcv_daily, ohlcv_weekly = _compact_qqqm_ohlcv(live_bundle.get("qqqm_ohlcv"), qqqm_date)
+    week_ends = {row[0] for row in history_weekly}
+    ohlcv_weekly = [row for row in ohlcv_weekly if row[0] in week_ends]
 
     return {
         "version": "3.4",
@@ -2146,12 +2338,39 @@ def collect_qqqm_system(
             "odds_score": odds_close,
             "risk_score": risk_close,
             "regime": regime_close,
+            "objective_thermo": {
+                "model": "m35_orthogonal_physical_v1",
+                "m35_score": thermo_last["m35_score"],
+                "vol20_pct": vol20_last_pct,
+                "vol20_scaled": thermo_last["vol20_scaled"],
+                "sub_pe": thermo_last["sub_pe"],
+                "sub_prem": thermo_last["sub_prem"],
+                "sub_ret1y": thermo_last["sub_ret1y"],
+                "fwd_pe": dna_last["fwd_pe"],
+                "spx_fwd_pe": dna_last["spx_fwd_pe"],
+                "pe_prem": dna_last["pe_prem"],
+                "ret_1y_pct": ret_1y_last,
+                "dev200_pct": qqqm_dev200_exact,
+                "dd2y_pct": qqqm_dd2y_exact,
+                "pe_pit_lag_days": 1,
+                "pe_max_age_days": 14,
+                "pe_obs_date": fpe_obs_s[last_i],
+                "spx_pe_obs_date": fpe_spx_obs_s[last_i],
+                "pe_age_days": fpe_age_s[last_i],
+                "pe_gap_weeks_excluded": pe_gap_weeks_excluded,
+                "last_completed_week_date": last_completed_week_date,
+                "valid_from": thermo_valid_from,
+                "legacy_fear_odds": odds_close,
+                "legacy_risk_score": risk_close,
+            },
         },
         "weekly_lock": weekly_lock_info,
         "live_preview": live_preview,
         "history_daily": history_daily,
         "history_weekly": history_weekly,
         "history_weekly_full": history_weekly_full,
+        "ohlcv_daily": ohlcv_daily,
+        "ohlcv_weekly": ohlcv_weekly,
         "signal_markers": regime_events_15y,
         "signal_markers_full": regime_events_full,
         "benchmarks": dynamic_benchmarks,

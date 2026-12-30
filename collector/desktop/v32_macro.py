@@ -146,8 +146,10 @@ def fetch_fred(symbol):
     api_error = None
     if api_key:
         try:
-            return _fetch_fred_via_api(symbol, api_key)
-        except (OSError, HTTPException, ValueError, KeyError, TypeError, UnicodeDecodeError) as error:
+            body = _fetch_fred_via_api(symbol, api_key)
+            parse_fred(body, symbol)
+            return body
+        except (OSError, HTTPException, ValueError, KeyError, TypeError, csv.Error) as error:
             api_error = _redact_secret(str(error), api_key)
             print(f"[FRED] 官方 API 获取 {symbol} 失败，尝试回退公开 CSV: {api_error}", file=sys.stderr)
 
@@ -167,7 +169,7 @@ def fetch_fred(symbol):
             return data
         except HTTPError as error:
             last_error = error
-            # 403/404 属于明确拦截或迁址，快速失败避免拖慢云端构建
+            # Do not retry permanent HTTP errors.
             if error.code in (401, 403, 404):
                 break
             time.sleep(0.8 * (attempt + 1))
@@ -202,7 +204,7 @@ def collect_fred(cache_dir: Path, as_of: date):
             temporary.write_bytes(data)
             temporary.replace(path)
             return FredFeed(series, True, None)
-        except (OSError, ValueError, csv.Error) as error:
+        except (OSError, HTTPException, ValueError, csv.Error) as error:
             err_msg = _redact_secret(str(error), (os.environ.get("FRED_API_KEY") or "").strip())
             fallback_note = (
                 f"回退上次有效观测 {cached.days[-1].isoformat()}={cached.values[-1]}"
@@ -223,7 +225,7 @@ def series_light(week, spec, feed, as_of):
               "threshold": float(spec.threshold), "state": "stale", "reason": "missing"}
     series = feed.series
     if series is not None:
-        index = bisect_right(series.days, cutoff) - 1
+        index = bisect_right(series.days, min(cutoff, as_of) if as_of else cutoff) - 1
         if index >= 0:
             day, value = series.days[index], series.values[index]
             result.update(date=day.isoformat(), value=float(value))

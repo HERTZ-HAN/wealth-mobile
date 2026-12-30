@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -18,7 +19,7 @@ CACHE_DIR = COLLECTOR_DIR / ".cache"
 SEED_FRED_DIR = COLLECTOR_DIR / "seed" / "fred"
 
 # Legacy mobile modules import their siblings directly. All desktop imports
-# are package-relative so the two different strategy revisions never alias.
+# are package-relative so the two entry points never alias.
 sys.path.insert(0, str(COLLECTOR_DIR))
 sys.path.insert(0, str(APP_ROOT))
 
@@ -77,10 +78,31 @@ def compute_ev_snapshot(margin: dict) -> dict:
     return stats
 
 
+def normalize_quote_dates(snapshot: dict) -> None:
+    """Upgrade recovered public packs using only their original dated quotes."""
+    board = (snapshot.get("qqqm_system") or {}).get("cn_etfs") or {}
+    items = board.get("items") or []
+    funds = (snapshot.get("etfs") or {}).get("funds") or {}
+    for row in [*items, *funds.values()]:
+        if row.get("quote_date") or not row.get("quote_at") or not row.get("price"):
+            continue
+        try:
+            at = datetime.fromisoformat(row["quote_at"])
+            if at.tzinfo is None or at > datetime.fromisoformat(snapshot["checked"]):
+                continue
+            day = at.astimezone(timezone(timedelta(hours=8))).date().isoformat()
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not row.get("quote_day") or row["quote_day"] == day:
+            row["quote_date"] = day
+    if board.get("quote_day") and any(row.get("quote_date") == board["quote_day"] for row in items):
+        board["quote_date"] = board["quote_day"]
+
+
 def build_split_snapshots(snapshot_path: Path, output_dir: Path | None = None) -> tuple[Path, Path]:
     """从脱敏全量快照派生冷热分包，显著降低首屏冷启动载荷：
     - snapshot-core.js：剔除 3.6MB 级日频回测序列（replay/full_replay/extended_replay.series），
-      保留首页、执行、行情与赔率所需的全部核心指标与 71 轮摘要；
+      保留首页、执行、行情与赔率所需的全部核心指标与历轮摘要；
     - snapshot-replay.js：仅包含 40 年日频回测净值序列，由「研究 → 历史回测」按需懒加载。
     """
     full_data = read_object(snapshot_path, GUIDE_PREFIX)
@@ -97,6 +119,7 @@ def build_split_snapshots(snapshot_path: Path, output_dir: Path | None = None) -
 
     # 构造核心首屏包（浅复制 + 剥离超重回测序列与超出 1 年日线的冗余日频点）
     core_data = json.loads(json.dumps(full_data))
+    normalize_quote_dates(core_data)
     core_readings = core_data.get("readings") or {}
     for sym in ("QQQ", "^GSPC"):
         mkt = core_readings.get(sym)
@@ -112,6 +135,25 @@ def build_split_snapshots(snapshot_path: Path, output_dir: Path | None = None) -
             if ext_replay.get("series"):
                 summary.update(series_deferred=True, ev_snapshot=compute_ev_snapshot(qqq_margin))
             core_margin["extended_replay"] = summary
+    # All calculations and audits use the full history. Keep only the chart
+    # window consumed on mobile, and preserve its own contiguous warm-up.
+    radar = core_data.get("lei_radar") or {}
+    for series in (radar.get("chart") or {}).values():
+        bars = series.get("bars") or []
+        if len(bars) > 252:
+            warmup = (series.get("warmup_closes") or []) + [bar[4] for bar in bars[:-252]]
+            series.update(bars=bars[-252:], warmup_closes=warmup[-200:])
+    system = core_data.get("qqqm_system") or {}
+    if system.get("history_weekly_full"):
+        system.pop("history_weekly", None)
+    for node in (system, core_data.get("semiconductor") or {}):
+        node.pop("ohlcv_daily", None)
+        node.pop("ohlcv_weekly", None)
+    gate = (core_readings.get("QQQ") or {}).get("execution_gate")
+    if isinstance(gate, dict):
+        fields = ("version", "role", "status", "reason", "signal_date", "checked_at",
+                  "valid_until", "session", "us_phase", "qqq_close", "gap_warning", "implied_state")
+        core_readings["QQQ"]["execution_gate"] = {k: gate[k] for k in fields if k in gate}
     core_data["split_mode"] = "core"
 
     directory = output_dir or PUBLIC_DATA_DIR
@@ -241,7 +283,7 @@ def write_manifest(data_dir: Path | None = None) -> dict:
     return manifest
 
 
-def refresh_mobile(force: bool, split_only: bool = False) -> None:
+def refresh_mobile(force: bool, split_only: bool = False) -> dict | None:
     # Derive and validate every split before changing any live mobile file.
     full = PUBLIC_DATA_DIR / MOBILE_PARTS["full"]
     with TemporaryDirectory(dir=CACHE_DIR) as temp:
@@ -284,14 +326,19 @@ def refresh_mobile(force: bool, split_only: bool = False) -> None:
         core.replace(PUBLIC_DATA_DIR / core.name)
         replay.replace(PUBLIC_DATA_DIR / replay.name)
     print("[mobile] Core and deferred replay built.")
+    return None if split_only else data
 
 
-def refresh_target(target: str, force: bool = False, split_only: bool = False) -> None:
+def refresh_target(target: str, force: bool = False, split_only: bool = False, shared=None) -> dict | None:
     if target == "mobile":
-        refresh_mobile(force, split_only)
+        return refresh_mobile(force, split_only)
     elif target == "desktop":
         from collector.desktop import refresh_desktop_public as desktop
-        if not desktop.refresh_locked(force=force):
+        # In an all-target run, both clients must see the same dated inputs.
+        # Only reuse the sanitized full snapshot produced in this very run.
+        if shared is not None:
+            desktop.publish_snapshot(shared)
+        elif not desktop.refresh_locked(force=force):
             print("[desktop] Degraded inputs. Check data_health and macro state.", file=sys.stderr)
     elif target == "lei":
         from collector.lei import refresh_lei_public as lei
@@ -311,9 +358,13 @@ def main() -> int:
     failed = set()
     if target != "manifest":
         configure_paths()
+        shared = None
         for name in (SNAPSHOTS if target == "all" else [target]):
             try:
-                refresh_target(name, force=args.force, split_only=args.split_only)
+                result = refresh_target(name, force=args.force, split_only=args.split_only,
+                                        shared=shared if name == "desktop" else None)
+                if name == "mobile":
+                    shared = result
             except Exception as exc:
                 failed.add(name)
                 print(f"[{name}] Collection failed ({type(exc).__name__}). Retaining previous output if present.",

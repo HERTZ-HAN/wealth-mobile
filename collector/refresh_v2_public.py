@@ -23,12 +23,12 @@ from zoneinfo import ZoneInfo
 
 from guide_sessions import (
     GRACE, closing_tick, confirmed_close_from_meta, expected_close, next_confirmation, us_regular_close_time,
-    us_week_lock_day,
+    require_recent_sessions, us_week_lock_day,
 )
 from v2_etfs import SECIDS, collect_etfs
 from v2_financing import DOWNSIDE_SHARE_LIMIT, downside_reading, v32_entry, weekly_plan
 import v2_lei_radar as lei
-from v2_margin import calendar_start, continuous_replay, margin_reading, rolling_excess, simulate_horizon, v32_replay, volatility20
+from v2_margin import calendar_start, continuous_replay, margin_reading, ohlcv_fields, rolling_excess, simulate_horizon, v32_replay, volatility20
 from v2_semi import collect_semiconductor
 from v2_qqqm import collect_qqqm_system
 from v2_valuation import fetch_forward_valuation, fetch_valuation, rolling_valuation_ranks
@@ -102,19 +102,24 @@ def v2(prices, threshold, historical_high):
     ma200 = statistics.mean(prices[-200:])
     ma20 = statistics.mean(prices[-20:])
     volatility = volatility20(prices)
-    drawdown = price / max(historical_high, max(prices)) - 1
+    peak = max(historical_high, max(prices))
+    drawdown = price / peak - 1
     ma20_up = ma20 > statistics.mean(prices[-21:-1])
     above_ma20 = price >= ma20
-    drawdown_ok = drawdown <= -0.10
+    drawdown_ok = lei.repair_drawdown_ok(price, peak)
     repair = drawdown_ok and above_ma20 and ma20_up
     lower, upper = ma200 * 0.98, ma200 * 1.02
     vol_ok = volatility < threshold
     trend_keep, trend_start = price >= lower or repair, price >= upper or repair
     keep, start = vol_ok and trend_keep, vol_ok and trend_start
+    # Keep the raw measurement if rounding would reverse the displayed gate.
+    shown_vol = round(volatility * 100, 2)
+    if vol_ok and shown_vol >= threshold * 100:
+        shown_vol = volatility * 100
     return {
         "state": "可开" if start else "持有不新开" if keep else "关",
         "keep": keep, "start": start, "price": round(price, 2), "ma200": round(ma200, 2),
-        "volatility": round(volatility * 100, 2), "threshold": round(threshold * 100),
+        "volatility": shown_vol, "threshold": round(threshold * 100),
         "ma20": round(ma20, 2), "ma20_up": ma20_up, "above_ma20": above_ma20, "drawdown": round(drawdown * 100, 2),
         "repair": repair, "drawdown_ok": drawdown_ok, "vol_ok": vol_ok, "trend_keep": trend_keep, "trend_start": trend_start,
         "lower": round(lower, 2), "upper": round(upper, 2),
@@ -193,20 +198,32 @@ def market_history(days, prices, peak):
     return history
 
 
-def index_proxy_archive():
+def _index_proxy_chart():
     archive = ARCHIVED_INDEX
     try:
         result = json.loads(archive.read_text())["chart"]["result"][0]
-        quotes = result["indicators"]["quote"][0]
         if result["meta"]["symbol"] == "^NDX" and result["meta"]["dataGranularity"] == "1d":
-            return {
-                datetime.fromtimestamp(t, NY).date(): (c, o, low)
-                for t, c, o, low in zip(result["timestamp"], quotes["close"], quotes["open"], quotes["low"], strict=True)
-                if type(c) in (int, float) and math.isfinite(c) and c > 0
-            }
+            return result
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         pass
     return {}
+
+
+def index_proxy_archive():
+    result = _index_proxy_chart()
+    try:
+        quotes = result["indicators"]["quote"][0]
+        return {
+            datetime.fromtimestamp(t, NY).date(): (c, o, low)
+            for t, c, o, low in zip(result["timestamp"], quotes["close"], quotes["open"], quotes["low"], strict=True)
+            if type(c) in (int, float) and math.isfinite(c) and c > 0
+        }
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return {}
+
+
+def index_proxy_ohlcv_extras():
+    return daily_ohlcv_extras(_index_proxy_chart())
 
 
 def v32_weekly_plan(signal, feeds, premiums, now):
@@ -246,16 +263,20 @@ def historical_opening_plans(signals, feeds):
 
 
 def long_qqq_replays(chart, qqq_days, bars, opens, lows, today, *, include_cost_scenarios=False, feeds=None,
-                     signal_capture=None):
+                     signal_capture=None, highs=None, volumes=None):
     if not qqq_days or qqq_days[0] != QQQ_INCEPTION or len(qqq_days) < WARMUP_SESSIONS:
         return {}
     qqq_factors = dividend_factors(chart, qqq_days, bars)
+    if highs is None or volumes is None:
+        chart_highs, chart_volumes = daily_ohlcv_extras(chart)
+        highs = chart_highs if highs is None else highs
+        volumes = chart_volumes if volumes is None else volumes
     first = WARMUP_SESSIONS - 1
     index = index_proxy_archive()
     early_days = sorted(day for day in index if day < QQQ_INCEPTION)
     has_extended = len(early_days) >= WARMUP_SESSIONS and QQQ_INCEPTION in index
 
-    def replay(days, prices, open_prices, low_prices, factors, *, capture_as=None):
+    def replay(days, prices, open_prices, low_prices, factors, high_prices, volume_by_day, *, capture_as=None):
         history = market_history(days, prices, 0.0)
         rows = weekly_samples(history, today, days[first - 1])
         if signal_capture is not None and capture_as is not None:
@@ -266,7 +287,8 @@ def long_qqq_replays(chart, qqq_days, bars, opens, lows, today, *, include_cost_
             }
         signals = {date.fromisoformat(row["date"]): row for row in rows}
         inputs = (days, prices, open_prices, low_prices, signals, first)
-        terms = dict(trade_cost=BASE_TRADE_COST, loan_fraction=.50, adjustment_factors=factors)
+        terms = dict(trade_cost=BASE_TRADE_COST, loan_fraction=.50, adjustment_factors=factors,
+                     highs=high_prices, volumes=volume_by_day)
         baseline_rate, *alternative_rates = ANNUAL_RATE_SCENARIOS
         if feeds is None:
             result = continuous_replay(*inputs, annual_rate=baseline_rate, **terms)
@@ -287,7 +309,7 @@ def long_qqq_replays(chart, qqq_days, bars, opens, lows, today, *, include_cost_
     closes = [bars[day] for day in qqq_days]
     basis = "dividend_adjusted" if qqq_factors else "price_only"
     result = {"full_replay": {
-        **replay(qqq_days, closes, opens, lows, qqq_factors, capture_as=None if has_extended else "full"),
+        **replay(qqq_days, closes, opens, lows, qqq_factors, highs, volumes, capture_as=None if has_extended else "full"),
         "price_basis": basis, "source_start": qqq_days[0].isoformat(),
     }}
     if not has_extended:
@@ -296,6 +318,9 @@ def long_qqq_replays(chart, qqq_days, bars, opens, lows, today, *, include_cost_
     proxy_factors = ({**dict.fromkeys(early_days, qqq_factors[QQQ_INCEPTION]), **qqq_factors}
                      if qqq_factors else None)
     proxy_opens, proxy_lows = {}, {}
+    index_highs, index_volumes = index_proxy_ohlcv_extras()
+    proxy_highs = {day: index_highs[day] * scale for day in early_days if day in index_highs}
+    proxy_volumes = {day: index_volumes[day] for day in early_days if day in index_volumes}
     for day in early_days:
         _, opening, low = index[day]
         if type(opening) in (int, float) and math.isfinite(opening) and opening > 0:
@@ -304,7 +329,8 @@ def long_qqq_replays(chart, qqq_days, bars, opens, lows, today, *, include_cost_
             proxy_lows[day] = low * scale
     result["extended_replay"] = {
         **replay(early_days + qqq_days, [index[day][0] * scale for day in early_days] + closes,
-                 {**proxy_opens, **opens}, {**proxy_lows, **lows}, proxy_factors, capture_as="extended"),
+                 {**proxy_opens, **opens}, {**proxy_lows, **lows}, proxy_factors,
+                 {**proxy_highs, **highs}, {**proxy_volumes, **volumes}, capture_as="extended"),
         "price_basis": basis, "qqq_from": QQQ_INCEPTION.isoformat(),
     }
     return result
@@ -333,6 +359,34 @@ def daily_bars(chart):
         if type(low) in (int, float) and math.isfinite(low) and low > 0:
             lows[day] = low
     return bars, opens, lows
+
+
+def daily_ohlcv_extras(chart):
+    """Use only aligned Yahoo columns, with the same NY dates as daily_bars."""
+    stamps = chart.get("timestamp") or []
+    quotes = (chart.get("indicators", {}).get("quote") or [{}])[0]
+    highs, volumes = {}, {}
+    for key, values in (("high", highs), ("volume", volumes)):
+        column = quotes.get(key)
+        if not isinstance(column, (list, tuple)) or len(column) != len(stamps):
+            continue
+        for t, value in zip(stamps, column, strict=True):
+            if type(value) in (int, float) and math.isfinite(value) and (value > 0 or key == "volume" and value == 0):
+                values[datetime.fromtimestamp(t, NY).date()] = value
+    return highs, volumes
+
+
+def _weekly_ohlcv(week_end, daily):
+    """Restrict each confirmed sample to its own trading week, including short weeks."""
+    rows = [daily[d] for offset in range(week_end.weekday(), -1, -1)
+            if (d := week_end - timedelta(days=offset)) in daily]
+    opening = next((r["open"] for r in rows if r["open"] is not None), None)
+    volumes = [r["volume"] for r in rows if r["volume"] is not None]
+    highs = [v for r in rows for v in (r["high"], r["price"]) if v is not None]
+    lows = [v for r in rows for v in (r["low"], r["price"]) if v is not None]
+    return {"open": opening, "high": max(opening, *highs) if opening is not None else None,
+            "low": min(opening, *lows) if opening is not None else None,
+            "volume": sum(volumes) if volumes else None}
 
 
 def update_margin_diagnostics(margin):
@@ -364,7 +418,7 @@ def _extract_completed_ohlcv(chart, completed_days, closes_by_day):
         fields = ("open", "high", "low", "volume")
         columns = {key: quote[key] for key in fields if len(quote.get(key) or ()) == len(stamps)}
         rows = {day: dict(date=day.isoformat(), close=closes_by_day[day], open=None, high=None, low=None, volume=None)
-                for day in completed_days[-452:]}
+                for day in completed_days[-956:]}
         pending = set(rows)
         for i in reversed(range(len(stamps))):
             day = datetime.fromtimestamp(stamps[i], NY).date()
@@ -396,6 +450,7 @@ def read_market(chart, threshold, historical_high, now, *, feeds=None, premiums=
     quote_at = datetime.fromtimestamp(meta["regularMarketTime"], NY)
     quote_day = quote_at.date()
     bars, opens, lows = daily_bars(chart)
+    highs, volumes = daily_ohlcv_extras(chart)
     days = sorted(bars)
     if not days or days[0] > HISTORY_START or days[-1] > quote_day or quote_day.weekday() >= 5:
         raise ValueError("Missing or inconsistent daily history")
@@ -431,6 +486,7 @@ def read_market(chart, threshold, historical_high, now, *, feeds=None, premiums=
     completed_days = [day for day in days if day >= warmup_start and (day < quote_day or complete)]
     if len(completed_days) < WARMUP_SESSIONS:
         raise ValueError("Not enough completed US sessions")
+    require_recent_sessions(completed_days, 200)
     prices = [bars[day] for day in completed_days]
     first = WARMUP_SESSIONS - 1
     all_history = []
@@ -492,17 +548,26 @@ def read_market(chart, threshold, historical_high, now, *, feeds=None, premiums=
         if alert and plan:
             plan["daily_close_alert"] = alert
         reading["financing_plan"] = plan
-        replay_options = dict(include_cost_scenarios=True, feeds=feeds)
+        replay_options = dict(include_cost_scenarios=True, feeds=feeds, highs=highs, volumes=volumes)
         if radar_input is not None:
             replay_options["signal_capture"] = radar_input.setdefault("replay_signals", {})
         long_replays = long_qqq_replays(chart, qqq_days, bars, opens, lows, today, **replay_options)
         full_start = QQQ_FULL_START if not long_replays and completed_days[first] < QQQ_FULL_START else None
         reading["margin"] = margin_reading(
             completed_days, prices, opens, lows, signals, horizons=HORIZON_MONTHS,
+            highs=highs, volumes=volumes,
             adjustment_factors=dividend_factors(chart, completed_days, bars), full_start=full_start, **v32_options,
         )
         reading["margin"].update(long_replays)
         update_margin_diagnostics(reading["margin"])
+    # Weekly samples share their original rows with daily signals. Only decorate output copies.
+    daily = {
+        day: {**row, **ohlcv_fields(bars[day], opens.get(day), highs.get(day), lows.get(day), volumes.get(day))}
+        for day, row in zip(completed_days[first:], all_history, strict=True)
+    }
+    reading["history"] = [daily[day] for day in completed_days[-len(history):]]
+    reading["close"] = reading["history"][-1]
+    reading["weekly"] = [{**row, **_weekly_ohlcv(date.fromisoformat(row["date"]), daily)} for row in weekly]
     return reading
 
 
@@ -676,6 +741,7 @@ def fetch_latest_close(symbol, *, max_day=None):
                 continue
         if yahoo_best is not None:
             break
+    # 当 Yahoo 漏掉最近已完成交易日（如 ^VIX 整日为 None）时，回退 CBOE 官方 CSV 校验补齐
     cboe = _fetch_cboe_vol_close(symbol, max_day=max_day)
     if cboe is not None and (yahoo_best is None or cboe["date"] > yahoo_best["date"]):
         return cboe
@@ -687,10 +753,24 @@ def fetch_latest_close(symbol, *, max_day=None):
 def collect_vol_stress(previous, now, *, force=False):
     """Fetch public CBOE volatility stress observation indicators (purely observational)."""
     checked = (previous or {}).get("checked")
-    if not force and checked and not (previous or {}).get("error") and now - datetime.fromisoformat(checked) < timedelta(hours=1):
-        return previous
     close_day = expected_close(now)
+    close_stamp = close_day.isoformat()
     series = dict((previous or {}).get("series") or {})
+
+    def aligned():
+        for key, _ in VOL_STRESS_SYMBOLS:
+            row = series.get(key)
+            if not isinstance(row, dict) or row.get("date") != close_stamp:
+                return False
+            value = row.get("value")
+            if type(value) not in (int, float) or not 0 < value <= sys.float_info.max:
+                return False
+        return True
+
+    if (not force and checked and not previous.get("error")
+            and aligned()
+            and now - datetime.fromisoformat(checked) < timedelta(hours=1)):
+        return previous
     errors = []
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures = {key: pool.submit(fetch_latest_close, sym, max_day=close_day) for key, sym in VOL_STRESS_SYMBOLS}
@@ -699,22 +779,17 @@ def collect_vol_stress(previous, now, *, force=False):
                 series[key] = fut.result()
             except (HTTPException, OSError, ValueError) as err:
                 errors.append(f"{key}: {err}")
-    vix = (series.get("vix") or {}).get("value")
-    vix3m = (series.get("vix3m") or {}).get("value")
-    vvix = (series.get("vvix") or {}).get("value")
-    ratio = round(vix / vix3m, 3) if vix and vix3m else None
-    if ratio is None and vvix is None:
-        state = "stale"
-    elif (ratio is not None and ratio > 1.0) or (vvix is not None and vvix >= 115) or (vix is not None and vix >= 28):
+    if errors or not aligned():
+        return dict(checked=now.isoformat(), series=series, error=True, ratio=None, state="stale")
+    vix, vix3m, vvix = (series[key]["value"] for key, _ in VOL_STRESS_SYMBOLS)
+    ratio = round(vix / vix3m, 3)
+    if ratio > 1.0 or vvix >= 115 or vix >= 28:
         state = "stress"
-    elif (ratio is not None and ratio >= 0.95) or (vvix is not None and vvix >= 100) or (vix is not None and vix >= 20):
+    elif ratio >= 0.95 or vvix >= 100 or vix >= 20:
         state = "watch"
     else:
         state = "calm"
-    out = {"checked": now.isoformat(), "state": state, "ratio": ratio, "series": series}
-    if errors or len({(series.get(k) or {}).get("date") for k, _ in VOL_STRESS_SYMBOLS}) != 1:
-        out.update(error=True, ratio=None, state="stale")
-    return out
+    return {"checked": now.isoformat(), "state": state, "ratio": ratio, "series": series}
 
 
 def find_analogs_script():
@@ -756,11 +831,12 @@ def refresh_analogs_if_due(snapshot, now, *, force=False):
 
 @contextmanager
 def observe_qqqm_chart():
-    """仅在刷新期间旁读原生日线响应，不修改原采集器行为。"""
+    """仅在持有刷新锁时旁读原生日线响应，原采集器收到的对象和异常保持不变。"""
     import v2_qqqm
 
     captured = {}
     fetch = v2_qqqm._fetch_yahoo_json
+    fetch_bundle = v2_qqqm.fetch_qqqm_and_vxn
 
     def observe(url, *args, **kwargs):
         result = fetch(url, *args, **kwargs)
@@ -768,10 +844,18 @@ def observe_qqqm_chart():
             captured["daily"] = result
         return result
 
+    def observe_bundle():
+        # The public factor can contain a proxy. Preserve the original quote's provenance.
+        bundle = fetch_bundle()
+        captured["vxn_quote"] = bundle.get("vxn")
+        return bundle
+
     v2_qqqm._fetch_yahoo_json = observe
+    v2_qqqm.fetch_qqqm_and_vxn = observe_bundle
     try:
         yield captured
     finally:
+        v2_qqqm.fetch_qqqm_and_vxn = fetch_bundle
         v2_qqqm._fetch_yahoo_json = fetch
 
 
@@ -782,6 +866,8 @@ def refresh_locked(*, force=False):
             snapshot = json.loads(SNAPSHOT.read_text().removeprefix(PREFIX).strip().removesuffix(";"))
         except ValueError:
             pass
+    prev_gate = snapshot.get("readings", {}).get("QQQ", {}).pop("execution_gate", None)
+    prev_premiums = snapshot.get("premiums")
     now = datetime.now(timezone.utc)
     with ThreadPoolExecutor(max_workers=3) as pool:
         fred_cache_dir = DATA / "fred"
@@ -860,17 +946,51 @@ def refresh_locked(*, force=False):
             )
     if not snapshot.get("error"):
         try:
-            # 公开版缓存严格写入 collector/.cache/lei_macro，绝不落盘至 public/data/
+            if (snapshot.get("qqqm_system") or {}).get("stale"):
+                radar_input["vxn_quote"] = None
+            elif "vxn_quote" in captured:
+                radar_input["vxn_quote"] = captured["vxn_quote"]
             node = lei.build_lei_snapshot(readings["QQQ"], radar_input, captured.get("daily", {}),
-                                          DATA / "lei_macro", now, force=force)
+                                          DATA / "lei_macro", now, force=force,
+                                          vol_stress=snapshot.get("vol_stress"),
+                                          qqqm_factors=(snapshot.get("qqqm_system") or {}).get("factors"))
             json.dumps(node, allow_nan=False)
             snapshot["lei_radar"] = node
+            try:
+                audit = lei.audit_lei_snapshot(snapshot)
+                json.dumps(audit, allow_nan=False)
+                if not audit["ok"]:
+                    _log_err(f"LEI audit failed, failed_checks={audit['failed_checks']}")
+            except Exception as error:
+                _log_err(f"LEI audit unavailable, failed_checks=['audit_error'] ({error})")
+                audit = dict(ok=False, as_of=node.get("as_of"), passed=0, total=9,
+                             warnings=[], failed_checks=["audit_error"])
+            node["audit"] = audit
         except Exception as error:
-            print(f"V2 lei_radar refresh failed: {error}", file=sys.stderr)
+            _log_err(f"观察面板更新失败：{error}")
             snapshot.pop("lei_radar", None)
         refresh_analogs_if_due(snapshot, now, force=force)
     if not snapshot.get("error") and deadline is not None and datetime.now(timezone.utc) >= deadline:
         snapshot["error"] = True
+    qqq = snapshot.get("readings", {}).get("QQQ")
+    if qqq and (qqq.get("financing_plan") or {}).get("version") == "V3.2":
+        now = datetime.now(timezone.utc)
+        phase = None
+        try:
+            from desktop import v2_execution_gate
+            phase = v2_execution_gate._us_market_phase(now)
+            gate = v2_execution_gate.build_execution_gate(snapshot, prev_gate, now, force=force,
+                                                          previous_premiums=prev_premiums)
+            json.dumps(gate, allow_nan=False)
+        except Exception as error:
+            # The optional module itself may be missing during a deployment.
+            _log_err(f"Execution observer unavailable ({type(error).__name__})")
+            signal = (qqq.get("weekly") or [{}])[-1].get("date") or (qqq.get("close") or {}).get("date")
+            gate = dict(version=1, role="observe_only", signal_date=signal, checked_at=now.isoformat(),
+                        valid_until=None, session="unknown", us_phase=phase, status="unavailable", reason="unavailable",
+                        qqq_close=None, nq=None, qqq=None, spread_pp=None, implied_state=None, gap_warning=None,
+                        funds={}, corridor=[], deduction_t10=None, macro_thermometer={})
+        qqq["execution_gate"] = gate
     publish_snapshot(snapshot)
     semi = snapshot.get("semiconductor") or {}
     system = snapshot.get("qqqm_system") or {}

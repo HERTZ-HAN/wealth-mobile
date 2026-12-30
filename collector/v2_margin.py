@@ -1,11 +1,12 @@
 """Hypothetical QQQ margin-account comparison using completed US sessions."""
+from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from calendar import monthrange
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
-from math import log, sqrt
+from math import isfinite, log, sqrt
 from statistics import mean, stdev
 from typing import NamedTuple
 
@@ -34,6 +35,22 @@ V32_STRATEGY_LABEL = f"{V32_NAME}（70%/60%无量纲压缩 · 75%修复 · 双�
 
 def rounded(value):
     return None if value is None else round(value, 2) or 0.0
+
+
+def ohlcv_fields(close, opening, high, low, volume):
+    """Validate raw display quotes independently of the account's execution inputs."""
+    def price(value):
+        return value if type(value) in (int, float) and isfinite(value) and value > 0 else None
+
+    opening, high, low = price(opening), price(high), price(low)
+    top, bottom = max(opening or close, close), min(opening or close, close)
+    if high is not None and high < top:
+        high = top if top - high < 1e-6 else None
+    if low is not None and low > bottom:
+        low = bottom if low - bottom < 1e-6 else None
+    valid_volume = type(volume) in (int, float) and isfinite(volume) and volume >= 0
+    return {"open": rounded(opening) or None, "high": rounded(high) or None, "low": rounded(low) or None,
+            "volume": int(round(volume)) if valid_volume else None}
 
 
 def volatility20(prices):
@@ -164,6 +181,7 @@ class Account:
             self.below240_days += low < 2.40
             self.below230_days += low < 2.30
             self.below220_days += low < 2.20
+        return low
 
     def stop(self, day, reason, ratio):
         self.stopped = {
@@ -635,8 +653,24 @@ def v32_audit(decisions):
     }
 
 
+def _append_telemetry(telemetry, prices, index, collateral_low=None, collateral_close=None):
+    """Use raw closes for market windows and settled account ratios for the close."""
+    ma200 = mean(prices[index - 199:index + 1]) if index >= 199 else None
+    vol20 = None
+    if index >= 20:
+        window = prices[index - 20:index + 1]
+        if min(window) > 0:
+            vol20 = volatility20(window) * 100
+    telemetry["price"].append(rounded(prices[index]))
+    telemetry["ma200"].append(rounded(ma200))
+    telemetry["vol20"].append(rounded(vol20))
+    telemetry["collateral_low"].append(rounded(collateral_low * 100) if collateral_low is not None else None)
+    telemetry["collateral_close"].append(rounded(collateral_close * 100) if collateral_close is not None else None)
+
+
 def simulate_horizon(days, prices, opens, lows, signals, start, *, annual_rate, trade_cost, loan_fraction,
-                     adjustment_factors=None, record_series=False, opening_plans=None, record_always_navs=False):
+                     adjustment_factors=None, record_series=False, opening_plans=None, record_always_navs=False,
+                     record_telemetry=False, highs=None, volumes=None):
     """Replay from the first close. Opening plans opt in to the entry-only V3.2 rules."""
     first_day = days[start]
     first_factor = adjustment_factors[first_day] if adjustment_factors else 1.0
@@ -650,6 +684,17 @@ def simulate_horizon(days, prices, opens, lows, signals, start, *, annual_rate, 
     levered_sessions = 0
     stages = ["flat"] if record_series else None
     rounds = [] if record_series else None
+    telemetry = None
+    if record_series and record_telemetry:
+        telemetry = {"price": [], "ma200": [], "vol20": [], "collateral_low": [], "collateral_close": [],
+                     "open": [], "high": [], "low": [], "volume": []}
+        highs, volumes = highs or {}, volumes or {}
+        for i in range(start, len(days)):
+            day = days[i]
+            fields = ohlcv_fields(prices[i], opens.get(day), highs.get(day), lows.get(day), volumes.get(day))
+            for key, value in fields.items():
+                telemetry[key].append(value)
+        _append_telemetry(telemetry, prices, start)
     round_opening = None
     events = []
     pending = signals.get(first_day)
@@ -726,8 +771,11 @@ def simulate_horizon(days, prices, opens, lows, signals, start, *, annual_rate, 
         intraday = min(low, close) if low is not None else close
         for account, at_open in zip(accounts, opening_ratios, strict=True):
             session_low = account.risk(day, intraday, "intraday_liquidation")
-            account.record_collateral(at_open, session_low)
+            collateral_low = account.record_collateral(at_open, session_low)
             account.settle_close(day, close)
+            if telemetry is not None and account is v2:
+                collateral_close = None if v2.stopped else v2.ratio(close)
+                _append_telemetry(telemetry, prices, index, collateral_low, collateral_close)
         v2_equity = v2.value(close)
         v2_marks.append(v2_equity)
         if v2_equity is None or v2_equity <= 0.0:
@@ -802,6 +850,8 @@ def simulate_horizon(days, prices, opens, lows, signals, start, *, annual_rate, 
         ]
         if record_always_navs and always is not None:
             result["always_navs"] = [round(nav, 8) if nav is not None else None for nav in always_marks]
+        if telemetry is not None:
+            result["telemetry"] = telemetry
         if round_opening is not None:
             rounds.append(financing_round_row(latest_round, round_opening, last_mark))
         result["rounds"] = rounds
@@ -809,22 +859,25 @@ def simulate_horizon(days, prices, opens, lows, signals, start, *, annual_rate, 
 
 
 def replay_rows(summary, windows):
-    return {
+    rows = {
         "series": summary.pop("series"), "rounds": summary.pop("rounds"),
         "decisions": [row for row in windows if row["signal_date"]],
     }
+    if "telemetry" in summary:
+        rows["telemetry"] = summary.pop("telemetry")
+    return rows
 
 
 def continuous_replay(days, prices, opens, lows, ordered_signals, start, **simulation):
     summary, windows, _ = simulate_horizon(
-        days, prices, opens, lows, ordered_signals, start, record_series=True, **simulation,
+        days, prices, opens, lows, ordered_signals, start, record_series=True, record_telemetry=True, **simulation,
     )
     summary.pop("latest_round")
     return {**replay_rows(summary, windows), "summary": summary}
 
 
 def v32_comparisons(days, prices, opens, lows, ordered_signals, start, *, record_series, **simulation):
-    always_simulation = {**simulation, "loan_fraction": ALWAYS_BENCHMARK_CAP}
+    always_simulation = {**simulation, "loan_fraction": ALWAYS_BENCHMARK_CAP, "record_telemetry": False}
     summary, _, _ = simulate_horizon(
         days, prices, opens, lows, ordered_signals, start,
         opening_plans=None, record_series=record_series, record_always_navs=record_series, **always_simulation,
@@ -847,7 +900,8 @@ def v32_replay(days, prices, opens, lows, ordered_signals, start, *, opening_pla
 
 
 def margin_reading(days, prices, opens, lows, signals, *, horizons, annual_rate=0.028,
-                   trade_cost=0.0005, loan_fraction=0.50, adjustment_factors=None, full_start=None, opening_plans=None):
+                   trade_cost=0.0005, loan_fraction=0.50, adjustment_factors=None, full_start=None, opening_plans=None,
+                   highs=None, volumes=None):
     """Compare independent QQQ cohorts under the selected financing policy."""
     ordered_signals = {date.fromisoformat(row["date"]): row for row in sorted(signals, key=lambda row: row["date"])}
     ranges = {}
@@ -857,7 +911,7 @@ def margin_reading(days, prices, opens, lows, signals, *, horizons, annual_rate=
     replay = full_replay = None
     v32 = opening_plans is not None
     simulation = dict(annual_rate=annual_rate, trade_cost=trade_cost, loan_fraction=loan_fraction,
-                      adjustment_factors=adjustment_factors)
+                      adjustment_factors=adjustment_factors, highs=highs, volumes=volumes)
     starts = {key: bisect_right(days, calendar_start(days[-1], months)) - 1 for key, months in horizons.items()}
     longest = max((key for key, start in starts.items() if start >= 0), key=horizons.__getitem__, default=None)
     for key, start in starts.items():
@@ -866,7 +920,8 @@ def margin_reading(days, prices, opens, lows, signals, *, horizons, annual_rate=
             continue
         inputs = (days, prices, opens, lows, ordered_signals, start)
         ranges[key], windows, waiting = simulate_horizon(
-            *inputs, opening_plans=opening_plans, record_series=key == longest, **simulation,
+            *inputs, opening_plans=opening_plans, record_series=key == longest, record_telemetry=key == longest,
+            **simulation,
         )
         if v32:
             comparisons = v32_comparisons(*inputs, record_series=key == longest, **simulation)

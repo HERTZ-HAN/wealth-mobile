@@ -445,15 +445,35 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await ensure(".week-card");
     // The Dec 19 calendar fixture must not consume the following week's financing signal.
     const liveSignal = await p.evaluateHandle(() => {
-      const { qqqm_system: qm, readings: { QQQ: q } } = window.wealthGuideV2Core;
+      const snap = window.wealthGuideV2Core;
+      const saved = structuredClone(snap);
+      const { qqqm_system: qm, readings: { QQQ: q } } = snap;
+      const stamp = "2026-12-19T05:59:00Z", day = "2026-12-18";
+      Object.assign(snap, {updated: stamp, checked: stamp, valid_until: "2026-12-21T21:30:00Z"});
+      for (const key of ["QQQ", "^GSPC"]) snap.readings[key].close.date = day;
+      snap.lei_radar.as_of = day;
+      for (const feed of [qm, snap.semiconductor]) {
+        Object.assign(feed, {as_of: day, checked: stamp, valid_until: snap.valid_until});
+      }
+      snap.semiconductor.metrics.date = day;
+      qm.towers.regime.code = "G";
+      Object.assign(qm.data_health, {native_qqqm_ok: true, macro_stale: false, macro_state: "green"});
+      Object.assign(qm.factors, {macro_state: "green", macro_stale: false});
+      Object.assign(qm.cn_etfs, {quote_date: day, quote_day: day});
+      for (const item of qm.cn_etfs.items) Object.assign(item, {
+        quote_at: day + "T07:01:00Z", quote_date: day, quote_day: day,
+        nav_date: "2026-12-17", same_us_date: "2026-12-17", same_fx_date: "2026-12-17",
+      });
       qm.stale = false;
       qm.data_health.ok = true;
       Object.assign(qm.weekly_lock, { locked_regime_code: "G", lock_date: "2026-12-18", next_review_date: "2026-12-24" });
       qm.signal_markers_full = [{ date: "2026-12-18", quad: "G" }];
-      const saved = { weekly: q.weekly, financing_plan: q.financing_plan };
       q.weekly = q.weekly.filter(r => r.date <= qm.weekly_lock.lock_date);
       const { date, keep, start, compression } = q.weekly.at(-1);
-      q.financing_plan = { ...q.financing_plan, date, keep, start, compression };
+      const series = q.financing_plan.macro.series;
+      Object.assign(series.BAA10Y, {date: "2026-12-17", cutoff: "2026-12-17", state: "green"});
+      Object.assign(series.NFCI, {date: "2026-12-11", cutoff: "2026-12-11", state: "green"});
+      q.financing_plan = { ...q.financing_plan, date, keep, start, compression, macro: {state: "green", series} };
       return saved;
     });
     if (privateMode) await unlock();
@@ -464,6 +484,11 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     check((await text("#lei-m-macro")).includes("BAA10Y/NFCI"), "macro credit reference missing");
     await aboveTabBar(".day-focus");
     if (privateMode && width < height) await aboveTabBar(".owner-vault-card");
+    if (privateMode) check(await p.evaluate(() => {
+      const card = document.querySelector(".owner-vault-card");
+      return [...document.querySelectorAll(".midweek-strip, .sync-alert-bar, #today-live")].every(node =>
+        Boolean(card.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
+    }), "secondary banners displaced the private summary");
     check(!(await text(".day-focus")).includes("待核 12-18"), "spurious deadline");
     const todayPlan = await text("#today-plan");
     check(todayPlan.includes("5 个交易日") && !todayPlan.includes("溢价"), "buying cadence must lead");
@@ -500,7 +525,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       await p.clock.setFixedTime(new Date("2026-12-19T06:00:00Z"));
       const modify = (code, price) => p.evaluate(({ code, price }) => {
         const qm = wealthGuideV2Core.qqqm_system;
-        qm.weekly_lock.locked_regime_code = code;
+        qm.weekly_lock.locked_regime_code = qm.towers.regime.code = code;
         if (price) qm.cn_etfs.items.forEach(row => { row.price = price; });
       }, { code, price });
       await modify("R");
@@ -526,8 +551,6 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       await p.evaluate(values => wealthGuideV2Core.qqqm_system.cn_etfs.items.forEach((row, i) => { row.price = values[i]; }), prices);
       await tab("today");
     }
-    await liveSignal.evaluate(saved => { Object.assign(window.wealthGuideV2Core.readings.QQQ, saved); });
-    await liveSignal.dispose();
     await tab("today");
     await aboveTabBar(".day-focus");
     if (privateMode && width < height) await aboveTabBar(".owner-kpis");
@@ -609,7 +632,9 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       await choose(0);
       await tap("[data-entry-scope=all]");
       check((await text("#cloud-state")).includes("未连接"), "cloud state");
+      check(auth === 0, "browsing the overview must never authenticate an admin");
       await tap("#btn-cloud-refresh");
+      check(auth === 0, "opening the login prompt must not send a credential");
       await fill("#cloud-password", "mock-admin");
       await tap("#cloud-login button");
       await ensure('.overview-book-card[data-jump-owner^="cloud:"]');
@@ -665,6 +690,8 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await fill("#entry-rf-inp", "2.15");
     await fill("#entry-start-inp", "2026-12-19");
     await tap("#entry-params-save");
+    await ensure("#action-confirm");
+    await tap("#action-confirm");
     check((await text(".tranche-head time")) === "2026-12-21", "weekend roll");
     await tap("#entry-rhythm");
     check((await text("#sheet-body")).includes("2026-12-21"), "review must use the actual first trading day");
@@ -747,6 +774,12 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await tap("#fill-sheet-form button");
     await ensure(".fills");
     check((await text(".fills")).includes("1.25 股"), "fractional");
+    const sourceTime = await liveSignal.evaluate(saved => {
+      Object.assign(window.wealthGuideV2Core, saved);
+      return Date.parse(saved.checked) + 1000;
+    });
+    await liveSignal.dispose();
+    await p.clock.setFixedTime(new Date(sourceTime));
     await tab("research");
     check((await p.locator(".ev-card").count()) === 3, "EV cards");
     const cardText = await text(".ev-card");
@@ -774,7 +807,19 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await tap("#btn-toggle-opt-a");
     check((await text(".scenario-note")).includes("模拟"), "scenario not labelled");
     const highRound = await text('[data-card="v32"]');
-    check(["12 轮", "+1.45%", "1.86", "45.1%", "没有明确结论"].every(x => highRound.includes(x))
+    // Independently blend the snapshot's raw round statistics with the 10-round prior.
+    const { option_a: hot, full: prior } = await p.evaluate(() =>
+      wealthGuideV2Core.readings.QQQ.margin.extended_replay.ev_snapshot.rounds);
+    const weight = hot.nRaw / (hot.nRaw + 10);
+    const blend = key => weight * hot[key] + (1 - weight) * prior[key];
+    const gain = blend("muPos"), loss = blend("muNeg"), ev = gain - loss;
+    const roundEv = (ev > 0 ? "+" : ev < 0 ? "−" : "") + Math.abs(ev).toFixed(2) + "%";
+    const expectedRound = { bayes_ev: roundEv, omega_ratio: (gain / loss).toFixed(2), win_rate: blend("wr").toFixed(1) + "%" };
+    for (const [key, expected] of Object.entries(expectedRound)) {
+      const actual = await text(`[data-card="v32"] .ev-key-numbers [data-tip-key="${key}"] strong`);
+      check(actual === expected, `高位新开 ${key} 应为 ${expected}，实际为 ${actual}`);
+    }
+    check(hot.nRaw === 12 && highRound.includes("12 轮") && highRound.includes("没有明确结论")
       && !highRound.includes("35%"), "高位新开样本或执行暗示有误");
     const kellyOptText = await text("#odds-kelly");
     check(kellyOptText.includes("预演 22.4%") && (kellyOptText.includes("波动 22.4%") || kellyOptText.includes("22.4% 风浪")), "凯利预演波动不一致");
@@ -782,7 +827,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await tap('[data-v32-horizon="1y"]');
     const highYear = await text('[data-card="v32"]');
     check(["302 周", "25 年", "22 个不重叠的 1 年", "29.2", "+4.81%", "4.94", "72.0%"].every(x => highYear.includes(x))
-      && highYear.split("Ω").length === 2 && !highYear.includes("+1.45%"), "一年视角泄露单轮结果");
+      && highYear.split("Ω").length === 2 && !highYear.includes(roundEv), "一年视角泄露单轮结果");
     check((await text(".scenario-note")).includes("模拟") && !(await p.locator('.ev-card [data-source="rounds"]').count()), "切换视角丢失预演");
     await tap("#btn-toggle-opt-a");
     await tap("[data-rbp-asset=SMH]");
@@ -825,7 +870,9 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await tap('[data-v32-horizon="1y"]');
     await tap("[data-res-sub=history]");
     await ensure("#bt-stage svg");
-    check((await p.locator(".wf-bar").count()) === 71, "71 rounds");
+    const totalRounds = await p.evaluate(() => wealthGuideV2Core.readings.QQQ.margin.extended_replay.rounds.length);
+    check(totalRounds >= 71 && (await p.locator(".wf-bar").count()) === totalRounds,
+      "history must include all " + totalRounds + " rounds, including any active round");
     await tap("#odds-rounds summary");
     await layout("closed round differences");
     const historyOdds = await text("#odds-rounds");
@@ -886,7 +933,9 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await tap("[data-bt-rng=all]");
     await ensure("#bt-stage svg");
     await layout("40 years");
-    check((await p.locator("#bt-stage svg rect").count()) === 71, "missing financing segments");
+    const segments = await p.evaluate(() => wealthGuideV2Core.readings.QQQ.margin.extended_replay.series
+      .filter((row, i, rows) => row[3] !== "flat" && (!i || rows[i - 1][3] === "flat")).length);
+    check(segments >= 71 && (await p.locator("#bt-stage svg rect").count()) === segments, "missing financing segments");
     check(!/hold\d/.test(await text("#bt-hud")), "raw financing stage");
     if (width === 390 && !privateMode) {
       const covered = await p.evaluate(() => {
@@ -959,6 +1008,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
         await p.evaluate(({status, cap}) => {
           const plan = wealthGuideV2Core.readings.QQQ.financing_plan;
           Object.assign(plan, {keep: true, start: true});
+          Object.assign(wealthGuideV2Core.readings.QQQ.weekly.at(-1), {keep: true, start: true, vol_ok: true, volatility: 24});
           plan.macro.state = status === "wait_macro" ? "stale" : "green";
           plan.usd = {status, cap, kind: "trend"};
         }, {status, cap});
@@ -1003,7 +1053,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       await tap("#more-back");
       await p.evaluate(() => {
         const q = wealthGuideV2Core.readings.QQQ;
-        Object.assign(q.weekly.at(-1), { state: "持有不新开", vol_ok: true, volatility: 24, repair: false });
+        Object.assign(q.weekly.at(-1), { state: "持有不新开", keep: true, start: false, vol_ok: true, volatility: 24, repair: false });
         Object.assign(q.financing_plan, { start: false, keep: true });
       });
       await tap('button[data-detail="v32"]');
@@ -1015,7 +1065,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       await sheetClose();
       await p.evaluate(() => {
         const q = wealthGuideV2Core.readings.QQQ;
-        Object.assign(q.weekly.at(-1), { state: "关", vol_ok: false, volatility: 30 });
+        Object.assign(q.weekly.at(-1), { state: "关", keep: false, start: false, vol_ok: false, volatility: 30 });
         Object.assign(q.financing_plan, { keep: false, start: false });
       });
       await tab("today");
@@ -1082,6 +1132,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
         wealthGuideV2Core.vol_stress.series.vix.value = null;
         const qm = wealthGuideV2Core.qqqm_system;
         qm.weekly_lock.locked_regime_code = "R";
+        qm.towers.regime.code = "R";
         qm.towers.odds_score = null;
         window.wealthMobileCharts = { ...window.wealthMobileCharts, returnDistribution: undefined };
       });

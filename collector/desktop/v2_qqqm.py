@@ -98,7 +98,7 @@ def count_us_trading_days_between(d1: date, d2: date) -> int:
 
 
 def resolve_weekly_lock_state(dates: list[str], last_i: int, ny_today: date) -> dict:
-    """判定 QQQM V3.3 每周五美股收盘锁定生效日与下次判定窗口（与账户 A 及内置 27 年回测完全同频）。"""
+    """判定 QQQM V3.4 每周五美股收盘锁定生效日与下次判定窗口（与账户 A 及内置 27 年回测完全同频）。"""
     latest_dt = date.fromisoformat(dates[last_i])
     this_week_lock = us_week_lock_day(ny_today)
     if latest_dt > ny_today:
@@ -175,7 +175,14 @@ def _is_cn_trading_session(d_iso: str) -> bool:
     return True
 
 
-def mark_qqqm_system_stale(previous: dict | None, now: datetime, reason: str = "行情或核心序列断流") -> dict:
+def mark_qqqm_system_stale(
+    previous: dict | None,
+    now: datetime,
+    reason: str = "行情或核心序列断流",
+    *,
+    macro_state: str | None = None,
+    macro_stale: bool | None = None,
+) -> dict:
     """统一断流降级函数：顶层标 stale 的同时强制将 data_health.ok 与自动建议切为暂停态（Fail-Closed）。"""
     base = dict(previous) if isinstance(previous, dict) else {}
     prev_dh = dict(base.get("data_health") or {})
@@ -185,10 +192,17 @@ def mark_qqqm_system_stale(previous: dict | None, now: datetime, reason: str = "
         "price_stale": True,
         "reason": reason,
     })
+    if macro_state is not None:
+        prev_dh["macro_state"] = macro_state
+    if macro_stale is not None:
+        prev_dh["macro_stale"] = bool(macro_stale)
     prev_towers = dict(base.get("towers") or {})
     prev_towers["regime"] = classify_regime("stale", data_missing=True)
     prev_cn = dict(base.get("cn_etfs") or {}) if isinstance(base.get("cn_etfs"), dict) else None
     if prev_cn is not None:
+        if "own_healthy" not in prev_cn:
+            prev_cn["own_healthy"] = bool(prev_cn.get("healthy"))
+        prev_cn["parent_stale"] = True
         prev_cn["healthy"] = False
     return {
         **base,
@@ -198,6 +212,10 @@ def mark_qqqm_system_stale(previous: dict | None, now: datetime, reason: str = "
         "towers": prev_towers,
         **({"cn_etfs": prev_cn} if prev_cn is not None else {}),
     }
+
+
+def _resolve_research_market_dir(data_dir: Path) -> Path:
+    return data_dir / "data/market"
 
 
 COLLECTOR = Path(__file__).resolve().parents[1]
@@ -252,7 +270,7 @@ def fetch_qqqm_and_vxn() -> dict:
     """并发拉取 QQQM 日线/盘前盘后、^VXN、近3月 ^VIX/^VIX3M/CNY=X，以及人民币场内6只纳指ETF现价与官方净值。"""
     out: dict = {
         "qqqm_daily": {}, "qqqm_ohlcv": {}, "qqqm_meta": {}, "qqqm_ext": None, "vxn": None,
-        "vix_recent": {}, "vix3m_recent": {}, "fx_recent": {}, "cn_quotes": {}, "cn_navs": {}, "cn_recent_bars": {},
+        "vix_recent": {}, "vix3m_recent": {}, "fx_recent": {}, "cn_quotes": {}, "cn_navs": {}, "cn_recent_bars": {}, "cn_nav_hist": {},
     }
 
     def _get_daily():
@@ -454,7 +472,53 @@ def fetch_qqqm_and_vxn() -> dict:
                 continue
         return recent
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    def _get_cn_nav_hist() -> dict[str, dict[str, float]]:
+        cache_dir = COLLECTOR / ".cache" / "etf"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        hists: dict[str, dict[str, float]] = {}
+        today_iso = datetime.now(BJ).date().isoformat()
+        for it in CN_NASDAQ_ETFS:
+            code = it["code"]
+            raw_text = ""
+            try:
+                req = Request(
+                    f"https://fund.eastmoney.com/pingzhongdata/{code}.js",
+                    headers={"User-Agent": "Mozilla/5.0", "Referer": "https://fund.eastmoney.com/"},
+                )
+                with urlopen(req, timeout=8, context=_SSL_CTX) as resp:
+                    raw_text = resp.read().decode("utf-8", errors="ignore")
+                if "Data_netWorthTrend" in raw_text:
+                    tmp = cache_dir / f"{code}.js.tmp"
+                    tmp.write_text(raw_text, encoding="utf-8")
+                    tmp.replace(cache_dir / f"{code}.js")
+            except Exception:
+                cached = cache_dir / f"{code}.js"
+                if cached.is_file():
+                    try:
+                        raw_text = cached.read_text(encoding="utf-8", errors="ignore")
+                    except Exception:
+                        raw_text = ""
+            if not raw_text:
+                continue
+            try:
+                m = re.search(r"Data_netWorthTrend\s*=\s*(\[.*?\]);", raw_text, re.S)
+                if not m:
+                    continue
+                mp: dict[str, float] = {}
+                for row in json.loads(m.group(1))[-180:]:
+                    y_val = row.get("y")
+                    x_val = row.get("x")
+                    if y_val and x_val and float(y_val) > 0:
+                        ds = datetime.fromtimestamp(float(x_val) / 1000.0, BJ).date().isoformat()
+                        if ds <= today_iso:
+                            mp[ds] = float(y_val)
+                if mp:
+                    hists[code] = mp
+            except Exception:
+                continue
+        return hists
+
+    with ThreadPoolExecutor(max_workers=9) as pool:
         f_d = pool.submit(_get_daily)
         f_i = pool.submit(_get_intraday)
         f_v = pool.submit(_get_vxn)
@@ -463,7 +527,8 @@ def fetch_qqqm_and_vxn() -> dict:
         f_fx = pool.submit(_get_symbol_recent, "CNY=X", timezone.utc)
         f_cn = pool.submit(_get_cn_tencent)
         f_cnb = pool.submit(_get_cn_recent_bars)
-        for key, fut in (("daily", f_d), ("ext", f_i), ("vxn", f_v), ("vix", f_vix), ("vix3m", f_vix3m), ("fx", f_fx), ("cn", f_cn), ("cnb", f_cnb)):
+        f_cnh = pool.submit(_get_cn_nav_hist)
+        for key, fut in (("daily", f_d), ("ext", f_i), ("vxn", f_v), ("vix", f_vix), ("vix3m", f_vix3m), ("fx", f_fx), ("cn", f_cn), ("cnb", f_cnb), ("cnh", f_cnh)):
             try:
                 val = fut.result()
                 if key == "daily":
@@ -482,6 +547,8 @@ def fetch_qqqm_and_vxn() -> dict:
                     out["cn_quotes"], out["cn_navs"] = val
                 elif key == "cnb":
                     out["cn_recent_bars"] = val
+                elif key == "cnh":
+                    out["cn_nav_hist"] = val
             except Exception:
                 pass
     return out
@@ -493,9 +560,10 @@ def _load_local_archive_series(data_dir: Path) -> tuple[dict[str, float], dict[s
     vix_map: dict[str, float] = {}
     baa_map: dict[str, float] = {}
     dff_map: dict[str, float] = {}
-    research_market_dir = COLLECTOR / "seed"
+    research_market_dir = _resolve_research_market_dir(data_dir)
 
-    for candidate in (COLLECTOR / "ndx_full.json", data_dir / "ndx_full.json"):
+    seed_dir = COLLECTOR / "seed"
+    for candidate in (COLLECTOR / "ndx_full.json", data_dir / "ndx_full.json", research_market_dir / "ndx_full.json"):
         if candidate.is_file():
             try:
                 res = json.loads(candidate.read_text(encoding="utf-8"))["chart"]["result"][0]
@@ -506,27 +574,30 @@ def _load_local_archive_series(data_dir: Path) -> tuple[dict[str, float], dict[s
             except Exception:
                 pass
 
-    vix_json = research_market_dir / "VIX.json"
-    if vix_json.is_file():
-        try:
-            res = json.loads(vix_json.read_text(encoding="utf-8"))["chart"]["result"][0]
-            for t, c in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]):
-                if isinstance(c, (int, float)) and math.isfinite(c) and c > 0:
-                    vix_map[datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d")] = float(c)
-        except Exception:
-            pass
-
-    for fname, col, target in (("baa10y.csv", "BAA10Y", baa_map), ("dff.csv", "DFF", dff_map)):
-        p = research_market_dir / fname
-        if p.is_file():
+    for vix_json in (research_market_dir / "VIX.json", seed_dir / "VIX.json"):
+        if vix_json.is_file():
             try:
-                with p.open(encoding="utf-8") as f:
-                    for row in csv.DictReader(f):
-                        v = (row.get(col) or "").strip()
-                        if v and v != ".":
-                            target[row["observation_date"].strip()] = float(v)
+                res = json.loads(vix_json.read_text(encoding="utf-8"))["chart"]["result"][0]
+                for t, c in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]):
+                    if isinstance(c, (int, float)) and math.isfinite(c) and c > 0:
+                        vix_map[datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d")] = float(c)
+                break
             except Exception:
                 pass
+
+    for fname, col, target in (("baa10y.csv", "BAA10Y", baa_map), ("dff.csv", "DFF", dff_map)):
+        for p in (research_market_dir / fname, seed_dir / "fred" / f"{col}.csv", seed_dir / fname):
+            if p.is_file():
+                try:
+                    with p.open(encoding="utf-8-sig") as f:
+                        for row in csv.DictReader(f):
+                            v = (row.get(col) or "").strip()
+                            ds = (row.get("observation_date") or row.get("DATE") or "").strip()
+                            if ds and v and v != ".":
+                                target[ds] = float(v)
+                    break
+                except Exception:
+                    pass
 
     fred_baa = data_dir / "fred/BAA10Y.csv"
     if fred_baa.is_file():
@@ -547,9 +618,10 @@ def _load_structural_archive_series(data_dir: Path) -> tuple[dict[str, float], d
     """加载标普 500 (^GSPC) 与芝加哥联储 NFCI 长历史序列。"""
     spx_map: dict[str, float] = {}
     nfci_map: dict[str, float] = {}
-    research_market_dir = COLLECTOR / "seed"
+    research_market_dir = _resolve_research_market_dir(data_dir)
 
-    for cand in (research_market_dir / "GSPC.json", data_dir / "GSPC.json"):
+    seed_dir = COLLECTOR / "seed"
+    for cand in (research_market_dir / "GSPC.json", seed_dir / "GSPC.json", data_dir / "GSPC.json"):
         if cand.is_file():
             try:
                 res = json.loads(cand.read_text(encoding="utf-8"))["chart"]["result"][0]
@@ -560,7 +632,7 @@ def _load_structural_archive_series(data_dir: Path) -> tuple[dict[str, float], d
             except Exception:
                 pass
 
-    for cand in (data_dir / "fred/NFCI.csv", research_market_dir / "nfci.csv"):
+    for cand in (data_dir / "fred/NFCI.csv", seed_dir / "fred/NFCI.csv", research_market_dir / "nfci.csv"):
         if cand.is_file():
             try:
                 with cand.open(encoding="utf-8") as f:
@@ -1154,7 +1226,7 @@ def _collect_cn_etf_board(
     today_ny_iso = now_dt.astimezone(NY).date().isoformat()
     research_root = data_dir
     etf_data_dir = research_root / "data/etf"
-    etf_live_dir = data_dir / "etf"
+    etf_live_dir = research_root / "live/etf"
 
     fx_map: dict[str, float] = {}
     cny_json = research_root / "data/market/CNY.json"
@@ -1183,6 +1255,7 @@ def _collect_cn_etf_board(
     cn_quotes = live_bundle.get("cn_quotes") or {}
     cn_navs = live_bundle.get("cn_navs") or {}
     cn_recent_bars = live_bundle.get("cn_recent_bars") or {}
+    cn_nav_hist = live_bundle.get("cn_nav_hist") or {}
     prev_items = {it["code"]: it for it in ((previous or {}).get("cn_etfs") or {}).get("items") or [] if isinstance(it, dict) and it.get("code")}
 
     def _split_adj(code: str, d_iso: str, kind: str) -> float:
@@ -1238,7 +1311,8 @@ def _collect_cn_etf_board(
                 bar_map[d_r] = float(c_r)
 
         nav_hist: dict[str, float] = {}
-        for ddir in (etf_data_dir, etf_live_dir):
+        etf_cache_dir = data_dir / "etf"
+        for ddir in (etf_data_dir, etf_live_dir, etf_cache_dir):
             np_file = ddir / f"{code}.js"
             if np_file.is_file():
                 try:
@@ -1251,6 +1325,9 @@ def _collect_cn_etf_board(
                                     nav_hist[ds] = float(row["y"])
                 except Exception:
                     pass
+        for ds_l, y_l in (cn_nav_hist.get(code) or {}).items():
+            if _is_valid_iso_date(ds_l) and ds_l <= today_bj_iso and isinstance(y_l, (int, float)) and y_l > 0:
+                nav_hist[ds_l] = float(y_l)
 
         # 择源前置有效性检验：必须为有效沪深交易日、非未来时间戳、0<=age<=7，按(最新交易日, 源优先级)择优，严禁旧源挡新源！
         q_live = cn_quotes.get(code)
@@ -1262,7 +1339,7 @@ def _collect_cn_etf_board(
                 continue
             p_v = cand.get("price")
             qa = cand.get("quote_at")
-            if not (isinstance(p_v, (int, float)) and math.isfinite(p_v) and p_v > 0 and isinstance(qa, str)):
+            if not (type(p_v) in (int, float) and math.isfinite(p_v) and p_v > 0 and isinstance(qa, str)):
                 continue
             try:
                 dt_qa = datetime.fromisoformat(qa)
@@ -1270,10 +1347,11 @@ def _collect_cn_etf_board(
                     continue
             except ValueError:
                 continue
-            if dt_qa > now_dt + timedelta(minutes=5):
+            if dt_qa > now_dt:
                 continue
             qd = dt_qa.astimezone(BJ).date().isoformat()
-            if not _is_cn_trading_session(qd):
+            if (not _is_cn_trading_session(qd) or cand.get("quote_error")
+                    or any(cand.get(key) and cand[key] != qd for key in ("quote_date", "quote_day"))):
                 continue
             age_d = (today_bj - date.fromisoformat(qd)).days
             if age_d < 0 or age_d > 7:
@@ -1292,7 +1370,10 @@ def _collect_cn_etf_board(
                 "suspended": bool(cand["suspended"]) if has_explicit_susp else None,
             })
 
-        valid_q_cands.sort(key=lambda x: (x["quote_day"], x["prio"], x["quote_dt"]), reverse=True)
+        # Prefer the actual closing print over a higher-priority intraday tick.
+        close_due = expected_day < today_bj or local_bj.hour >= 15
+        valid_q_cands.sort(key=lambda x: (x["quote_day"], close_due and x["quote_dt"].astimezone(BJ).hour >= 15,
+                                         x["prio"], x["quote_dt"]), reverse=True)
         chosen_q = valid_q_cands[0] if valid_q_cands else None
 
         # 停牌状态防丢失铁律：已确认停牌的证券，绝不允许被缺乏停牌字段的备选源洗白，必须取得更新且明确非停牌的主源证据才能复牌！
@@ -1325,7 +1406,9 @@ def _collect_cn_etf_board(
             suspended = True if (prev_susp or (turnover_wan is not None and float(turnover_wan) <= 0.0)) else False
 
         quote_age_days = (today_bj - date.fromisoformat(quote_day)).days if quote_day else 999
-        quote_stale = chosen_q is None or quote_day != expected_day.isoformat() or not 0 <= quote_age_days <= 7
+        # Intraday ticks cannot substitute for the expected closing print.
+        quote_stale = (chosen_q is None or (not close_due and chosen_q["src"] == "prev") or quote_day != expected_day.isoformat() or not 0 <= quote_age_days <= 7
+                       or (close_due and chosen_q["quote_dt"].astimezone(BJ).hour < 15))
 
         # 收集官方单位净值候选，严格分离「同刻已知净值 (nd < quote_day)」与「盘后已出同日净值 (nd == quote_day)」！
         raw_nav_cands: list[tuple[str, float]] = []
@@ -1336,8 +1419,8 @@ def _collect_cn_etf_board(
         if isinstance(q_prev, dict) and q_prev.get("nav_date") and q_prev.get("nav"):
             raw_nav_cands.append((str(q_prev["nav_date"])[:10], float(q_prev["nav"])))
         if nav_hist:
-            ld = max(nav_hist.keys())
-            raw_nav_cands.append((ld, nav_hist[ld]))
+            # A new same-day NAV must not displace the last known earlier NAV.
+            raw_nav_cands.extend(nav_hist.items())
 
         clean_nav_cands = [
             (nd, nv) for nd, nv in raw_nav_cands
@@ -1429,6 +1512,7 @@ def _collect_cn_etf_board(
             "turnover_wan": turnover_wan,
             "quote_at": quote_at,
             "quote_day": quote_day,
+            "quote_date": quote_day,
             "nav": round(float(nav_val), 4) if nav_val is not None else None,
             "nav_date": nav_date,
             "est_nav": est_nav,
@@ -1470,10 +1554,13 @@ def _collect_cn_etf_board(
     return {
         "expected_day": expected_day.isoformat(),
         "healthy": len(low_valid) > 0,
+        "own_healthy": len(low_valid) > 0,
+        "parent_stale": False,
         "usdcny": latest_fx,
         "usdcny_date": latest_fx_date,
         "us_ref_date": latest_ndx_date,
         "quote_day": low_valid[0]["quote_day"] if low_valid else None,
+        "quote_date": low_valid[0]["quote_day"] if low_valid else None,
         "overnight_us_date": any_overnight["overnight_us_date"] if any_overnight else None,
         "overnight_us_chg_pct": any_overnight["overnight_us_chg_pct"] if any_overnight else None,
         "default_rf_pct": 1.50,
@@ -1520,7 +1607,7 @@ def collect_qqqm_system(
     now: datetime,
     cache_dir: Path | None = None,
 ) -> dict:
-    """采集并计算 QQQM V3.1 极简稳健建仓系统全部实时指标、历史周表与动态实证对照。"""
+    """采集并计算 QQQM V3.4 极简稳健建仓系统全部实时指标、历史周表与动态实证对照。"""
     data_dir = cache_dir.parent if cache_dir else COLLECTOR / ".cache"
     ndx_map, vix_map, baa_map, dff_map = _load_local_archive_series(data_dir)
     spx_map, nfci_map = _load_structural_archive_series(data_dir)
@@ -1637,7 +1724,7 @@ def collect_qqqm_system(
     if N < 400:
         if previous:
             return mark_qqqm_system_stale(previous, now, "美股核心历史序列不足 400 日")
-        raise ValueError("历史序列不足，无法计算 QQQM V3.3 系统")
+        raise ValueError("历史序列不足，无法计算 QQQM V3.4 系统")
 
     def ffill(src: dict[str, float], lag: int = 0) -> list[float | None]:
         res: list[float | None] = [None] * N

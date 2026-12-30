@@ -52,7 +52,7 @@ def fetch_quotes(now):
                 if code not in SECIDS or value is None or stamp is None:
                     continue
                 at = datetime.fromtimestamp(stamp, timezone.utc)
-                if at <= now + timedelta(minutes=1):
+                if at <= now:
                     quotes.setdefault(code, {"price": value, "quote_at": at.isoformat()})
         except FEED_ERRORS:
             continue
@@ -85,7 +85,7 @@ def fetch_tencent_quotes(codes, now):
             at = datetime.strptime(fields[30], "%Y%m%d%H%M%S").replace(tzinfo=BEIJING).astimezone(timezone.utc)
         except ValueError:
             continue
-        if value is not None and at <= now + timedelta(minutes=1):
+        if value is not None and at <= now:
             quotes[fields[2]] = {"price": value, "quote_at": at.isoformat()}
     return quotes
 
@@ -118,10 +118,19 @@ def collect_etfs(previous, now):
     for code in SECIDS:
         row = dict(previous_funds.get(code, {}))
         for source, field, incoming in (("quote", "quote_at", quotes.get(code, {})), ("nav", "nav_date", navs[code])):
-            if incoming and incoming[field] >= row.get(field, ""):
+            if incoming and incoming[field] >= (row.get(field) or ""):
                 row.update(incoming)
                 row.pop(f"{source}_error", None)
             else:
                 row[f"{source}_error"] = True
+        # Derive the trading date from the quote, never from a refresh or NAV date.
+        try:
+            at = datetime.fromisoformat(row.get("quote_at") or "")
+            if at.tzinfo is None or at > now or not positive_number(row.get("price")):
+                raise ValueError("Invalid quote")
+            row["quote_date"] = at.astimezone(BEIJING).date().isoformat()
+        except (TypeError, ValueError):
+            row.pop("quote_date", None)
+            row["quote_error"] = True
         funds[code] = row
     return {"checked": now.isoformat(), "funds": funds}

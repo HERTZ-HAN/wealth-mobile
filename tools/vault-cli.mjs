@@ -20,7 +20,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import readline from "node:readline";
+import readline from "node:readline/promises";
+import { spawnSync } from "node:child_process";
+import { isDeepStrictEqual } from "node:util";
+import { validateEncryptedVaultEnvelope } from "../cloud/src/worker.js";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -296,10 +299,10 @@ export function decryptVaultEnvelope(envelope, password) {
 /**
  * 终端无回显密码读取
  */
-function promptHidden(label) {
+function promptHidden(label, variable = "WEALTH_VAULT_PASSWORD") {
   return new Promise((resolve, reject) => {
     if (!process.stdin.isTTY) {
-      reject(new Error("非交互终端请通过环境变量 WEALTH_VAULT_PASSWORD 传入主密码"));
+      reject(new Error(`非交互终端请通过环境变量 ${variable} 提供密码`));
       return;
     }
     const stdin = process.stdin;
@@ -364,7 +367,7 @@ export function mergeHostUserState(plainObj, hostStatePath = DEFAULT_HOST_STATE_
   if (!host || typeof host !== "object") return { merged, hostMergedKeys: [] };
   const mergedKeys = [];
   for (const key of ["financingV32", "decisionJournal", "creditCushion", "qqqmStore", "semiProfile"]) {
-    if (Object.hasOwn(host, key) && host[key] !== undefined && host[key] !== null) {
+    if (Object.hasOwn(host, key)) {
       merged[key] = host[key];
       mergedKeys.push(key);
     }
@@ -373,38 +376,113 @@ export function mergeHostUserState(plainObj, hostStatePath = DEFAULT_HOST_STATE_
   const plainTs = Date.parse(merged.updatedAt || "") || 0;
   if (hostTs > plainTs) merged.updatedAt = host.updated_at;
   else if (!merged.updatedAt) merged.updatedAt = new Date().toISOString();
-  return { merged, hostMergedKeys: mergedKeys };
+  return { merged, hostMergedKeys: mergedKeys, hostUpdatedAt: host.updated_at || null };
 }
 
-async function pushEnvelopeToCloud(envelope, adminPassword, apiBase = DEFAULT_CLOUD_API_BASE) {
-  const authRes = await fetch(`${apiBase}/api/admin/auth`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+export function hostSummary(merged, hostUpdatedAt) {
+  const store = merged.qqqmStore;
+  const books = store?.books || {};
+  const main = books.b_main || books.b_usd_main || books[store?.bookOrder?.[0]] ||
+    books[store?.activeBookId] || Object.values(books)[0];
+  const name = String(main?.name || "无").replace(/[\p{C}\r\n]/gu, "").replace(/\d+(?:[.,]\d+)*/g, "＊").slice(0, 32);
+  const fills = Array.isArray(main?.fills) ? main.fills : [];
+  const latest = fills.map(f => f?.date).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().at(-1);
+  const held = Object.entries(merged.financingV32?.positions || {})
+    .filter(([symbol, p]) => /^(?:QQQ|\d{6})$/.test(symbol) && p?.status === "held").map(([s]) => s);
+  const history = merged.financingV32?.history;
+  const time = Number.isFinite(Date.parse(hostUpdatedAt)) ? new Date(hostUpdatedAt).toISOString() : "未读取";
+  return [
+    `主机时间 ${time}`,
+    `主账本「${name}」 · ${fills.length} 笔成交 · 最新 ${latest || "无"}`,
+    `V3.2 已开融资 ${held.join("、") || "无"} · 历史 ${Array.isArray(history) ? history.length : 0} 条`,
+    `安全垫 ${merged.creditCushion ? "有" : "无"} · SMH 参数 ${merged.semiProfile ? "有" : "无"}`,
+  ].join("\n");
+}
+
+export async function pushEnvelopeToCloud(envelope, adminPassword, apiBase = DEFAULT_CLOUD_API_BASE, request = fetch) {
+  if (!validateEncryptedVaultEnvelope(envelope)) throw new Error("未推送，请核对密文格式、大小与隐私审计结果");
+  const endpoint = new URL(apiBase);
+  if (endpoint.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(endpoint.hostname)) {
+    throw new Error("云端鉴权需要 HTTPS，请检查服务地址");
+  }
+  async function call(stage, route, options) {
+    let res;
+    try {
+      res = await request(apiBase + route, { ...options, redirect: "error", cache: "no-store",
+        signal: AbortSignal.timeout(15000) });
+    } catch {
+      throw new Error(`${stage}网络异常或超时，请检查网络和服务地址后重新核对云端版本`);
+    }
+    if (res.status !== 200) {
+      const hint = res.status === 401 ? "请检查管理员密码或重新认证" :
+        res.status === 409 ? "云端版本已变化，请先核对" : "请检查服务配置和密文格式后重试";
+      throw new Error(`${stage}失败 (HTTP ${res.status})，${hint}`);
+    }
+    const result = await res.json().catch(() => null);
+    if (result?.ok !== true) throw new Error(`${stage}响应异常，请检查同步服务后重试`);
+    return result;
+  }
+  const auth = await call("管理员鉴权", "/api/admin/auth", {
+    method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ password: adminPassword }),
   });
-  const authData = await authRes.json().catch(() => ({}));
-  if (!authRes.ok || !authData.token) {
-    throw new Error(authData.error || `云端管理员鉴权失败 (HTTP ${authRes.status})`);
-  }
-  const pushRes = await fetch(`${apiBase}/api/vault/blob`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${authData.token}`,
-    },
+  if (!auth.token) throw new Error("管理员鉴权未返回令牌，请检查服务配置");
+  const pushed = await call("云端推送", "/api/vault/blob", {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${auth.token}` },
     body: JSON.stringify({ envelope, force: true }),
   });
-  const pushData = await pushRes.json().catch(() => ({}));
-  if (!pushRes.ok || !pushData.ok) {
-    throw new Error(pushData.error || `云端盲密文推送失败 (HTTP ${pushRes.status})`);
+  const check = await call("云端回查", "/api/vault/blob", { method: "GET" });
+  if (!Number.isSafeInteger(pushed.revision) || pushed.revision < 1 || check.exists !== true ||
+      pushed.revision !== check.revision || pushed.vaultUpdatedAt !== envelope.updatedAt ||
+      check.vaultUpdatedAt !== envelope.updatedAt || !isDeepStrictEqual(check.envelope, envelope)) {
+    throw new Error("云端回查版本、时间或密文不一致，未确认同步成功。请检查是否有其他设备推送，再核对后重试");
   }
-  return pushData;
+  return pushed;
+}
+
+async function pushAndReport(envelope, masterPassword = null) {
+  let admin = process.env.WEALTH_ADMIN_PASSWORD;
+  if (!admin) {
+    admin = await promptHidden(masterPassword
+      ? "请输入管理员密码（仅当两者相同且同意将主密码用于云端鉴权时直接回车） "
+      : "请输入云端管理员密码 ", "WEALTH_ADMIN_PASSWORD");
+    if (!admin && masterPassword) admin = masterPassword;
+  }
+  if (!admin) throw new Error("未输入管理员密码，未推送");
+  const result = await pushEnvelopeToCloud(envelope, admin);
+  console.log(`✅ 云端回查一致 · revision=${result.revision} · updatedAt=${result.vaultUpdatedAt}`);
+}
+
+async function auditAndPush(envelope, password) {
+  console.log("\n2) 正在执行隐私审计…");
+  const audit = spawnSync(process.execPath, [path.join(__dirname, "audit_privacy.mjs")],
+    { stdio: "inherit", env: { PATH: process.env.PATH } });
+  if (audit.status !== 0) throw new Error("隐私审计未通过，已停止推送");
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const prompt = new AbortController();
+  rl.once("close", () => prompt.abort());
+  rl.once("SIGINT", () => prompt.abort());
+  let answer;
+  try {
+    answer = await rl.question(`\n3) 核对摘要后，是否覆盖 ${new URL(DEFAULT_CLOUD_API_BASE).host} 的云端密文并回查？[Y/n] `,
+      { signal: prompt.signal });
+  } catch {
+    throw new Error("未收到推送确认，已停止，未推送到云端");
+  } finally {
+    rl.close();
+  }
+  if (!/^(?:y|yes)?$/i.test(answer.trim())) {
+    console.log("已跳过云端推送，仅生成本地密文。");
+    return;
+  }
+  await pushAndReport(envelope, password);
 }
 
 async function main() {
   const [cmd, arg1, arg2] = process.argv.slice(2);
-  if (!cmd || !["encrypt", "decrypt", "verify", "encrypt-multi", "verify-multi", "push-cloud"].includes(cmd)) {
+  if (!cmd || !["encrypt", "decrypt", "verify", "encrypt-multi", "verify-multi", "push-cloud", "sync"].includes(cmd)) {
     console.log(`用法：
+  node tools/vault-cli.mjs sync          [单账号明文JSON] [密文输出路径]（合并主机、审计、可选推送并回查）
   node tools/vault-cli.mjs encrypt       [单账号明文JSON] [密文输出路径]（自动合并主机 user-state.json）
   node tools/vault-cli.mjs push-cloud    [密文路径，默认 public/data/vault.enc.json]（秒推盲密文至 otterwealth.win）
   node tools/vault-cli.mjs encrypt-multi [多账号明文JSON，默认 tools/accounts-vault.local.json] [密文输出路径]
@@ -420,10 +498,7 @@ async function main() {
       throw new Error(`找不到密文文件：${encPath}`);
     }
     const envelope = JSON.parse(fs.readFileSync(encPath, "utf8"));
-    const adminPwd = process.env.WEALTH_ADMIN_PASSWORD || process.env.WEALTH_VAULT_PASSWORD
-      || await promptHidden("请输入云端管理员密码（与主密码一致时直接输入，输入隐藏）：");
-    const res = await pushEnvelopeToCloud(envelope, adminPwd);
-    console.log(`✅ 盲密文已秒级推送至 ${DEFAULT_CLOUD_API_BASE}/api/vault/blob（revision=${res.revision}，时间 ${res.vaultUpdatedAt}）`);
+    await pushAndReport(envelope);
     return;
   }
 
@@ -468,7 +543,7 @@ async function main() {
     return;
   }
 
-  if (cmd === "encrypt") {
+  if (cmd === "encrypt" || cmd === "sync") {
     const inputPath = path.resolve(arg1 || DEFAULT_PLAIN_PATH);
     const outputPath = path.resolve(arg2 || DEFAULT_ENC_PATH);
     if (!fs.existsSync(inputPath)) {
@@ -478,8 +553,16 @@ async function main() {
     }
     const rawObj = JSON.parse(fs.readFileSync(inputPath, "utf8"));
     const skipHost = process.env.WEALTH_SKIP_HOST_MERGE === "1";
-    const { merged, hostMergedKeys } = skipHost ? { merged: rawObj, hostMergedKeys: [] } : mergeHostUserState(rawObj);
-    merged.updatedAt = new Date().toISOString();
+    const { merged, hostMergedKeys, hostUpdatedAt } = skipHost
+      ? { merged: rawObj, hostMergedKeys: [] } : mergeHostUserState(rawObj);
+    if (cmd === "sync" && (!hostMergedKeys.length || !Number.isFinite(Date.parse(hostUpdatedAt)))) {
+      throw new Error("未读取到有效的主机档案，请先刷新桌面导览并检查本机同步状态");
+    }
+    console.log(hostSummary(merged, hostUpdatedAt));
+    if (hostMergedKeys.length && (!hostMergedKeys.includes("qqqmStore") || !hostMergedKeys.includes("semiProfile"))) {
+      console.warn("⚠️ 主机档案缺少账本或 SMH 参数，缺失部分沿用草稿，请核对后再推送。");
+    }
+    if (!merged.updatedAt) merged.updatedAt = new Date().toISOString();
     const password = await getPassword(true);
     const envelope = encryptVaultPayload(merged, password);
     // 立即自检一次解密一致性
@@ -490,12 +573,7 @@ async function main() {
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     fs.writeFileSync(outputPath, JSON.stringify(envelope, null, 2) + "\n", "utf8");
     console.log(`✅ 端到端 AES-256-GCM 加密成功并完成自检！`);
-    if (hostMergedKeys.length) {
-      console.log(`   已自动合并桌面主机最新状态：${hostMergedKeys.join("、")}`);
-    }
-    console.log(`   输出密文：${outputPath}`);
-    console.log(`   迭代强度：PBKDF2-SHA256 × ${VAULT_ITERATIONS.toLocaleString()} 次`);
-    console.log(`   提醒：请切勿将明文文件 ${path.basename(inputPath)} 上传到任何云端仓库。`);
+    if (cmd === "sync") await auditAndPush(envelope, password);
     return;
   }
 
@@ -529,8 +607,8 @@ async function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((err) => {
-    console.error(`❌ ${err.message}`);
+  await main().catch((err) => {
+    console.error(`❌ ${err instanceof SyntaxError ? "JSON 格式错误，请检查输入文件" : err.message}`);
     process.exit(1);
   });
 }

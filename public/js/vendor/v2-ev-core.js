@@ -4,6 +4,68 @@
   const fmt = new Intl.NumberFormat("zh-CN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const pct = (v, signed = false) => Number.isFinite(v) ? (signed && v > 0 ? "+" : "") + fmt.format(v) + "%" : "—";
 
+  // Keep the printed value on the same side of the gate as the unrounded observation.
+  function formatVol(value, threshold = 30, digits = 1) {
+    if (!Number.isFinite(value) || value < 0) return "待核验";
+    const shown = value.toFixed(digits);
+    return (value < threshold && Number(shown) >= threshold ? String(value) : shown) + "%";
+  }
+
+  function termRatio(stress) {
+    if (stress && Object.hasOwn(stress, "ratio"))
+      return Number.isFinite(stress.ratio) && stress.ratio > 0 ? stress.ratio : null;
+    // Older snapshots carry just the two quotes.
+    const {vix, vix3m} = stress?.series || {};
+    if (![vix?.value, vix3m?.value].every(v => Number.isFinite(v) && v > 0) || vix.date !== vix3m.date) return null;
+    return vix.value / vix3m.value;
+  }
+
+  function formatTerm(ratio) {
+    if (!Number.isFinite(ratio) || ratio <= 0) return "待核验";
+    if (ratio === 1) return "持平（1.000）";
+    const shown = ratio.toFixed(3);
+    return (ratio > 1 ? "倒挂" : "正常") + "（" + (Number(shown) === 1 ? ratio : shown) + "）";
+  }
+
+  const semiGates = {
+    baa_green: "信用双绿", deep_dd: "近252日收盘回撤达20%", vol_calm: "波动回落至 <45%",
+    above_ma20_3d: "连续3日站稳20日线", ma20_up: "20日线上行",
+  };
+
+  // Check the published five gates against observable inputs, never synthesize a buy signal.
+  function inspectSemi(semi) {
+    const m = semi?.metrics || {};
+    const t = semi?.triggers || {};
+    const checks = t.buy_checklist;
+    const state = semi?.signal?.state;
+    const credit = semi?.credit_ladder?.macro_state;
+    const ids = Object.keys(semiGates);
+    const complete = Array.isArray(checks) && checks.length === ids.length &&
+      ids.every(id => checks.some(c => c?.id === id && typeof c.passed === "boolean"));
+    const missing = complete ? checks.filter(c => !c.passed).map(c => c.id) : [];
+    const count = complete ? ids.length - missing.length : null;
+    const knownCredit = ["green", "red"].includes(credit);
+    const observed = {
+      baa_green: knownCredit ? credit === "green" : null,
+      deep_dd: Number.isFinite(m.dd_252) ? m.dd_252 <= -20 : null,
+      vol_calm: Number.isFinite(m.vol20) ? m.vol20 < 45 : null,
+      above_ma20_3d: m.above_ma20_3d, ma20_up: m.ma20_up,
+    };
+    const hot = m.dev200 >= 40;
+    const expected = hot ? "red" : m.vol20 >= 45 ? "orange" : credit === "red" ? "warn" : count === 5 ? "blue" : "green";
+    const conflict = (complete && checks.some(c => typeof observed[c.id] === "boolean" && observed[c.id] !== c.passed)) ||
+      (Number.isFinite(m.vol20) && ((state === "orange" && m.vol20 < 45) || (state === "blue" && m.vol20 >= 45))) ||
+      (Number.isFinite(m.dev200) && state != null && (state === "red") !== hot) ||
+      (state === "blue" && complete && count !== 5) ||
+      (state != null && complete && knownCredit && Number.isFinite(m.vol20) && state !== expected) ||
+      (t.vol_red_threshold != null && t.vol_red_threshold !== 45) ||
+      (t.overheat_red_dev_pct != null && t.overheat_red_dev_pct !== 40);
+    const valid = !semi?.error && !semi?.stale && !conflict && complete && knownCredit && state === expected &&
+      Number.isFinite(m.vol20) && m.vol20 >= 0;
+    return {valid, conflict, count, missing, reason: valid ? "" : conflict ? "数据冲突 · 待核验" : "数据待核验",
+      missingText: missing.map(id => semiGates[id]).join("、")};
+  }
+
   function pickMarketValuation(snapshot, symbol = "QQQ") {
     const qqq = snapshot?.readings?.[symbol] || {};
     const topTtm = snapshot?.valuation?.markets?.find?.(m => m.symbol === symbol);
@@ -21,7 +83,7 @@
   }
 
   function summarizeDomesticPremiums(snapshot) {
-    // Prefer V3.3 live NAV estimates.
+    // Prefer the B1 live NAV estimates.
     const cnItems = (snapshot?.qqqm_system?.cn_etfs?.items || []).filter(
       it => it?.status === "ready" && Number.isFinite(it.est_prem_pct)
     );
@@ -612,13 +674,13 @@
     const gray = v32State === "可开" && vol20 >= 25 && vol20 < 30;
     const risks = [];
     if (gray) {
-      risks.push(`今日波动 ${vol20.toFixed(2)}%，距 30% 禁开线仅差 ${(30 - vol20).toFixed(2)} 个百分点。`);
+      risks.push(`周检波动 ${formatVol(vol20, 30, 2)}，距 30% 禁开线${30 - vol20 < .005 ? '不足 0.005' : '还差 ' + (30 - vol20).toFixed(2)} 个百分点。`);
       if (key === "repair_green" && dev200 < 0) {
         risks.push("原研究中，波动 25–30% 且年线下双绿修复的新开仅 4 次（最近一次在 2016-02），样本极少，切勿当成确定性信号。");
       }
     }
     if (key === "option_a") {
-      risks.push(`${Number.isFinite(dd2y) ? "" : "缺少两年回撤，需核验是否高于 −3%。"}关于高位改开半档的历史检验目前还没有明确结论，仅作防追高提醒。`);
+      risks.push(`${Number.isFinite(dd2y) ? "" : "距历史最高收盘的读数缺失，需核验是否高于 −3%。"}关于高位改开半档的历史检验目前还没有明确结论，仅作防追高提醒。`);
     }
     if (blocked) risks.push("全期基线只描述历史表现，不能据此新开。");
     const action = v32Execution(snapshot, latest, blocked);
@@ -627,13 +689,13 @@
       dev200: Number.isFinite(dev200) ? dev200 : null, dd2y: Number.isFinite(dd2y) ? dd2y : null,
       evLabel: odds.isFullBase ? "全期期望" : "期望（收缩后）",
       tone: blocked ? "danger" : gray || hot || odds.evVal < 0 ? "warn" : key === "full" ? "neutral" : "ok"};
-    const stats = `${odds.horizonLabel} · ${viz.evLabel} ${signedText(odds.evVal)}% · Ω ${odds.omega?.toFixed(2) ?? "—"} · 胜率 ${odds.wr.toFixed(1)}%（${odds.sampleLabel}）`;
+    const stats = `${odds.horizonLabel} · ${viz.evLabel} ${signedText(odds.evVal)}% · Ω ${odds.omega?.toFixed(2) ?? "—"} · ${odds.isFullBase ? '基准' : '收缩'}胜率 ${odds.wr.toFixed(1)}%（${odds.sampleLabel}）`;
     return {id: "v32", account: "账户 A · 两融 V3.2", name: "两融 V3.2", regime, action, viz, stats,
       level: odds.sampleLabel, cioView: risks.join("") || odds.sampleNote};
   }
 
   function buildDynamicEvCards(snapshot, opts = {}) {
-    // 2. Account B1 · V3.4 (Plan A2) QQQM Entry (27y 1,407-week rolling 1Y prior, Neff = 27.1 independent years)
+    // 2. Account B1 · Plan A2 QQQM Entry (27y 1,407-week rolling 1Y prior, Neff = 27.1 independent years)
     // 严格隔离旧 EV 分桶口径：45/65 历史分桶系基于原 odds_score 校准，绝不把 M35 混入旧分桶，且严禁 Number(null)===0！
     const qSys = snapshot?.qqqm_system || {};
     const qTowers = qSys.towers || {};
@@ -645,9 +707,9 @@
     const qMode = qReg.code || (qReg.id === "defense_36w" || qReg.id === "defense_24w" ? "R" : qReg.id === "normal_3w" || qReg.id === "normal_6w" || qReg.id === "green_6w" ? "G" : "");
     const qqqmPrior = {ev: 13.14, wr: 79.7, avgWin: 21.45, avgLoss: -19.43, p20: -0.3, p50: 14.2, p80: 29.0};
     let qqqmRegime = "待刷新";
-    let qqqmLevel = "等待周五赔率塔读数";
-    let qqqmCio = "闲钱建仓的核心是克服“买早了套牢、买晚了踏空”的内耗，按方案 A2 周锁节奏机械执行最省心。";
-    let qqqmAction = "有新闲钱按周五锁定节奏纯时间买入，不猜底。";
+    let qqqmLevel = "等待周锁读数";
+    let qqqmCio = "方案 A2 需核对正式周锁与建仓排期。";
+    let qqqmAction = "周锁待核验，暂停执行参考。";
     let qqqmTone = "neutral";
     let qqqmBucket = {
       ...qqqmPrior, rr: 1.10, nRaw: 1407, neff: 27.1, nRawUnit: "周", neffUnit: "独立年", isFullBase: true,
@@ -655,9 +717,9 @@
 
     if (qMode === "G") {
       qqqmRegime = `绿灯顺风区（3 周 4 笔${qM35 !== null ? ` · 估值节奏位 ${qM35.toFixed(0)}` : qOdds !== null ? ` · 恐慌分 ${qOdds.toFixed(0)}` : ""}）`;
-      qqqmLevel = `宏观与趋势双顺风水位（15.5 个独立年高置信验证，顺风加速入场区）`;
-      qqqmCio = "我的判断：市场健康上行时慢慢拖反而白交等待成本。现在顺风胜率极高（收缩胜率超 85%），存量资金按方案 A2 直接 3 周 4 笔（每周 25%）干脆买进去，早日享受复利。";
-      qqqmAction = "快买：首笔 25%，此后每周（每 5 交易日）买 25%。";
+      qqqmLevel = "宏观与趋势双顺风";
+      qqqmCio = "顺风组按历史周度样本统计。分批日期以方案 A2 周锁排期为准。";
+      qqqmAction = "顺风节奏为 3 周 4 笔，核对执行台的下一笔排期。";
       qqqmTone = "ok";
       qqqmBucket = {
         ev: 17.61, wr: 87.1, avgWin: 22.20, avgLoss: -13.33, rr: 1.67,
@@ -665,13 +727,13 @@
       };
     } else if (qMode === "R" && Number.isFinite(qOdds) && qOdds >= 65) {
       qqqmRegime = `防守深跌高赔率区（36 周 10 笔${qPanic ? " · 🔥恐慌双倍" : ""} · 赔率分 ${qOdds.toFixed(1)}）`;
-      qqqmLevel = `中深跌高赔率建仓带（赔率分 ${qOdds.toFixed(1)}/100 已跌出便宜货，但历史仅 4.5 个独立年走过类似深坑）`;
+      qqqmLevel = `中深跌分组（赔率分 ${qOdds.toFixed(1)}/100）`;
       qqqmCio = qPanic
-        ? "我的判断：当前防守期已触发 VIX ≥ 35 且回撤 ≥ 15% 极端恐慌双阈值——200 次安慰剂检验全胜的真抄底窗口！已有成交满 10 交易日冷却可提前双倍吃笔，其余仍守 36 周慢接护城河。"
-        : "我的判断：跌到这里很多人会急着一把梭怕踏空，方案 A2 拉长到 36 周 10 笔按月慢买，把最倒霉的 P20 亏损从 −17% 进一步压缩至 −10.2%；只有真跌出 VIX≥35 且回撤≥15% 极端恐慌才提前双倍吃笔。";
+        ? "恐慌条件已触发，仍需核对上次成交和冷却期。"
+        : "历史深跌样本有限，防守节奏以正式周锁为准。";
       qqqmAction = qPanic
-        ? "🔥 防守恐慌双倍吃笔激活：距上笔满 10 交易日可提前买双倍份额，余钱继续放短债吃息。"
-        : "按月慢买（首笔 10%，每 20 交易日 10%），仅遇 VIX≥35 且回撤≥15% 满 10 日双倍吃笔。";
+        ? "核对执行台的冷却期与恐慌加速排期。"
+        : "防守期按月慢买，核对执行台的下一笔排期。";
       qqqmTone = "warn";
       qqqmBucket = {
         ev: 13.44, wr: 72.3, avgWin: 27.63, avgLoss: -23.68, rr: 1.17,
@@ -679,9 +741,9 @@
       };
     } else if (qMode === "R" && Number.isFinite(qOdds) && qOdds < 45) {
       qqqmRegime = `防守高位破位区（36 周 10 笔${qPanic ? " · 🔥恐慌双倍" : ""} · 赔率分 ${qOdds.toFixed(1)}）`;
-      qqqmLevel = `高位刚破位危险水位（赔率分仅 ${qOdds.toFixed(1)}/100，估值与跌幅均未消化充分）`;
-      qqqmCio = "我的判断：这是最容易在半山腰接飞刀的位置！方案 A2 将子弹进一步拉长至 36 周 10 笔（首笔仅 10% 试水），绝不在高位破位初期打光弹药。";
-      qqqmAction = "严守 36 周按月慢接（每笔 10%），绝不提前打光子弹。";
+      qqqmLevel = `高位破位分组（赔率分 ${qOdds.toFixed(1)}/100）`;
+      qqqmCio = "高位破位样本的历史分布仅供对照，仍按周锁复核节奏。";
+      qqqmAction = "防守期按月慢买，核对执行台的下一笔排期。";
       qqqmTone = "danger";
       qqqmBucket = {
         ev: -0.24, wr: 64.1, avgWin: 13.35, avgLoss: -24.45, rr: 0.55,
@@ -690,8 +752,8 @@
     } else if (qMode === "R") {
       qqqmRegime = `防守中度回调区（36 周 10 笔${qPanic ? " · 🔥恐慌双倍" : ""}${Number.isFinite(qOdds) ? " · 赔率分 " + qOdds.toFixed(1) : ""}）`;
       qqqmLevel = `中度回调过渡水位（赔率逐步改善，但趋势仍未翻多）`;
-      qqqmCio = "我的判断：现在不上不下，稳步按 36 周 10 笔按月慢买积累筹码；若出现极端恐慌（VIX≥35 且回撤≥15%）自动触发双倍吃笔，若站稳年线全绿则自动切回 3 周快买。";
-      qqqmAction = "按月慢买（每 20 交易日 10%），待站稳 MA200−2% 且双灯绿后自动切回 3 周快买。";
+      qqqmCio = "回调组的独立样本较少，周中预览不改变本周节奏。";
+      qqqmAction = "防守期按月慢买，核对执行台的下一笔排期。";
       qqqmTone = "warn";
       qqqmBucket = {
         ev: 14.13, wr: 81.4, avgWin: 19.67, avgLoss: -10.14, rr: 1.94,
@@ -699,7 +761,7 @@
       };
     }
     const qqqmShrunk = applyBayesianShrinkage(qqqmBucket, qqqmPrior, 6);
-    const qqqmStats = `收缩 1Y EV ${qqqmShrunk.evVal >= 0 ? "+" : ""}${qqqmShrunk.evVal.toFixed(1)}% · Ω ${qqqmShrunk.omega.toFixed(2)} · 胜率 ${qqqmShrunk.wr}%（原始 ${qqqmShrunk.rawEv >= 0 ? "+" : ""}${qqqmShrunk.rawEv.toFixed(1)}% · ${qqqmShrunk.nRaw}周 / Neff=${qqqmShrunk.neff}独立年）`;
+    const qqqmStats = `收缩 1Y EV ${qqqmShrunk.evVal >= 0 ? "+" : ""}${qqqmShrunk.evVal.toFixed(1)}% · Ω ${qqqmShrunk.omega.toFixed(2)} · ${qqqmShrunk.isFullBase ? '基准' : '收缩'}胜率 ${qqqmShrunk.wr}%（原始 ${qqqmShrunk.rawEv >= 0 ? "+" : ""}${qqqmShrunk.rawEv.toFixed(1)}% · ${qqqmShrunk.nRaw}周 / Neff=${qqqmShrunk.neff}独立年）`;
     const qqqmViz = {
       ...qqqmShrunk,
       tone: qqqmTone,
@@ -715,25 +777,25 @@
     // 3. Account B2 · SMH (20% flat tax, 25y 1,228-week real empirical prior)
     const semi = snapshot?.semiconductor || {};
     const sm = semi.metrics || {};
+    const gates = inspectSemi(semi);
     const sSig = semi.signal?.state || "";
-    const sDev = Number(sm.dev200);
-    const sDd = Number(sm.dd_252 ?? sm.dd_ath);
-    const sVol = Number(sm.vol20);
+    const sDev = v32Number(sm.dev200);
+    const sDd = v32Number(sm.dd_252 ?? sm.dd_ath);
+    const sVol = v32Number(sm.vol20);
     const smhPrior = {ev: 19.61, wr: 68.7, avgWin: 36.80, avgLoss: -18.12, muPos: 25.28, muNeg: 5.67, p20: -8.9, p50: 18.2, p80: 47.4};
     let smhRegime = "待刷新";
     let smhLevel = "等待最新半导体收盘读数";
-    let smhCio = "在 20% 扁平资本利得税下，频繁波段几乎全是给税务局打工，核心纪律是低换手拿住周期红利。";
-    let smhAction = "20% 扁平税下优先低换手持有，蓝灯仅动账户外新钱。";
+    let smhCio = "历史收益分组仅供研究，仓位与税费另行核对。";
+    let smhAction = "等待执行台核验。";
     let smhTone = "neutral";
     let smhBucket = {
       ...smhPrior, rr: 2.03, nRaw: 1228, neff: 25.0, nRawUnit: "周", neffUnit: "独立年", isFullBase: true,
     };
 
     if (Number.isFinite(sVol) && sVol >= 45 && Number.isFinite(sDd) && sDd <= -25) {
-      smhRegime = `深跌高波踩踏区（回撤 ${sDd.toFixed(1)}% · Vol ${sVol.toFixed(1)}%）`;
-      smhLevel = `极端踩踏高波水位（回撤 ${sDd.toFixed(1)}% 且波动高达 ${sVol.toFixed(1)}%，市场正在暴力出清筹码）`;
-      smhCio = "我的判断：挤完小样本水分后未来 1 年稳健期望仍有 +24.5%（Ω 4.04），所以我态度很明确——手里筹码绝不割肉！但 92% 的剧烈波动说明血还没止住（历史半年内常再摔 15%+），现在抄底极易挨打，安心装死等波动回落到 45% 以下蓝灯再动账户外新钱。";
-      smhAction = "彻底装死拿住底仓：不割肉、不抄底，静待 Vol < 45% 蓝灯亮起。";
+      smhRegime = `深跌高波踩踏区（回撤 ${sDd.toFixed(1)}% · Vol ${formatVol(sVol, 45)}）`;
+      smhLevel = `深跌高波分组（回撤 ${sDd.toFixed(1)}% · 波动 ${formatVol(sVol, 45)}）`;
+      smhCio = "该组独立样本有限，历史收益不能解除高波冻结。";
       smhTone = "warn";
       smhBucket = {
         ev: 29.47, wr: 71.4, avgWin: 55.95, avgLoss: -36.64, muPos: 39.95, muNeg: 10.48, rr: 1.53,
@@ -741,19 +803,17 @@
       };
     } else if (Number.isFinite(sDev) && sDev >= 40) {
       smhRegime = `极端泡沫区（dev200 +${sDev.toFixed(1)}% ≥ +40%）`;
-      smhLevel = `极热泡沫透支水位（超年线 +${sDev.toFixed(1)}%，未来 1 年中位数大幅塌陷至 +6% 附近）`;
-      smhCio = "我的判断：半导体已涨到极度拥挤区，此时继续满载仓位的风险远大于收益。虽然卖出要交 20% 税，但若仓位已超家庭风控红线，此刻是为了保命主动削峰的唯一合理窗口。";
-      smhAction = "若仓位超家庭安全红线，可为控风险削峰回 12% 安全线。";
+      smhLevel = `极热分组（超年线 +${sDev.toFixed(1)}%）`;
+      smhCio = "极热灯优先，核对实际超配、目标权重与税费。";
       smhTone = "danger";
       smhBucket = {
         ev: 13.49, wr: 62.7, avgWin: 31.08, avgLoss: -16.09, muPos: 19.49, muNeg: 6.00, rr: 1.93,
         p20: -16.0, p50: 6.2, p80: 43.6, nRaw: 51, neff: 6.0, nRawUnit: "周", neffUnit: "独立年", isFullBase: false,
       };
     } else if (sSig === "blue") {
-      smhRegime = `深跌企稳蓝灯区（Vol ${Number.isFinite(sVol) ? sVol.toFixed(1) + "%" : "<45%"}）`;
-      smhLevel = `深跌止血后的黄金击球水位（恐慌退潮 Vol < 45%，历史 Ω 高达 5.3+）`;
-      smhCio = "我的判断：这是半导体最难得的高胜算窗口——跌得够深且不再乱蹦。但请牢记 20% 扁平税铁律：只用账户外新钱分批捡便宜，千万别卖掉浮盈 QQQ 来换仓，白白交税反而跑输纯持有。";
-      smhAction = "只用账户外新钱分批补仓，严禁卖浮盈 QQQ 换仓（防 20% 双向税耗）。";
+      smhRegime = `深跌企稳蓝灯区（Vol ${formatVol(sVol, 45)}）`;
+      smhLevel = "深跌企稳蓝灯分组";
+      smhCio = "蓝灯需同时满足五项条件，仍须核对美元账户目标权重缺口。";
       smhTone = "ok";
       smhBucket = {
         ev: 27.88, wr: 79.7, avgWin: 41.68, avgLoss: -26.26, muPos: 33.22, muNeg: 5.33, rr: 1.59,
@@ -761,9 +821,7 @@
       };
     } else if (Number.isFinite(sDev) && sDev >= 5) {
       smhRegime = `主升巡航区（dev200 +${sDev.toFixed(1)}%）`;
-      smhLevel = `高置信主升肥肉段（20 个独立年验证，Ω 5.58 属全周期最舒服的持仓区间）`;
-      smhCio = "我的判断：千万别手痒“涨了 15% 就想落袋为安”！PREREG 26 年实证早已证明，在 +5%~+30% 主升段中途卖出会让你既白交 20% 税、又卖飞后半段主升浪，安心躺赢才是大智慧。";
-      smhAction = "躺赢不卖！切勿在 +5%~+30% 主升段中途过早减仓白交 20% 税。";
+      smhLevel = "主升巡航分组";
       smhTone = "ok";
       smhBucket = {
         ev: 21.00, wr: 69.2, avgWin: 36.40, avgLoss: -13.60, muPos: 25.19, muNeg: 4.19, rr: 2.68,
@@ -771,17 +829,29 @@
       };
     } else if (Number.isFinite(sDev)) {
       smhRegime = `均线下弱势观察区（dev200 ${sDev.toFixed(1)}%）`;
-      smhLevel = `均线下磨底震荡水位（20 个独立年验证，涨跌拉锯较耗心态）`;
-      smhCio = "我的判断：虽然短期走势磨人，但长周期期望依然是正的（+16.7% · Ω 3.4）。此时折腾换仓毫无意义，稳拿底仓等下一轮半导体周期抬头即可。";
-      smhAction = "稳拿底仓不瞎动，等待波动率与均线企稳信号。";
+      smhLevel = "均线附近及下方观察分组";
       smhTone = "neutral";
       smhBucket = {
         ev: 15.89, wr: 66.7, avgWin: 35.01, avgLoss: -22.40, muPos: 23.35, muNeg: 7.46, rr: 1.56,
         p20: -13.0, p50: 13.6, p80: 43.5, nRaw: 490, neff: 20.0, nRawUnit: "周", neffUnit: "独立年", isFullBase: false,
       };
     }
+    // EV buckets are descriptive. Only the formal lamp and its checklist determine the action.
+    if (!gates.valid && (gates.conflict || sSig === "blue")) {
+      smhRegime = smhLevel = smhCio = gates.reason;
+      smhTone = "neutral";
+    } else if (sSig === "orange") {
+      smhTone = "warn";
+      smhCio = "橙灯冻结，波动收敛后仍需核验全部买点条件。";
+    }
+    smhCio = `SMH 20 日波动 ${formatVol(sVol, 45)}。${smhCio}`;
+    smhAction = gates.valid ? {
+      orange: "橙灯冻结，暂停补仓。", red: "红灯优先，复核超配和税费。",
+      warn: "信用红灯，暂停回补。", green: "核对持仓走廊，继续观察。",
+      blue: "五项通过，仅核对账户外新钱与目标缺口，严禁卖浮盈 QQQ 换仓。",
+    }[sSig] : `${gates.reason}，暂停执行参考。`;
     const smhShrunk = applyBayesianShrinkage(smhBucket, smhPrior, 6);
-    const smhStats = `收缩 1Y EV ${smhShrunk.evVal >= 0 ? "+" : ""}${smhShrunk.evVal.toFixed(1)}% · Ω ${smhShrunk.omega.toFixed(2)} · 胜率 ${smhShrunk.wr}%（原始 ${smhShrunk.rawEv >= 0 ? "+" : ""}${smhShrunk.rawEv.toFixed(1)}% · ${smhShrunk.nRaw}周 / Neff=${smhShrunk.neff}独立年）`;
+    const smhStats = `收缩 1Y EV ${smhShrunk.evVal >= 0 ? "+" : ""}${smhShrunk.evVal.toFixed(1)}% · Ω ${smhShrunk.omega.toFixed(2)} · ${smhShrunk.isFullBase ? '基准' : '收缩'}胜率 ${smhShrunk.wr}%（原始 ${smhShrunk.rawEv >= 0 ? "+" : ""}${smhShrunk.rawEv.toFixed(1)}% · ${smhShrunk.nRaw}周 / Neff=${smhShrunk.neff}独立年）`;
     const smhViz = {
       ...smhShrunk,
       tone: smhTone,
@@ -789,14 +859,14 @@
       rangeMin: -46,
       rangeMax: 78,
       dev200: Number.isFinite(sDev) ? Number(sDev.toFixed(1)) : null,
-      vol20: Number.isFinite(sVol) ? Number(sVol.toFixed(1)) : null,
+      vol20: Number.isFinite(sVol) ? sVol : null,
       scaleLabel: "SMH 均线水位尺（+5%主升 / +40%极热）",
     };
 
     return [
       v32Card(snapshot, opts.v32Horizon),
-      {id: "qqqm", account: "账户 A · 建仓 V3.3", regime: qqqmRegime, level: qqqmLevel, cioView: qqqmCio, stats: qqqmStats, action: qqqmAction, viz: qqqmViz},
-      {id: "smh", account: "账户 B · SMH (20%税)", regime: smhRegime, level: smhLevel, cioView: smhCio, stats: smhStats, action: smhAction, viz: smhViz},
+      {id: "qqqm", account: "账户 B1 · 方案 A2", regime: qqqmRegime, level: qqqmLevel, cioView: qqqmCio, stats: qqqmStats, action: qqqmAction, viz: qqqmViz},
+      {id: "smh", account: "账户 B2 · SMH (20%税)", regime: smhRegime, level: smhLevel, cioView: smhCio, stats: smhStats, action: smhAction, viz: smhViz},
     ];
   }
 
@@ -878,23 +948,21 @@
     const vix = v32Number(vs?.series?.vix?.value);
     const vix3m = v32Number(vs?.series?.vix3m?.value);
     const vvix = v32Number(vs?.series?.vvix?.value);
-    const ratio = Number.isFinite(v32Number(vs?.ratio))
-      ? Number(vs.ratio)
-      : (Number.isFinite(vix) && Number.isFinite(vix3m) && vix3m > 0 ? Number((vix / vix3m).toFixed(3)) : null);
+    const ratio = termRatio(vs);
     const qqq = snapshot?.readings?.QQQ || {};
     const rvDaily = v32Number(qqq.history?.at(-1)?.volatility);
     const rvWeekly = v32Number(qqq.weekly?.at(-1)?.volatility);
-    const rv20 = Number.isFinite(rvDaily) ? Number(rvDaily.toFixed(1)) : (Number.isFinite(rvWeekly) ? Number(rvWeekly.toFixed(1)) : null);
+    const rv20 = Number.isFinite(rvDaily) ? rvDaily : Number.isFinite(rvWeekly) ? rvWeekly : null;
 
     let options = null;
     if (Number.isFinite(vix) && vix > 0) {
       const qqqBetaVol = 1.25; // Empirical NDX/SPX implied volatility beta
       const ivQqq30 = Number((vix * qqqBetaVol).toFixed(1));
-      const ivQqq90 = Number.isFinite(vix3m) ? Number((vix3m * qqqBetaVol).toFixed(1)) : null;
+      const ivQqq90 = Number.isFinite(vix3m) && vix3m > 0 ? Number((vix3m * qqqBetaVol).toFixed(1)) : null;
       const volSpread = rv20 !== null ? Number((ivQqq30 - rv20).toFixed(1)) : null;
-      const termInverted = ratio !== null && ratio >= 1;
+      const termInverted = ratio === null ? null : ratio > 1;
       let tone = "neutral", regime = "期权与实测波动对照";
-      if (volSpread !== null && volSpread <= -8 && !termInverted) {
+      if (volSpread !== null && volSpread <= -8 && termInverted === false) {
         tone = "warn";
         regime = "期权定价显著低于近期实测波动（负 VRP）";
       } else if ((ratio !== null && ratio >= 1.05) || (Number.isFinite(vvix) && vvix >= 115) || vix >= 32) {
@@ -914,11 +982,13 @@
         ratio,
         vvix: Number.isFinite(vvix) ? Number(vvix.toFixed(1)) : null,
         rv20,
-        rvWeekly: Number.isFinite(rvWeekly) ? Number(rvWeekly.toFixed(1)) : null,
+        rvWeekly: Number.isFinite(rvWeekly) ? rvWeekly : null,
         ivQqq30,
         ivQqq90,
         volSpread,
         termInverted,
+        termLabel: formatTerm(ratio),
+        termTone: ratio === null || ratio === 1 ? "neutral" : termInverted ? "danger" : "ok",
         tone,
         regime,
         shortTag,
@@ -931,7 +1001,7 @@
       memoParts.push(`供给侧 5Y 锚 +${valuation.expected5y.toFixed(1)}%/年（QQQ 前瞻 P/E ${valuation.fwdPe.toFixed(1)}x · 5年分位 ${valuation.rank5y !== null ? valuation.rank5y.toFixed(1) + "%" : "—"}${valuation.rf10y !== null ? ` · 10Y美债 ${valuation.rf10y.toFixed(2)}%` : ""}）`);
     }
     if (options) {
-      memoParts.push(`期权定态：${options.regime}（RV20 ${options.rv20 !== null ? options.rv20.toFixed(1) + "%" : "—"} → 按 1.25×标普 VIX 估算 30 日波动，非 QQQ 实际隐波  ${options.ivQqq30.toFixed(1)}% · VIX/VIX3M ${options.ratio !== null ? options.ratio.toFixed(3) : "—"}）`);
+      memoParts.push(`期权定态：${options.regime}（RV20 ${formatVol(options.rv20)} → 按 1.25×标普 VIX 估算 30 日波动，非 QQQ 实际隐波  ${options.ivQqq30.toFixed(1)}% · VIX/VIX3M ${options.termLabel}）`);
     }
 
     return {
@@ -1043,13 +1113,13 @@
     const fwdText = val
       ? `QQQ 前瞻 P/E ${val.fwdPe.toFixed(1)}x（近 5 年 ${val.rank5y !== null ? val.rank5y.toFixed(1) + "%" : "—"} 分位，供给侧 5 年年化锚 +${val.expected5y.toFixed(1)}%/年）`
       : "";
-    const optCoolHint = opt?.volSpread <= -8 && !opt.termInverted ? `；${opt.regime}，仅为标普 VIX 经验换算` : "";
+    const optCoolHint = opt?.volSpread <= -8 && opt.termInverted === false ? `；${opt.regime}，仅为标普 VIX 经验换算` : "";
 
     if (isPreviewOptA || v32.optionAActive) {
       return {
         tone: "warn", badge: "高位新开 · 研究提示",
         headline: "高位追涨的历史样本少，选项 A 暂无明确结论",
-        levelSummary: `偏离年线 +${v32.dev200 ?? 14}%，两年回撤${Number.isFinite(v32.dd2y) ? signedText(v32.dd2y) + "%" : "待核验"}。`,
+        levelSummary: `偏离年线 ${Number.isFinite(v32.dev200) ? signedText(v32.dev200) + '%' : '待核验'}，距历史最高收盘 ${Number.isFinite(v32.dd2y) ? signedText(v32.dd2y) + '%' : '待核验'}。`,
         advice: "选项 A 仅作情景对照，不调整融资额度。执行看本周主开关和场内溢价门禁。",
       };
     }
@@ -1069,14 +1139,14 @@
       const rvDay = (typeof opt?.rv20 === "number" && Number.isFinite(opt.rv20)) ? opt.rv20 : null;
       const rvWeek = (typeof v32.vol20 === "number" && Number.isFinite(v32.vol20)) ? v32.vol20 : null;
       const volSplitTxt = rvDay !== null && rvWeek !== null && rvDay < 30 && rvWeek >= 30
-        ? `上周周检锁定波动仍高（${rvWeek.toFixed(1)}%），但最新日收盘波动已回落至 ${rvDay.toFixed(1)}%（待下次正式周检收盘确认解锁）`
-        : `眼下 QQQ 实测波动仍高达 ${(rvWeek ?? rvDay)?.toFixed(1) ?? "—"}%`;
+        ? `上周周检锁定波动仍高（${formatVol(rvWeek)}），但最新日收盘波动已回落至 ${formatVol(rvDay)}（待下次正式周检收盘确认解锁）`
+        : `眼下 QQQ 实测波动仍高达 ${formatVol(rvWeek ?? rvDay)}`;
       const valScoreTxt = qqqm.m35Score !== null ? `估值节奏位 M35=${qqqm.m35Score}` : `原恐慌分 ${qqqm.oddsScore ?? "—"}`;
       return {
         tone: "warn",
         badge: "高波观察期 · 等待周检",
         headline: "市场风浪仍大，两融正式周检尚未解锁",
-        levelSummary: `${fwdText ? fwdText + "、" : ""}${valScoreTxt} 均指向偏低估值带${optCoolHint}；不过 ${volSplitTxt}（SMH ${smh.vol20?.toFixed(0) ?? "—"}%${smhNovelHint}），高利率（${val?.rf10y ? val.rf10y.toFixed(2) + "%" : "高美债"}）仍在压制节奏。`,
+        levelSummary: `${fwdText ? fwdText + "、" : ""}${valScoreTxt} 均指向偏低估值带${optCoolHint}；不过 ${volSplitTxt}（SMH ${formatVol(smh.vol20, 45)}${smhNovelHint}），高利率（${val?.rf10y ? val.rf10y.toFixed(2) + "%" : "高美债"}）仍在压制节奏。`,
         advice: `现货与融资分开处理。${qLockedPaceTxt}，两融新开额度仍是 0%，等待正式周检。`,
       };
     }
@@ -1085,7 +1155,7 @@
       return {
         tone: "ok", badge: "两融与建仓分别核对",
         headline: "周检允许新开时，仍需核对账户额度和溢价",
-        levelSummary: `${fwdText}。${cards[0].regime}，周检波动 ${v32.vol20?.toFixed(1) ?? "待确认"}%。`,
+        levelSummary: `${fwdText}。${cards[0].regime}，周检波动 ${formatVol(v32.vol20)}。`,
         advice: cards[0].action,
       };
     }
@@ -1094,7 +1164,7 @@
       tone: "accent",
       badge: "震荡分化观察期 · 纪律优先",
       headline: "三账户所处周期水位分化，宜各守纪律、忌情绪串台",
-      levelSummary: `${fwdText ? fwdText + "；" : ""}V3.2（${cards?.[0]?.regime || "—"}）、V3.3（${cards?.[1]?.regime || "—"}）与 SMH（${cards?.[2]?.regime || "—"}）分别运行在各自独立轨道上。`,
+      levelSummary: `${fwdText ? fwdText + "；" : ""}V3.2（${cards?.[0]?.regime || "—"}）、账户 B1 · 方案 A2（${cards?.[1]?.regime || "—"}）与 SMH（${cards?.[2]?.regime || "—"}）分别运行在各自独立轨道上。`,
       advice: "不要用同一个情绪同时管三个账户——两融严守波动与趋势开关，现货建仓靠时间纪律摊薄风险，20% 税账户坚持低换手。鼠标悬停下方任意圆点、色区或问号，可随时细看每一项依据。",
     };
   }
@@ -1102,12 +1172,14 @@
 
   // Keep presentation coordinates separate from the original research records.
   function describePayoff({id, regime, viz}) {
-    const title = {v32: "A · 纳指两融 V3.2", qqqm: "B1 · 纳指建仓 V3.3", smh: "B2 · 半导体 SMH (20%税)"}[id];
+    const title = {v32: "A · 纳指两融 V3.2", qqqm: "账户 B1 · 方案 A2", smh: "B2 · 半导体 SMH (20%税)"}[id];
     const name = regime.split("（")[0].replace(/区$/, "");
     const quadrant = name === "高波/均线下防守" ? (viz.vol20 >= 30 ? "高波防守" : "均线下防守") : name;
     const {rangeMin, rangeMax, p20, p50, p80} = viz;
     const at = n => Math.min(100, Math.max(0, (n - rangeMin) * 100 / (rangeMax - rangeMin)));
-    return {title, quadrant, horizon: id === "v32" ? viz.horizonLabel : "1Y",
+    const group = viz.isFullBase ? "全期基线" : viz.groupLabel?.replace(/ \d+%(?:\/\d+%)?$/, "") || quadrant;
+    const sample = `${group} · ${viz.nRaw}${viz.nRawUnit}`;
+    return {title, quadrant, sample, horizon: id === "v32" ? viz.horizonLabel : "1Y",
       low: at(p20), mid: at(p50), high: at(p80), zero: at(0)};
   }
 
@@ -1157,6 +1229,17 @@
     };
   }
 
+  function switchPrices(ma200) {
+    if (!Number.isFinite(ma200) || ma200 <= 0) return null;
+    const helper = typeof window !== "undefined" && window.qqqmV3Helpers?.calcMa200SwitchPrices;
+    if (helper) return helper(ma200);
+    // Offline research pages can load the EV core alone. Match the rounded-deviation cent test.
+    const rawLine = ma200 * .98;
+    let cents = Math.ceil(rawLine * 100);
+    for (let i = 0; i < 10 && Math.round((cents / 100 / ma200 - 1) * 100 * 100) <= -200; i++) cents++;
+    return {rawLine: +rawLine.toFixed(2), triggerPx: (cents - 1) / 100};
+  }
+
   // Midweek shift & volatility-recovery radar for Today cockpit (observation only, never overrides hard gates).
   function buildShiftAlerts(snapshot, context = {}) {
     const alerts = [];
@@ -1182,33 +1265,34 @@
         const compression = close.compression ?? qqq.financing_plan?.compression ?? week.compression;
         const trend = compression?.state === "tight" ? 70 : compression?.state === "wide" ? 60 : 65;
         const targetCap = (isRepair ? 75 : trend) - (macroRed ? 20 : 0);
-        const modeTxt = `${targetCap}% ${isRepair ? "修复" : "趋势"}开仓`;
-        const short = `⚡ ${closeDay} 日波回落至 ${close.volatility.toFixed(1)}%（<30%）· 关注 ${nextReview} 解锁`;
+        const modeTxt = ["red", "green"].includes(qqq.financing_plan?.macro?.state)
+          ? `${targetCap}% ${isRepair ? "修复" : "趋势"}开仓条件` : "开仓条件待核验";
+        const short = `⚡ ${closeDay} 日波回落至 ${formatVol(close.volatility)}（<30%）· 关注 ${nextReview} 解锁`;
         const item = {
           line: "A", tone: "accent", badge: "A 潜在变盘解锁",
           short,
-          title: `日波已回落至 ${close.volatility.toFixed(1)}%（<30% 门槛）`,
-          detail: `上周周检锁在 ${week.volatility.toFixed(1)}% 关闭，但 ${close.date} 日收盘已转为「${close.state}」${close.repair ? "（20日线修复已触发）" : ""}。若 ${nextReview} 收盘守住，下周将解锁 ${close.state === "可开" ? modeTxt : "持有线"}（周中不抢跑）。`,
+          title: `日波已回落至 ${formatVol(close.volatility)}（<30% 门槛）`,
+          detail: `本周周检波动 ${formatVol(week.volatility)}，开关关闭。${close.date} 收盘预览「${close.state}」，仅试算${close.state === "可开" ? modeTxt : "持有线"}。以 ${nextReview} 正式周检与执行台核验为准。`,
         };
         alerts.push(item);
         byLine.A = item;
       } else if (week.state === "关" && close.volatility < 30) {
-        const short = `⚡ ${closeDay} 日波已降至 ${close.volatility.toFixed(1)}%（<30%）· 趋势待确认`;
+        const short = `⚡ ${closeDay} 日波已降至 ${formatVol(close.volatility)}（<30%）· 趋势待确认`;
         const item = {
           line: "A", tone: "warn", badge: "A 波动已回落",
           short,
-          title: `日波已降至 ${close.volatility.toFixed(1)}%（已达 <30%）`,
-          detail: `波动率已回到正常水平，但当前距 200 日线 ${close.deviation >= 0 ? "+" : ""}${close.deviation.toFixed(2)}% 尚未满足新开/修复，继续按 ${nextReview} 正式周检确认。`,
+          title: `日波已降至 ${formatVol(close.volatility)}（已达 <30%）`,
+          detail: `波动率已回落，当前距 200 日线 ${numFmt(close.deviation, 2, "%", true)}，新开或修复仍待 ${nextReview} 正式周检确认。`,
         };
         alerts.push(item);
         byLine.A = item;
       } else if (week.state !== "关" && close.state === "关") {
-        const short = `⚡ ${closeDay} 日收盘转关（Vol ${close.volatility.toFixed(1)}%）· 关注 ${nextReview} 防守`;
+        const short = `⚡ ${closeDay} 日收盘转关（Vol ${formatVol(close.volatility)}）· 关注 ${nextReview} 防守`;
         const item = {
           line: "A", tone: "danger", badge: "A 变盘转关预警",
           short,
-          title: `最新日收盘已转关（Vol ${close.volatility.toFixed(1)}%）`,
-          detail: `周中读数触发关闭条件，本周仍按上周锁定态维持；若 ${nextReview} 收盘未修复，下周将触发卖券还款结清。`,
+          title: `最新日收盘已转关（Vol ${formatVol(close.volatility)}）`,
+          detail: `周中读数触发关闭条件，待 ${nextReview} 正式周检结合实际融资状态核验。`,
         };
         alerts.push(item);
         byLine.A = item;
@@ -1218,12 +1302,12 @@
             ? `约 ${qDrop.calmSessions}–${qDrop.normalSessions} 交易日`
             : `约 ${qDrop.calmSessions} 交易日`)
           : "仍需消化巨震";
-        const short = `⏳ ${closeDay} 日波 ${close.volatility.toFixed(1)}% · 趋稳${eta}回落 <30%`;
+        const short = `⏳ ${closeDay} 日波 ${formatVol(close.volatility)} · 趋稳${eta}回落 <30%`;
         const item = {
           line: "A", tone: "warn", badge: "A 波动回落倒计时",
           short,
-          title: `最新日波 ${close.volatility.toFixed(1)}%（距 <30% 差 ${(close.volatility - 30).toFixed(1)} pp）`,
-          detail: `高波样本正在逐步滑出 20 日窗口，若后续走势趋稳，预计 ${eta} 回落至 30% 正常水平。`,
+          title: `最新日波 ${formatVol(close.volatility)}（${close.volatility === 30 ? "已触线" : "高于 30%"}）`,
+          detail: `高波样本逐步滑出 20 日窗口，${eta}。回落至 30% 以下后仍需正式周检。`,
         };
         alerts.push(item);
         byLine.A = item;
@@ -1232,30 +1316,31 @@
 
     // B1: QQQM midweek switch warning or near-guardrail alert
     if (sys?.qqqm && lock) {
-      const dev = Number(sys.qqqm.dev200_pct);
-      const ma200 = Number(sys.qqqm.ma200);
-      const guardPx = Number.isFinite(ma200) ? ma200 * 0.98 : null;
-      const cushion = Number.isFinite(dev) ? dev + 2 : null;
+      const dev = sys.qqqm.dev200_pct;
+      const prices = switchPrices(sys.qqqm.ma200);
+      const pxHint = prices ? `（理论下界 $${prices.rawLine.toFixed(2)} · 防守末价 $${prices.triggerPx.toFixed(2)}）` : "";
+      const cushion = Number.isFinite(dev) ? Math.round(dev * 100) / 100 + 2 : null;
+      const touched = cushion === 0;
       if (lock.midweek_pending_switch === true) {
         const toDefense = lock.daily_preview_code === "R";
-        const short = `⚡ 周中触${toDefense ? "防守" : "顺风"}预览 · 待 ${nextReview} 确认切档`;
+        const short = `⚡ 周中触${toDefense ? "防守" : "顺风"}预览${touched ? " · 已触线" : ""} · 待 ${nextReview} 确认切档`;
         const item = {
           line: "B1", tone: toDefense ? "danger" : "accent",
           badge: toDefense ? "B1 切防守预警" : "B1 切顺风预警",
           short,
-          title: `盘后触发${toDefense ? " 36 周防守" : " 3 周顺风"}条件`,
-          detail: `本周维持原锁定档位，不周中闪切；若 ${nextReview} 收盘未逆转，下周自动切换节奏（逾期订单建议暂缓补买）。`,
+          title: `盘后触发${toDefense ? " 36 周防守" : " 3 周顺风"}条件${touched ? " · 已触线" : ""}${pxHint}`,
+          detail: `本周维持原锁定档位，待 ${nextReview} 正式周锁确认。逾期订单按执行台核对。`,
         };
         alerts.push(item);
         byLine.B1 = item;
-      } else if (Number.isFinite(cushion) && cushion >= 0 && cushion < 1.5 && lock.locked_regime_code === "G") {
-        const pxHint = Number.isFinite(guardPx) ? `（防线 $${guardPx.toFixed(2)}）` : "";
-        const short = `⚠ 贴近 MA200−2% 防线（仅余 +${cushion.toFixed(2)} pp）· 盯紧 ${nextReview}`;
+      } else if (touched || (Number.isFinite(cushion) && cushion > 0 && cushion < 1.5 && lock.locked_regime_code === "G")) {
+        const gap = touched ? "已触线" : `仅余 +${cushion.toFixed(2)} pp`;
+        const short = `⚠ MA200−2% 防线${gap} · 复核日 ${nextReview}`;
         const item = {
           line: "B1", tone: "warn", badge: "B1 贴近防守护栏",
           short,
-          title: `距防守线仅余 +${cushion.toFixed(2)} pp${pxHint}`,
-          detail: `原生 QQQM 现报 $${Number(sys.qqqm.close).toFixed(2)}，距 MA200−2% 防守线空间较薄；若 ${nextReview} 收盘跌破防线，下周将从 3 周顺风拉长为 36 周慢接。`,
+          title: `防守线${gap}${pxHint}`,
+          detail: `原生 QQQM 收盘 $${numFmt(sys.qqqm.close)}，偏离按两位小数计算，≤ −2.00% 触发防守条件。待 ${nextReview} 正式周锁确认。`,
         };
         alerts.push(item);
         byLine.B1 = item;
@@ -1265,26 +1350,29 @@
     // B2: SMH volatility drop-off projection
     if (semi?.metrics && semi?.signal) {
       const sm = semi.metrics;
-      const checks = semi.triggers?.buy_checklist;
-      const valid = checks?.length === 5 && checks.every(c => typeof c?.passed === "boolean");
-      const count = valid ? checks.filter(c => c.passed && (c.id !== "baa_green" || semi.credit_ladder?.macro_state === "green")).length : null;
-      const sHist = Array.isArray(semi.history_daily) ? semi.history_daily : [];
-      const sDrop = sHist.length >= 21
-        ? projectVolDropoff(sHist.map(r => r[0]), sHist.map(r => r[1]), 45)
-        : null;
-      if (semi.signal.state === "orange" && Number.isFinite(sm.vol20) && sm.vol20 >= 45) {
+      const {valid, count, missing, missingText, reason} = inspectSemi(semi);
+      if (!valid) {
+        byLine.B2 = {line: "B2", tone: "danger", badge: "B2 暂停前瞻", short: reason, title: reason,
+          detail: "请核对 SMH 主灯、信用、波动与五项买点清单。"};
+        alerts.push(byLine.B2);
+      } else if (semi.signal.state === "orange") {
+        const sHist = Array.isArray(semi.history_daily) ? semi.history_daily : [];
+        const sDrop = sHist.length >= 21
+          ? projectVolDropoff(sHist.map(r => r[0]), sHist.map(r => r[1]), 45)
+          : null;
         const eta = sDrop && !sDrop.alreadyUnlocked && sDrop.calmSessions
           ? (sDrop.normalSessions && sDrop.normalSessions !== sDrop.calmSessions
             ? `趋稳约 ${sDrop.calmSessions}–${sDrop.normalSessions} 个交易日`
             : `趋稳约 ${sDrop.calmSessions} 个交易日`)
-          : "需等高波巨震样本滑出";
+          : "回落时间待核验";
         const shockHint = sDrop?.topShock ? `（最大震荡日 ${sDrop.topShock.date.slice(5)} ${sDrop.topShock.chgPct >= 0 ? "+" : ""}${sDrop.topShock.chgPct.toFixed(1)}% 剩 ${sDrop.topShock.sessionsLeft} 日滑出）` : "";
-        const short = `⏳ ${count !== null ? `买点 ${count}/5 · ` : ""}${eta}回落 <45%`;
+        const pending = (missing.length === 1 && missing[0] === "vol_calm" ? "仅差" : "仍需") + missingText;
+        const short = `⏳ 买点 ${count}/5 · ${pending}`;
         const item = {
           line: "B2", tone: "warn", badge: "B2 高波滑出倒计时",
           short,
-          title: `${count !== null ? `买点已齐 ${count}/5，` : ""}仅差波动回落至 <45%`,
-          detail: `当前 SMH 20 日波动 ${sm.vol20.toFixed(1)}%，若走势趋稳预计 ${eta} 滑回 45% 正常区间${shockHint}，届时核验蓝灯新钱买点。`,
+          title: `买点通过 ${count}/5，${pending}`,
+          detail: `当前 SMH 20 日波动 ${formatVol(sm.vol20, 45)}，橙灯冻结，暂停补仓。波动情景推演 · ${eta}${shockHint}。蓝灯需五项同时通过。`,
         };
         alerts.push(item);
         byLine.B2 = item;
@@ -1313,6 +1401,55 @@
   const clamp = (v, min, max) => Number.isFinite(v) ? Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100)) : 50;
   const lampToneOf = state => state === "green" ? "ok" : state === "red" ? "danger" : "neutral";
 
+  // Format the observer's decisions without reclassifying prices or changing recording permissions.
+  function describeExecutionGate(executionAssessment, symbol) {
+    if (!executionAssessment) return null;
+    const preview = executionAssessment.previewAssessment;
+    const a = preview || executionAssessment;
+    const r = a.redlines;
+    const code = a.blocker || a.reasonCode;
+    const checks = r?.checks || {};
+    const suspended = code === "suspended";
+    const conflict = code === "price_conflict" || code === "state_conflict";
+    const breached = Boolean(a.redlineCode) || ["implied_off", "implied_hold_only", "gap_warning"].includes(code);
+    const danger = breached || suspended || conflict || code === "blocked_premium";
+    const quoteReady = Number.isFinite(r?.quotePrice) && Number.isFinite(r.quoteReturn) && Boolean(r.quoteLabel);
+    const passed = quoteReady && checks.off === "pass" && checks.chase === "pass" &&
+      ["na", "pass"].includes(checks.lowGap);
+    const ready = passed && code === "ready" && a.state === "ready" && a.effectiveCap > 0;
+    const tone = danger ? "danger" : ready ? "ok" : "warn";
+    const reviewPassed = ready || (passed && ["premium", "blocked_premium"].includes(code));
+    const waiting = {cn_break: "午休暂停", cn_closed: a.label, market_closed: "美股休市",
+      stale: "报价过期", delayed_nq: "仅期货参考", single_source: a.label?.includes("期货") ? "仅期货参考" : "数据待核验"};
+    const badge = suspended ? "停牌拦截" : breached || conflict ? "触发拦截" :
+      reviewPassed ? "通过" : waiting[code] || "待核验";
+    const quoteName = quoteReady ? r.quoteLabel + (r.quoteDelayed ? "（延迟）" : "") : "美股 24h";
+    const quoteValue = quoteReady ? a.quoteValue || "$" + numFmt(r.quotePrice) + "（" + numFmt(r.quoteReturn * 100, 2, "%", true) + "）" :
+      code === "market_closed" || r?.usPhase === "closed" && !a.quotesExpired ? "美股休市" :
+      a.quotesExpired || code === "stale" ? "报价过期，待刷新" : "报价待刷新";
+    const price = v => Number.isFinite(v) ? "$" + numFmt(v) : "";
+    const lo = price(r?.safeLo), hi = price(r?.safeHi);
+    const band = "安全带 " + (lo && hi ? lo + "–" + hi : lo ? "≥ " + lo : hi ? "≤ " + hi : "待核验");
+    const lowGap = checks.lowGap === "na" ? "低开红线 低波免考" : "低开红线 " + (price(r?.lowGapLimit) || "待核验");
+    const premium = /^\d{6}$/.test(symbol) ? a.premiumText : "";
+    const conclusion = breached ? (suspended ? "当前标的停牌，" : "") + "跳过本周，下周五重检，不次日补买" :
+      ready ? "允许开仓 " + a.capText + "（触红线跳过本周）" : a.label || badge;
+    const flowTone = {danger: "red", warn: "amber", ok: "green"}[tone];
+    const quote = quoteReady ? quoteName + " " + quoteValue : quoteValue;
+    const summary = [quote, band, lowGap, premium, "结论：" + conclusion].filter(Boolean).join("｜");
+    return {tone, flowTone, reviewTone: reviewPassed && !breached && !conflict ? "green" : flowTone,
+      badge, breached, suspended, ready, conclusion, quoteName, quoteValue, band, lowGap, premium, redlines: r,
+      quote, summary, capText: a.capText, openingTitle: a.openingTitle};
+  }
+
+  function activeExecutionGate(week, ctx) {
+    const a = ctx.executionAssessment?.previewAssessment || ctx.executionAssessment;
+    if (!a?.redlines || week?.start === false || (week?.state && week.state !== "可开") ||
+        ctx.positionValue === "已融资" || ["hold", "close"].includes(a.state) ||
+        ["hold", "close", "core_stale"].includes(a.reasonCode)) return null;
+    return describeExecutionGate(ctx.executionAssessment, ctx.symbol);
+  }
+
   function renderCausalFlowSvg(snapshot, ctx = {}, lens = null) {
     const q = snapshot?.readings?.QQQ;
     const week = q?.weekly?.at(-1);
@@ -1325,19 +1462,19 @@
     const {BAA10Y, NFCI} = macro.series;
     const fast = sys.towers?.regime?.code === "G";
     const sm = semi.metrics;
-    const checks = semi.triggers?.buy_checklist;
-    const count = checks?.length === 5 && checks.every(c => typeof c?.passed === "boolean")
-      ? checks.filter(c => c.passed && (c.id !== "baa_green" || semi.credit_ladder?.macro_state === "green")).length : "—";
+    const gates = inspectSemi(semi);
     const credit = lampToneOf(macro.state);
     const trend = week.state === "关" ? "danger" : week.state === "可开" ? "ok" : "warn";
     const rhythm = fast ? "ok" : "warn";
-    const semiTone = {orange: "warn", blue: "ok", red: "danger", green: "ok"}[semi.signal?.state] || "neutral";
+    const semiTone = gates.valid ? {orange: "warn", blue: "ok", red: "danger", green: "ok", warn: "warn"}[semi.signal.state] : "neutral";
     const actionValue = ctx.actionValue || (week.state === "关" ? "0%" : week.state || "待确认");
     const positionValue = ctx.positionValue || "待确认";
     const instrument = ctx.instrument || "QQQ · 美股";
     const windowSummary = ctx.windowSummary || "等待美股周收盘";
-    const aTone = week.state === "关" ? "danger" : actionValue === "待确认" ||
-      positionValue === "待确认" || actionValue === "0%" || credit === "danger" ? "warn" : trend;
+    const execution = activeExecutionGate(week, ctx);
+    const aTone = week.state === "关" || execution?.tone === "danger" ? "danger" :
+      credit === "danger" ? "warn" : execution?.tone ||
+      (actionValue === "待确认" || positionValue === "待确认" || actionValue === "0%" ? "warn" : trend);
     const box = (x, y, w, title, value, detail, tone) => `
       <g class="ic-node" transform="translate(${x} ${y})" data-tone="${tone}">
         <rect width="${w}" height="62" rx="9"/>
@@ -1357,43 +1494,47 @@
         <text x="459" y="${y + 4}" text-anchor="middle">${escHtml(name)}</text></g>`;
     const repair = week.repair === true ? "触发" : week.repair === false ? "未触发" : "待核验";
     const dailyVolHint = Number.isFinite(close?.volatility) && week.volatility >= 30 && close.volatility < 30
-      ? ` · 日波 ${close.volatility.toFixed(1)}%` : "";
-    const target = actionValue.includes("%") ? "目标 " + actionValue : actionValue;
-    const rationale = week.volatility >= 30
+      ? ` · 日波 ${formatVol(close.volatility)}` : "";
+    const target = execution?.breached ? "跳过本周" : execution?.ready ? "可开 " + execution.capText :
+      execution ? execution.tone === "danger" ? "暂停新开" : "待核验" :
+      actionValue.includes("%") ? "目标 " + actionValue : actionValue;
+    const rationale = execution ? "" : week.volatility >= 30
       ? (Number.isFinite(close?.volatility) && close.volatility < 30
-        ? `周检高波暂关，最新日波已回落至 ${close.volatility.toFixed(1)}%（待周锁确认）`
+        ? `周检高波暂关，最新日波已回落至 ${formatVol(close.volatility)}（待周锁确认）`
         : "周检波动 ≥ 30%，融资开关关闭")
       : week.state === "关" ? "周检关闭，核对融资状态"
       : week.state === "持有不新开" ? "仅允许持有，暂停新开" : "新开仍须通过双灯与标的溢价核验";
     const flowId = ctx.titleId || "ic-flow-title";
+    const gateLine = execution && (ctx.executionGateLine || execution.summary);
+    const strip = gateLine ? `<span class="ic-gate-strip" data-tone="${aTone}" style="flex-basis:100%">盘前复核 <b style="color:var(--tone)">${escHtml(gateLine)}</b></span>` : "";
     return `<div class="ic-scroll"><svg class="v2-memo-flow" viewBox="0 0 900 220" role="img" aria-labelledby="${escHtml(flowId)}">
       <title id="${escHtml(flowId)}">信用与趋势决定 A 和 B1，信用、波动及回撤参与 B2 买点核验。估值及期权只作前瞻参考。</title>
       ${box(1, 1, 290, "宏观信用双灯", {green:"绿灯", red:"红灯"}[macro.state] || "待核验",
         `BAA10Y ${numFmt(BAA10Y.value, 2, "%")}   /   NFCI ${numFmt(NFCI.value, 3)}`, credit)}
-      ${box(1, 79, 290, "波动与趋势门槛", "Vol20 " + rateFmt(week.volatility),
+      ${box(1, 79, 290, "波动与趋势门槛", "Vol20 " + formatVol(week.volatility),
         `距 MA200 ${rateFmt(week.deviation, true)} · 修复${repair}${dailyVolHint}`, trend)}
       ${box(1, 157, 290, "估值与期权体温", "前瞻 PE 分位 " + rateFmt(fl.valuation?.rank5y),
-        `VIX/VIX3M ${numFmt(fl.options?.ratio, 3)}   ·   VVIX ${numFmt(fl.options?.vvix, 1)}`, "neutral")}
+        `VIX/VIX3M ${formatTerm(fl.options?.ratio)} · VVIX ${numFmt(fl.options?.vvix, 1)}`, "neutral")}
       ${box(558, 1, 341, "A · 纳指两融 V3.2", target,
         `${instrument}   ·   实际${positionValue}   ·   周检${week.state || "待核验"}`, aTone)}
-      ${box(558, 79, 341, "B1 · 纳指建仓 V3.4", fast ? "顺风 3 周 4 笔" : "防守 36 周 10 笔",
+      ${box(558, 79, 341, "账户 B1 · 方案 A2", fast ? "顺风 3 周 4 笔" : "防守 36 周 10 笔",
         `原生 QQQM $${numFmt(sys.qqqm.close)}   ·   距 MA200 ${rateFmt(sys.qqqm.dev200_pct, true)}`, rhythm)}
-      ${box(558, 157, 341, "B2 · 半导体 SMH", `${semi.signal?.badge?.split("·")[0].trim() || "待核验"}   ·   买点 ${count}/5`,
-        `$${numFmt(sm.close)}   ·   回撤 ${rateFmt(sm.dd_252 ?? sm.dd_ath)}   ·   Vol20 ${rateFmt(sm.vol20)}`, semiTone)}
-      ${path(291, 21, 398, 27, credit, "双灯 → A 新开档位")}
+      ${box(558, 157, 341, "B2 · 半导体 SMH", gates.reason || `${semi.signal?.badge?.split("·")[0].trim() || "待核验"}   ·   买点 ${gates.count}/5`,
+        `$${numFmt(sm.close)} · 距近252日收盘高点 ${rateFmt(sm.dd_252)} · 波动 ${formatVol(sm.vol20, 45)}`, semiTone)}
+      ${path(291, 21, 398, 27, execution ? aTone : credit, "双灯 → A 新开档位")}
       ${path(291, 32, 398, 105, credit, "双灯 → B1 周锁")}
       ${path(291, 43, 398, 163, lampToneOf(semi.credit_ladder?.macro_state), "信用确认 → B2")}
-      ${path(291, 99, 398, 37, trend, "QQQ 周检 → A")}
+      ${path(291, 99, 398, 37, execution ? aTone : trend, "QQQ 周检 → A")}
       ${path(291, 110, 398, 115, rhythm, "QQQM 周锁趋势 → B1")}
       ${path(291, 121, 398, 173, semiTone, "SMH 自身波动与回撤 → B2")}
-      ${gate(32, 32, "双灯 × 周检", aTone)}
+      ${gate(32, 32, execution ? "双灯 × 周检 × 三红线" : "双灯 × 周检", aTone)}
       ${gate(110, 110, "双灯 × 周锁趋势", rhythm)}
       ${gate(168, 188, "信用 × 波动 × 回撤", semiTone)}
       ${path(291, 188, 360, 205, "neutral", "估值与期权 → 全局前瞻坐标")}
       <text x="372" y="209" class="ic-detail">全局前瞻坐标 · 仅供观察</text>
     </svg></div>
-    <div class="ic-window"><span>执行窗口 <b>${escHtml(windowSummary)}</b></span>
-      <span title="${escHtml(ctx.actionReason || "")}">本周核心依据 <b>${escHtml(rationale)}</b></span></div>`;
+    <div class="ic-window"${strip ? ' style="flex-wrap:wrap;row-gap:3px"' : ""}><span>执行窗口 <b>${escHtml(windowSummary)}</b></span>
+      ${strip || `<span title="${escHtml(ctx.actionReason || "")}">本周核心依据 <b>${escHtml(rationale)}</b></span>`}</div>`;
   }
 
   function renderRiskGaugesGrid(snapshot, ctx = {}, lens = null, kelly = null) {
@@ -1427,18 +1568,18 @@
     const credit = (label, item, threshold, digits, unit) => ruler(label + " · +" + threshold + unit,
       numFmt(item.change, digits, unit, true), item.change, -threshold * 1.6, threshold * 1.6, [threshold], lampToneOf(item.state));
     const liveVolTag = Number.isFinite(close?.volatility)
-      ? `<span data-tone="${close.volatility < 30 ? "ok" : "danger"}">${String(close.date || "").slice(5)} 日波　${pct(close.volatility)}</span>`
+      ? `<span data-tone="${close.volatility < 30 ? "ok" : "danger"}">${String(close.date || "").slice(5)} 日波　${formatVol(close.volatility, 30, 2)}</span>`
       : "";
     return `<div class="ic-risk-grid">
       <article class="v2-memo-gauge"><h3>波动与均线门槛 <small>QQQ 周检 · ${escHtml(w.date)}</small></h3>
-        ${ruler("周检 Vol20 · 30%", pct(w.volatility), w.volatility, 0, 60, [30], w.volatility >= 30 ? "danger" : "ok")}
+        ${ruler("周检 Vol20 · 30%", formatVol(w.volatility, 30, 2), w.volatility, 0, 60, [30], !Number.isFinite(w.volatility) ? "neutral" : w.volatility >= 30 ? "danger" : "ok")}
         ${ruler("距 MA200 · ±2%", pct(w.deviation, true), w.deviation, -8, 8, [-2, 2], w.deviation < -2 ? "danger" : w.deviation < 0 ? "warn" : "ok")}
-        <footer>${liveVolTag}<span>20 日线修复　${escHtml(repairStatus)}</span><span>距前高　${pct(w.drawdown)}</span></footer>
+        <footer>${liveVolTag}<span>20 日线修复　${escHtml(repairStatus)}</span><span>距历史最高收盘　${pct(w.drawdown)}</span></footer>
       </article>
       <article class="v2-memo-gauge"><h3>信用双灯与期权恐慌 <small>VIX　${numFmt(opt?.vix)}</small></h3>
         ${credit("BAA10Y 20日", BAA10Y, .25, 2, "pp")}
         ${credit("NFCI 8周", NFCI, .12, 3, "")}
-        <footer><span data-tone="${opt?.termInverted ? "danger" : "ok"}">VIX / VIX3M　${numFmt(opt?.ratio, 3)}${opt?.termInverted ? " 倒挂" : " 正常"}</span>
+        <footer><span data-tone="${opt?.termTone || "neutral"}">VIX / VIX3M　${formatTerm(opt?.ratio)}</span>
           <span>VVIX　${numFmt(opt?.vvix, 1)}</span></footer>
       </article>
       <article class="v2-memo-gauge"><h3>估值分位温度计 <small>QQQ · 近 5 年分位</small></h3>
@@ -1454,14 +1595,46 @@
     </div>`;
   }
 
+  // The desk and the lazy journal use the same allowlist and stable trade IDs.
+  function decisionJournalEntries(rows, addition = null) {
+    const cleaned = [], seen = new Set();
+    const list = Array.isArray(rows) ? rows : [];
+    for (const item of addition ? [addition, ...list] : list) {
+      if (!/^\d{4}-\d\d-\d\d$/.test(item?.date) || !Number.isFinite(Date.parse(item.date)) ||
+          new Date(item.date).toISOString().slice(0, 10) !== item.date ||
+          !["QQQ", "SMH"].includes(item.asset) || !["follow", "tweak", "override"].includes(item.adherence)) continue;
+      const {date, asset, adherence} = item;
+      const row = {date, asset, adherence};
+      for (const [key, max] of [["id", 100], ["systemSignal", 256], ["note", 160]]) {
+        if (typeof item[key] === "string") row[key] = Array.from(item[key]).slice(0, max).join("");
+      }
+      if (row.id && seen.has(row.id)) continue;
+      if (row.id) seen.add(row.id);
+      if (typeof item.createdAt === "string" && Number.isFinite(Date.parse(item.createdAt)))
+        row.createdAt = new Date(item.createdAt).toISOString();
+      if (item.entryPrice === null || (Number.isFinite(item.entryPrice) && item.entryPrice > 0))
+        row.entryPrice = item.entryPrice;
+      for (const key of ["userProb", "mahalProb"]) {
+        if ((key === "mahalProb" && item[key] === null) ||
+            (Number.isFinite(item[key]) && item[key] >= 0 && item[key] <= 100)) row[key] = item[key];
+      }
+      if (item.mahalEv === null || Number.isFinite(item.mahalEv)) row.mahalEv = item.mahalEv;
+      cleaned.push(row);
+      if (cleaned.length === 200) break;
+    }
+    return cleaned;
+  }
+
   const core = {
+    decisionJournalEntries,
+    formatVol, formatTerm, termRatio, inspectSemi,
     pickMarketValuation, summarizeDomesticPremiums, summarizeQqqmSystem, applyBayesianShrinkage,
     computeSwitchEfficiency, alwaysStopRecord, describeStop, computeV32Stats, classifyRoundEntries, groupRoundEntries,
     v32EntryLabels: entryLabels,
     // v3-backtest uses this historical API for its explicit single-tier mode.
     entryLabels: {...entryLabels, trend_green: "双绿趋势 65%", trend_red: "红灯趋势 45%"},
     closedRoundReturns, roundTiming, payoffStats, buildDynamicEvCards, buildForwardMarketLens, buildMarginGeometricKellyModel, buildCioAdvisoryBrief,
-    describePayoff, projectVolDropoff, buildShiftAlerts, renderCausalFlowSvg, renderRiskGaugesGrid,
+    describePayoff, projectVolDropoff, buildShiftAlerts, describeExecutionGate, activeExecutionGate, renderCausalFlowSvg, renderRiskGaugesGrid,
   };
   if (typeof window !== "undefined") window.wealthEvCore = core;
   if (typeof module === "object" && module.exports) module.exports = core;

@@ -468,8 +468,8 @@ function testFinancingRecords() {
   console.log("✓ [PASS] Manual caps, missing data, repeat clicks and fractional precision");
 }
 
-async function testVaultCloudAndConflictResolution() {
-  const pwd = "Strong-Sync-Pass#2026!";
+function makeVaultFixture() {
+  const pwd = webcrypto.randomUUID();
   const oldStaticPayload = { ...SAMPLE_SECRET, updatedAt: "2026-12-19T03:00:00.000Z" };
   const cloudPayload = {
     ...SAMPLE_SECRET,
@@ -477,7 +477,7 @@ async function testVaultCloudAndConflictResolution() {
     creditCushion: { ratioPct: 245, debtWan: 50, refPrice: 675, refSymbol: "QQQ", updatedAt: "2026-12-30T08:00:00.000Z" },
   };
   const staticEnv = encryptVaultPayload(oldStaticPayload, pwd);
-  const cloudEnv = encryptVaultPayload(cloudPayload, pwd);
+  const remote = { cloud: encryptVaultPayload(cloudPayload, pwd), static: staticEnv, revision: 3 };
   const storage = new Map();
   let pushedBlob = null;
   const ctxWindow = {
@@ -485,9 +485,15 @@ async function testVaultCloudAndConflictResolution() {
     addEventListener() {},
     dispatchEvent() {},
     wealthCloudSync: {
-      fetchVaultBlob: async () => ({ ok: true, exists: true, revision: 3, envelope: cloudEnv }),
+      fetchVaultBlob: async () => {
+        if (remote.offline) throw new Error("offline");
+        return remote.cloud ? { ok: true, exists: true, revision: remote.revision, envelope: remote.cloud,
+          vaultUpdatedAt: remote.cloud.updatedAt } : { ok: true, exists: false };
+      },
       pushVaultBlob: async (env, opts) => {
         pushedBlob = { env, opts };
+        remote.cloud = env;
+        remote.revision = 4;
         return { ok: true, revision: 4, vaultUpdatedAt: env.updatedAt };
       },
     },
@@ -502,14 +508,248 @@ async function testVaultCloudAndConflictResolution() {
     window: ctxWindow,
     document: ctxDoc,
     localStorage: localStorageMock,
+    caches: { match: async () => remote.cached && { json: async () => remote.cached } },
     CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     TextEncoder,
     TextDecoder,
     atob,
     btoa,
     setInterval() { return 0; },
-    fetch: async () => ({ ok: true, json: async () => staticEnv }),
+    fetch: async () => {
+      if (remote.offline) throw new Error("offline");
+      return { ok: true, json: async () => remote.static };
+    },
   });
+  return { ctxWindow, vault: ctxWindow.wealthVault, remote, storage, pwd, cloudPayload, pushed: () => pushedBlob };
+}
+
+const deviceKey = "wm_vault_device_enc.v1";
+const journalKey = "wg_v2_decision_journal_v1";
+async function withDraft() {
+  const fixture = makeVaultFixture();
+  const { vault, storage, pwd } = fixture;
+  await vault.unlock(pwd);
+  vault.setItem(journalKey, "[]");
+  await vault.exportEncryptedEnvelope();
+  for (let i = 0; !storage.has(deviceKey) && i < 50; i++) await new Promise(r => setTimeout(r, 5));
+  const saved = storage.get(deviceKey);
+  assert.ok(saved);
+  return { ...fixture, intact() {
+    assert.ok(storage.get(deviceKey) === saved);
+    assert.equal(vault.isUnlocked(), true);
+    assert.equal(vault.getItem(journalKey), "[]");
+    assert.equal(vault.getStatus().dirtyDeviceSync, true);
+  } };
+}
+
+async function testEmptyCloud() {
+  const { vault, remote, intact, pwd } = await withDraft();
+  remote.cloud = null;
+  const res = await vault.resetToRemote();
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "CLOUD_EMPTY_STATIC_OLDER");
+  assert.ok(res.error.includes(remote.static.updatedAt) && res.error.includes(vault.getStatus().updatedAt));
+  intact();
+  const diag = await vault.fetchRemoteEnvelope(true);
+  assert.equal(diag.cloudReachable, true);
+  assert.equal(diag.cloudExists, false);
+  assert.equal(diag.staticReachable, true);
+  assert.equal(diag.selectedOrigin, "static");
+  assert.equal(diag.staticUpdatedAt, remote.static.updatedAt);
+  assert.equal((await vault.resetToRemote({ allowStaticFallback: true, password: pwd })).ok, true);
+  assert.equal(vault.getStatus().remoteOrigin, "static");
+  console.log("✓ [PASS] Empty cloud blocks old static replacement until explicit consent");
+}
+
+async function testOfflineReset() {
+  const { vault, remote, intact, storage } = await withDraft();
+  remote.offline = true;
+  const res = await vault.resetToRemote();
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "OFFLINE");
+  assert.equal(res.error, "网络不可达，已保留手机本机数据，未执行覆盖");
+  intact();
+  const diag = await vault.fetchRemoteEnvelope(true);
+  assert.equal(diag.cloudReachable, false);
+  assert.equal(diag.cloudExists, null);
+  assert.equal(diag.staticReachable, false);
+  assert.equal(diag.selectedOrigin, "none");
+  assert.ok(diag.error);
+  assert.equal(vault.getStatus().remoteUpdatedAt, null);
+  vault.lock();
+  assert.equal((await vault.resetToRemote()).ok, false);
+  assert.ok(storage.has(deviceKey));
+  console.log("✓ [PASS] Offline and locked resets preserve the device without cached success");
+}
+
+async function testSaltRotation() {
+  const { vault, remote, intact, storage, cloudPayload, pwd } = await withDraft();
+  assert.equal((await vault.resetToRemote()).code, "REMOTE_OLDER");
+  intact();
+  const next = webcrypto.randomUUID();
+  const updatedAt = new Date(Date.now() + 60000).toISOString();
+  remote.cloud = encryptVaultPayload({ ...cloudPayload, updatedAt }, next);
+  remote.revision++;
+  const prompt = await vault.resetToRemote();
+  assert.equal(prompt.ok, false);
+  assert.equal(prompt.code, "PASSWORD_REQUIRED");
+  intact();
+  assert.equal((await vault.resetToRemote({ password: pwd })).ok, false);
+  intact();
+  const controller = new AbortController();
+  const pending = vault.resetToRemote({ password: next, signal: controller.signal });
+  controller.abort();
+  assert.equal((await pending).ok, false);
+  intact();
+  const correct = await vault.resetToRemote({ password: next });
+  assert.equal(correct.ok, true);
+  assert.equal(storage.has(deviceKey), false);
+  const status = vault.getStatus();
+  assert.equal(status.dirtyDeviceSync, false);
+  assert.equal(status.updatedAt, updatedAt);
+  assert.equal(status.cloudRevision, remote.revision);
+  assert.equal(status.qqqmMainFillCount, 1);
+  assert.equal(status.qqqmLatestFillDate, "2026-12-10");
+  assert.deepEqual([...status.v32HeldSymbols], ["513100"]);
+  assert.equal(decryptVaultEnvelope(await vault.exportEncryptedEnvelope(), next).updatedAt, updatedAt);
+  console.log("✓ [PASS] New salt, wrong password, cancel and verified atomic replacement");
+}
+
+async function testConcurrentReset() {
+  const { vault, remote, storage, pwd, cloudPayload } = await withDraft();
+  remote.cloud = encryptVaultPayload({ ...cloudPayload, updatedAt: new Date(Date.now() + 60000).toISOString() }, pwd);
+  vault.lock();
+  const st = await vault.unlock(pwd);
+  assert.equal(st.source, "device");
+  assert.equal(st.hasConflict, true);
+  assert.ok(storage.has(deviceKey));
+  const pending = vault.resetToRemote({ password: pwd });
+  vault.setItem(journalKey, JSON.stringify([{ id: "new" }]));
+  assert.equal((await pending).ok, false);
+  vault.lock();
+  await vault.unlock(pwd);
+  assert.equal(JSON.parse(vault.getItem(journalKey))[0].id, "new");
+  console.log("✓ [PASS] Unlock and concurrent edits cannot discard a conflicting draft");
+}
+
+async function testBadRemoteData() {
+  const { vault, remote, pwd, intact, ctxWindow } = await withDraft();
+  remote.revision = 0;
+  assert.equal((await vault.resetToRemote({ password: pwd })).ok, false);
+  intact();
+  remote.revision = 3;
+  remote.cloud = { ...remote.cloud, updatedAt: new Date(Date.now() + 60000).toISOString() };
+  assert.equal((await vault.resetToRemote({ password: pwd })).ok, false);
+  intact();
+  ctxWindow.wealthCloudSync.pushVaultBlob = async env => {
+    remote.cloud = { ...env, iv: remote.static.iv };
+    return { ok: true, revision: ++remote.revision, vaultUpdatedAt: env.updatedAt };
+  };
+  assert.equal((await vault.pushToCloud()).ok, false);
+  intact();
+  console.log("✓ [PASS] Invalid revision, inconsistent timestamp and altered readback keep the draft");
+}
+
+async function testOfflineAccountSlot() {
+  const { vault, remote, pwd, storage } = makeVaultFixture();
+  remote.cloud = encryptMultiAccountVault({ accounts: [{ accountId: "example", role: "member" }] }, () => pwd);
+  await vault.unlock(pwd, "example");
+  vault.setItem(journalKey, JSON.stringify([{ id: "offline" }]));
+  vault.lock();
+  remote.cached = remote.cloud;
+  remote.offline = true;
+  storage.delete("wm_vault_namespace.v2");
+  const state = await vault.unlock(pwd, "example");
+  assert.equal(state.source, "device");
+  assert.equal(state.remoteOrigin, "none");
+  assert.equal(state.isMultiAccount, true);
+  assert.equal((await vault.resetToRemote()).code, "OFFLINE");
+  assert.equal(JSON.parse(vault.getItem(journalKey))[0].id, "offline");
+  console.log("✓ [PASS] Offline multi-account unlock locates a device slot without authorizing a reset");
+}
+
+async function testOfflineServiceWorker() {
+  const listeners = {};
+  const self = { location: { href: "https://mock.invalid/sw.js" },
+    addEventListener(name, handle) { listeners[name] = handle; } };
+  vm.runInNewContext(fs.readFileSync(path.join(PUBLIC_DIR, "sw.js"), "utf8"), {
+    self, URL, Response, fetch: async () => { throw new Error("offline"); },
+    caches: { open: async () => ({ match: async () => new Response("stale") }) },
+  });
+  const response = new Promise(resolve => listeners.fetch({
+    request: new Request("https://mock.invalid/data/vault.enc.json?t=1"), respondWith: resolve,
+  }));
+  assert.equal((await response).type, "error");
+  console.log("✓ [PASS] Forced static reads never fall back to the offline service worker cache");
+}
+
+async function testPullSheet() {
+  const { vault, ctxWindow, remote, intact, cloudPayload, pwd } = await withDraft();
+  const elements = new Map();
+  const el = id => elements.get(id);
+  const document = { readyState: "loading", addEventListener() {}, getElementById: el };
+  const source = fs.readFileSync(path.join(PUBLIC_DIR, "js", "mobile-app-v2.js"), "utf8");
+  const sheet = vm.runInNewContext(source.replace(/\}\)\(\);\s*$/, `
+    renderApp = showToast = () => {};
+    return { pull: triggerResetToRemote };
+  })();`), { document, window: ctxWindow, AbortController, clearTimeout, setTimeout,
+    innerHeight: 800, scrollY: 0, matchMedia: () => ({matches:true}) });
+  const noop = () => {};
+  const style = { setProperty: noop, removeProperty: noop };
+  const classList = { add: noop, remove: noop, contains: () => false };
+  document.body = { style, classList };
+  document.querySelectorAll = () => [];
+  elements.set("sheet-backdrop", { querySelector: () => ({style,focus:noop}), classList, setAttribute:noop });
+  elements.set("sheet-title", {});
+  elements.set("sheet-sub", {});
+  elements.set("sheet-body", {
+    replaceChildren: noop,
+    set innerHTML(value) {
+      for (const name of [...elements.keys()]) if (name.startsWith("pull-")) elements.delete(name);
+      for (const [, id] of value.matchAll(/id="(pull-[^"]+)"/g)) {
+        elements.set(id, { value: "", focus: noop, addEventListener: noop });
+      }
+    },
+  });
+  const submit = password => {
+    el("pull-password").value = password;
+    return el("pull-form").onsubmit({ preventDefault: noop });
+  };
+  remote.cloud = null;
+  await sheet.pull();
+  assert.ok(el("pull-static") && !el("pull-confirm"));
+  intact();
+  remote.offline = true;
+  await sheet.pull();
+  assert.ok(!el("pull-static") && !el("pull-confirm"));
+  remote.offline = false;
+  remote.cloud = encryptVaultPayload(cloudPayload, pwd);
+  await sheet.pull();
+  assert.ok(!el("pull-confirm"));
+  intact();
+  remote.cloud = encryptVaultPayload({ ...cloudPayload, updatedAt: new Date(Date.now() + 30000).toISOString() }, pwd);
+  await sheet.pull();
+  await submit(webcrypto.randomUUID());
+  assert.equal(el("pull-password").value, "");
+  assert.equal(el("pull-confirm").disabled, false);
+  intact();
+  const pending = submit(pwd);
+  el("pull-cancel").onclick();
+  await pending;
+  intact();
+  await sheet.pull();
+  remote.revision++;
+  await submit(pwd);
+  intact();
+  await sheet.pull();
+  await submit(pwd);
+  assert.equal(vault.getStatus().source, "cloud");
+  assert.equal(vault.getStatus().hasDeviceVault, false);
+  console.log("✓ [PASS] Pull sheet blocks empty/offline/older, supports retry, cancel and revision changes");
+}
+
+async function testVaultCloudAndConflictResolution() {
+  const { ctxWindow, remote, cloudPayload, pwd, pushed } = makeVaultFixture();
 
   // 1. 解锁时自动优先拉取更新的云端盲密文（含 creditCushion），忽略旧静态文件
   const st1 = await ctxWindow.wealthVault.unlock(pwd);
@@ -532,7 +772,17 @@ async function testVaultCloudAndConflictResolution() {
   assert.equal(st2.hasConflict, true);
   assert.equal(st2.dirtyDeviceSync, true);
 
-  // 3. 调用 resetToRemote() 一键丢弃本机脏覆盖并恢复主机云端最新版（无需重输密码）
+  // A genuinely newer version encrypted with the existing session key needs no password.
+  const sessionEnv = await ctxWindow.wealthVault.exportEncryptedEnvelope();
+  const key = await webcrypto.subtle.importKey("raw", new TextEncoder().encode(pwd), "PBKDF2", false, ["deriveKey"]);
+  const aes = await webcrypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", iterations: sessionEnv.iterations,
+    salt: Buffer.from(sessionEnv.salt, "base64") }, key, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const updatedAt = new Date(Date.now() + 1000).toISOString();
+  const ct = await webcrypto.subtle.encrypt({ name: "AES-GCM", iv }, aes,
+    new TextEncoder().encode(JSON.stringify({ ...cloudPayload, updatedAt })));
+  remote.cloud = { ...sessionEnv, iv: Buffer.from(iv).toString("base64"), updatedAt,
+    ciphertext: Buffer.from(ct).toString("base64") };
   const resetRes = await ctxWindow.wealthVault.resetToRemote();
   assert.equal(resetRes.ok, true);
   assert.equal(resetRes.reloginRequired, false);
@@ -547,15 +797,79 @@ async function testVaultCloudAndConflictResolution() {
   const pushRes = await ctxWindow.wealthVault.pushToCloud();
   assert.equal(pushRes.ok, true);
   assert.equal(pushRes.revision, 4);
+  const pushedBlob = pushed();
   assert.equal(pushedBlob.opts.expectedRevision, 3);
   assert.equal(decryptVaultEnvelope(pushedBlob.env, pwd).creditCushion.ratioPct, 245);
   console.log("✓ [PASS] 云端盲密文优先拉取、冲突显式检测、一键回退主机版与推送上云");
 }
 
+async function testCloudReadback() {
+  const { pushEnvelopeToCloud, hostSummary } = await import("./vault-cli.mjs");
+  const pwd = webcrypto.randomUUID();
+  const envelope = encryptVaultPayload(SAMPLE_SECRET, pwd);
+  const summary = hostSummary(SAMPLE_SECRET, SAMPLE_SECRET.updatedAt);
+  assert.ok(summary.includes("513100") && summary.includes("2026-12-10"));
+  assert.ok(!summary.includes(String(SAMPLE_SECRET.qqqmStore.books.b_main.amount)));
+  const requests = [];
+  let response = { ok: true, exists: true, revision: 5, vaultUpdatedAt: envelope.updatedAt, envelope };
+  const mock = async (url, opts) => {
+    assert.equal(opts.redirect, "error");
+    requests.push(opts.method);
+    if (url.endsWith("/admin/auth")) return Response.json({ ok: true, token: webcrypto.randomUUID() });
+    if (opts.method === "POST") return Response.json({ ok: true, revision: 5, vaultUpdatedAt: envelope.updatedAt });
+    assert.equal(opts.cache, "no-store");
+    assert.ok(!opts.headers?.Authorization);
+    return Response.json(response);
+  };
+  const send = () => pushEnvelopeToCloud(envelope, pwd, "https://mock.invalid", mock);
+  await send();
+  assert.deepEqual(requests, ["POST", "POST", "GET"]);
+  for (const change of [{ revision: 4 }, { vaultUpdatedAt: "" }, { exists: false }, { envelope: {} }]) {
+    const previous = response;
+    response = { ...response, ...change };
+    await assert.rejects(send, /回查/);
+    response = previous;
+  }
+  await assert.rejects(pushEnvelopeToCloud(envelope, pwd, "https://mock.invalid",
+    async () => new Response(null, { status: 401 })), /401/);
+  await assert.rejects(pushEnvelopeToCloud(envelope, pwd, "https://mock.invalid",
+    async () => { throw new Error(); }), /网络/);
+  console.log("✓ [PASS] Host summary, cloud authentication, errors and GET readback");
+}
+
+function testReadOnlyNavigation() {
+  const source = fs.readFileSync(path.join(PUBLIC_DIR, "js", "mobile-app-v2.js"), "utf8");
+  const app = vm.runInNewContext(source.replace(/\}\)\(\);\s*$/, `
+    let writes = 0;
+    saveQqqmStore = () => { writes++; };
+    closeSheet = renderApp = () => {};
+    return {selectBook, renderVaultSyncBanner, writes: () => writes};
+  })();`), { document: { readyState: "loading", addEventListener() {} }, window: { scrollTo() {} } });
+  app.selectBook({ dataset: { bookPick: "b_usd_main", jumpMarket: "qqqm_usd" } });
+  assert.equal(app.writes(), 0);
+  const banner = app.renderVaultSyncBanner({ unlocked: true, source: "cloud", cloudExists: true,
+    cloudReachable: true, cloudRevision: 8, sourceRevision: 7, cloudUpdatedAt: SAMPLE_SECRET.updatedAt,
+    updatedAt: SAMPLE_SECRET.updatedAt, qqqmMainFillCount: 2, qqqmLatestFillDate: "2026-12-24",
+    v32HeldSymbols: ["513390"] });
+  for (const value of ["#8", "已载入云端 #7", "2 笔", "2026-12-24", "513390"]) assert.ok(banner.includes(value));
+  assert.ok(!banner.includes("云端当前版本"));
+  console.log("✓ [PASS] Read-only book navigation and visible vault summary");
+}
+
 async function main() {
+  testReadOnlyNavigation();
+  await testCloudReadback();
   await testNodeToWebCryptoInterop();
   testTamperAndWrongPasswordRejection();
   await testMultiAccountIsolationAndInterop();
+  await testEmptyCloud();
+  await testOfflineReset();
+  await testSaltRotation();
+  await testConcurrentReset();
+  await testBadRemoteData();
+  await testOfflineAccountSlot();
+  await testOfflineServiceWorker();
+  await testPullSheet();
   await testVaultCloudAndConflictResolution();
   testPublicSnapshotIntegrity();
   testFinancingRecords();

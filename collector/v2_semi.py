@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from http.client import HTTPException
+from itertools import groupby
 import json
 import math
 from pathlib import Path
@@ -20,6 +21,8 @@ from zoneinfo import ZoneInfo
 from guide_sessions import (
     confirmed_close_from_meta, expected_close as _last_complete_close, last_source_close, require_recent_sessions,
 )
+from v2_lei_radar import valid_ohlcv
+from v2_margin import ohlcv_fields
 import v32_macro
 
 NY = ZoneInfo("America/New_York")
@@ -88,7 +91,7 @@ def _round2(val):
     return None if val is None or not math.isfinite(val) else round(float(val), 2)
 
 
-def fetch_yahoo_5y(symbol: str, *, opens=None) -> dict[date, float]:
+def fetch_yahoo_5y(symbol: str, *, opens=None, ohlcv_out=None, include_partial=False) -> dict[date, float]:
     """Fetch 5-year daily close bars via Yahoo Finance (short UA per skill spec)."""
     is_index = symbol.startswith("^")
     for attempt in range(2):
@@ -101,13 +104,19 @@ def fetch_yahoo_5y(symbol: str, *, opens=None) -> dict[date, float]:
                 with urlopen(req, timeout=15, context=_SSL_CTX) as resp:
                     result = json.load(resp)["chart"]["result"][0]
                 meta = result.get("meta") or {}
+                if meta.get("symbol", symbol) != symbol or meta.get("dataGranularity", "1d") != "1d":
+                    raise ValueError("Unexpected Yahoo symbol or interval")
                 source_close = last_source_close(meta)
                 ts = result.get("timestamp") or []
                 q0 = (result.get("indicators", {}).get("quote") or [{}])[0]
                 closes = q0.get("close") or []
                 raw_opens = q0.get("open") or []
+                # Keep legacy daily values intact, but flag ambiguous columns for weekly aggregation.
+                unaligned = tuple(k for k in ("open", "high", "low", "close", "volume")
+                                  if isinstance(q0.get(k), list) and len(q0[k]) != len(ts))
                 bars = {}
                 local_opens = {}
+                local_ohlcv = {}
                 bar_days = set()
                 for idx, (t, c) in enumerate(zip(ts, closes)):
                     day = datetime.fromtimestamp(t, NY).date()
@@ -118,6 +127,18 @@ def fetch_yahoo_5y(symbol: str, *, opens=None) -> dict[date, float]:
                             local_opens[day] = float(ov)
                     if type(c) in (int, float) and math.isfinite(c) and c > 0 and day <= source_close:
                         bars[day] = float(c)
+                    elif not include_partial or day > source_close:
+                        continue
+                    if ohlcv_out is not None:
+                        bar = dict(date=day.isoformat(), close=bars.get(day))
+                        for field in ("open", "high", "low", "volume"):
+                            values = q0.get(field)
+                            if isinstance(values, list) and idx < len(values):
+                                bar[field] = values[idx]
+                        if include_partial and unaligned:
+                            bar["_unaligned"] = unaligned
+                        if include_partial or valid_ohlcv(bar):
+                            local_ohlcv[day] = bar
                 # Yahoo 日线 bar 收盘价滞后为 None 时，使用严格校验过的常规收盘价补齐
                 confirmed = confirmed_close_from_meta(
                     meta,
@@ -129,8 +150,11 @@ def fetch_yahoo_5y(symbol: str, *, opens=None) -> dict[date, float]:
                 if confirmed is not None and confirmed[0] <= source_close:
                     bars[confirmed[0]] = confirmed[1]
                 if len(bars) >= 210:
+                    require_recent_sessions(sorted(bars), 252)
                     if opens is not None:
                         opens.update(local_opens)
+                    if ohlcv_out is not None:
+                        ohlcv_out.update((d, bar) for d, bar in local_ohlcv.items() if d in bars)
                     return bars
             except (OSError, ValueError, KeyError, IndexError, TypeError, HTTPException):
                 continue
@@ -182,10 +206,6 @@ def _deviation_pct(price, reference):
     return float((Decimal(str(price)) - ref) * 100 / ref)
 
 
-def _covered(*values):
-    return all(type(v) in (int, float) and math.isfinite(v) for v in values)
-
-
 def evaluate_semiconductor_signal(
     metrics: dict,
     *,
@@ -198,13 +218,9 @@ def evaluate_semiconductor_signal(
     dev200 = metrics["dev200"]
     vol20 = metrics["vol20"]
     dd252 = metrics["dd_252"]
-    gates = dict(
-        baa_green=macro_state == "green",
-        deep_dd=dd252 <= DEEP_DROP_DEV,
-        vol_calm=vol20 < VOL_RED_THRESHOLD,
-        above_ma20_3d=metrics.get("above_ma20_3d") is True,
-        ma20_up=metrics["ma20_up"] is True,
-    )
+    gates = dict(baa_green=macro_state == "green", deep_dd=dd252 <= DEEP_DROP_DEV,
+                 vol_calm=vol20 < VOL_RED_THRESHOLD, above_ma20_3d=metrics.get("above_ma20_3d") is True,
+                 ma20_up=metrics["ma20_up"] is True)
     scissors = metrics["scissors_pp"]
 
     # Sub-lamp 1: Trend & Bubble Foam (MA200 deviation)
@@ -249,7 +265,8 @@ def evaluate_semiconductor_signal(
     elif (ccc_pct is not None and ccc_pct >= 90.0) or (b_pct is not None and b_pct >= 90.0):
         l_cred = {"state": "warn", "label": "垃圾债黄警·IG绿灯", "value": f"CCC {ccc_val:.2f}% ({ccc_pct:.0f}%)" if ccc_val else "CCC高位", "detail": "底层垃圾债杠杆出清，但投资级 BAA10Y 仍稳（绿灯防火墙未破）"}
     elif not _covered(ccc_pct, b_pct):
-        l_cred = {"state": "warn", "label": "高收益信用待核", "value": "双灯绿灯", "detail": "投资级双灯已确认，CCC 或 B 级利差数据覆盖不足。"}
+        l_cred = {"state": "warn", "label": "高收益信用待核", "value": "双灯绿灯",
+                  "detail": "投资级双灯已确认，CCC 或 B 级利差数据覆盖不足。"}
     else:
         l_cred = {"state": "green", "label": "信用传导通畅", "value": f"CCC {ccc_val:.2f}%" if ccc_val else "双灯绿灯", "detail": "高收益与投资级利差均处正常区间"}
 
@@ -271,13 +288,8 @@ def evaluate_semiconductor_signal(
             "tax_note": "示例税制假设为 20% 年内互抵、不结转，实际税务另核。",
         }
     elif macro_state == "red":
-        overall = {
-            "state": "warn",
-            "badge": "警戒 · 信用红灯受限",
-            "headline": "投资级信用亮红，暂停回补",
-            "action_summary": "等待 BAA10Y 与 NFCI 恢复双绿后再核对买点。",
-            "tax_note": "仅供观察",
-        }
+        overall = {"state": "warn", "badge": "警戒 · 信用红灯受限", "headline": "投资级信用亮红，暂停回补",
+                   "action_summary": "等待 BAA10Y 与 NFCI 恢复双绿后再核对买点。", "tax_note": "仅供观察"}
     elif not gates["baa_green"]:
         overall = {"state": "stale", "badge": "信用待核", "headline": "暂停买点",
                    "action_summary": "等待 BAA10Y 和 NFCI 数据确认", "tax_note": "仅供观察"}
@@ -311,9 +323,11 @@ def evaluate_semiconductor_signal(
     }
 
 
-def _score_ig(b_val: float | None, b_chg: float | None, macro_state: str = "green") -> tuple[float, str]:
+def _score_ig(b_val: float | None, b_chg: float | None, macro_state: str = "green") -> tuple[float | None, str]:
     if macro_state == "red" or (b_val is not None and b_val >= 2.75) or (b_chg is not None and b_chg >= 0.50):
         return 35.0, "red"
+    if not _covered(b_val, b_chg):
+        return None, "unknown"
     if (b_val is not None and b_val >= 2.25) or (b_chg is not None and b_chg >= 0.30):
         return 20.0, "warn"
     if (b_val is not None and b_val >= 1.90) or (b_chg is not None and b_chg >= 0.15):
@@ -321,7 +335,9 @@ def _score_ig(b_val: float | None, b_chg: float | None, macro_state: str = "gree
     return 0.0, "green"
 
 
-def _score_hy(hl_dd_6m: float | None, ccc_pct: float | None) -> tuple[float, str]:
+def _score_hy(hl_dd_6m: float | None, ccc_pct: float | None) -> tuple[float | None, str]:
+    if not _covered(hl_dd_6m, ccc_pct):
+        return None, "unknown"
     if hl_dd_6m is not None and hl_dd_6m <= -5.0:
         return 18.0, "red"
     if ccc_pct is not None and ccc_pct >= 90.0:
@@ -478,7 +494,7 @@ def _build_ecosystem_history(
                 p_up200 += 1
         pi_p, _ = _score_pillars(p_total, p_up20, p_up200)
 
-        tot = round(min(100.0, ig_p + hy_p + sp_p + pi_p), 1)
+        tot = round(min(100.0, ig_p + hy_p + sp_p + pi_p), 1) if _covered(ig_p, hy_p) else None
         rows.append([d.isoformat(), tot, s_px, ig_p, hy_p, sp_p, pi_p, h_up, p_up20, _round2(b_v)])
     return rows
 
@@ -491,6 +507,10 @@ def _load_26y_base() -> dict | None:
         return json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def _covered(*values):
+    return all(type(v) in (int, float) and math.isfinite(v) for v in values)
 
 
 def _score_4p_credit(b_val: float | None, b_chg: float | None, nfci: float | None, macro_state: str = "green") -> tuple[float | None, str]:
@@ -583,7 +603,7 @@ def build_ecosystem_radar(
     # 1. Credit & Financial Conditions (0-25, BAA10Y + NFCI)
     b_val = (baa_info or {}).get("value")
     b_chg = (baa_info or {}).get("chg_20d_pp")
-    nfci_use = nfci_val if nfci_val is not None else real_eco.get("nfci")
+    nfci_use = nfci_val
     p1_pts, p1_state = _score_4p_credit(b_val, b_chg, nfci_use, macro_state)
 
     # High-yield reference (kept for telemetry compatibility)
@@ -697,6 +717,7 @@ def build_ecosystem_radar(
             "above_ma200": ab200,
         })
 
+    # Preserve the numeric subtotal for legacy charts, never classify partial coverage as healthy.
     known = [value for value in (p1_pts, p2_pts, p3_pts, p4_pts) if value is not None]
     score = round(min(100.0, sum(known)), 1)
     complete = len(known) == 4
@@ -753,7 +774,9 @@ def build_ecosystem_radar(
     score_chg_4w = round(score - trailing[4], 1) if trailing[4] is not None else None
     score_chg_12w = round(score - trailing[12], 1) if trailing[12] is not None else None
     score_peak_12w = round(max(trailing[:12]), 1) if None not in trailing[:12] else None
-    if score_chg_4w is None:
+    if not complete:
+        trend_dir, trend_label = "unknown", "覆盖不足，暂停趋势判断"
+    elif score_chg_4w is None:
         trend_dir, trend_label = "flat", "缺少四周前读数"
     elif score_chg_4w >= 6.0:
         trend_dir = "up"
@@ -786,8 +809,9 @@ def build_ecosystem_radar(
         "red_threshold": 60.0,
         "trap_auc_26y": (base26 or {}).get("composite_trap_auc", 0.686),
         "span_years": round(len(history) / 52.18, 1) if history else 0.0,
-        "coverage_complete": complete,
         "score": score,
+        "score_status": "ready" if complete else "unknown",
+        "covered_points_max": 25 * len(known),
         "state": regime_state,
         "label": regime_label,
         "summary": regime_summary,
@@ -828,6 +852,50 @@ def _event_outcome(days, closes, opens, i, sessions):
     return gain, adverse
 
 
+def _smh_ohlcv_by_day(days, closes, smh_ohlcv, *, weekly=None):
+    """Validate the supplied confirmed sessions before applying any display window."""
+    if not smh_ohlcv:
+        return {}
+    by_date = {str(bar.get("date")): bar for bar in smh_ohlcv if isinstance(bar, dict)}
+    rows = {}
+    for day in days:
+        bar = by_date.get(day.isoformat())
+        if not bar:
+            continue
+        if weekly and bar.get("_unaligned"):
+            if any(field != "volume" for field in bar["_unaligned"]):
+                continue
+            bar = dict(bar, volume=None)
+        # Use a confirmed closing tick only for display, leaving the native bar intact for LEI.
+        close = closes[day] if bar.get("close") is None else bar["close"]
+        if type(close) not in (int, float) or not math.isfinite(close) or close <= 0:
+            continue
+        fields = ohlcv_fields(close, bar.get("open"), bar.get("high"), bar.get("low"), bar.get("volume"))
+        rows[day] = [day.isoformat(), fields["open"], fields["high"], fields["low"], _round2(close), fields["volume"]]
+    return rows
+
+
+def _compact_ohlcv(days, closes, smh_ohlcv):
+    """Only pack confirmed SMH sessions. Missing quotes stay null."""
+    return list(_smh_ohlcv_by_day(days[-504:], closes, smh_ohlcv).values())
+
+
+def _compact_ohlcv_weekly(days, closes, smh_ohlcv):
+    """Keep a week only if every confirmed SMH session has genuine OHLC."""
+    by_day = _smh_ohlcv_by_day(days, closes, smh_ohlcv, weekly=True)
+    if not by_day:
+        return []
+    weekly = []
+    for _, group in groupby(sorted(days), key=lambda d: d.isocalendar()[:2]):
+        week = [by_day.get(day) for day in group]
+        if any(row is None or None in row[1:5] for row in week):
+            continue
+        volumes = [row[5] for row in week if row[5] is not None]
+        weekly.append([week[-1][0], week[0][1], max(row[2] for row in week), min(row[3] for row in week),
+                       week[-1][4], sum(volumes) if volumes else None])
+    return weekly
+
+
 def build_semiconductor_payload(
     bars_by_sym: dict[str, dict[date, float]],
     *,
@@ -840,33 +908,36 @@ def build_semiconductor_payload(
     ccc_series=None,
     nfci_val: float | None = None,
     smh_opens: dict | None = None,
+    smh_ohlcv: list | None = None,
     now: datetime | None = None,
 ) -> dict:
     """Build complete snapshot['semiconductor'] payload from 5y daily bars."""
     now = now or datetime.now(timezone.utc)
     smh = bars_by_sym["SMH"]
     qqq = bars_by_sym["QQQ"]
+    days = sorted(smh)
     common = sorted(set(smh) & set(qqq))
-    if len(common) < 210:
+    if len(days) < 210 or len(common) < 2:
         raise ValueError("Insufficient overlapping SMH/QQQ history")
 
-    s_px = [smh[d] for d in common]
+    s_px = [smh[d] for d in days]
+    paired_s = [smh[d] for d in common]
     q_px = [qqq[d] for d in common]
-    last_day = common[-1]
+    last_day = days[-1]
     s_close = s_px[-1]
     s_ath = max(s_px)  # 5y high (which equals ATH for SMH)
     s_pk252 = max(s_px[-252:])
     q_pk252 = max(q_px[-252:])
     s_dd_ath = (s_close / s_ath - 1.0) * 100.0
-    s_dd_252 = (s_close / s_pk252 - 1.0) * 100.0
-    q_dd_252 = (q_px[-1] / q_pk252 - 1.0) * 100.0
-    scissors = q_dd_252 - s_dd_252
+    s_dd_252 = _deviation_pct(s_close, s_pk252)
+    q_dd_252 = _deviation_pct(q_px[-1], q_pk252)
+    scissors = q_dd_252 - _deviation_pct(paired_s[-1], max(paired_s[-252:]))
 
     ma20 = mean(s_px[-20:])
     ma20_prev = mean(s_px[-21:-1])
     ma60 = mean(s_px[-60:])
     ma200 = mean(s_px[-200:])
-    dev200 = (s_close / ma200 - 1.0) * 100.0
+    dev200 = _deviation_pct(s_close, ma200)
     rets20 = [math.log(s_px[k] / s_px[k - 1]) for k in range(len(s_px) - 20, len(s_px))]
     vol20 = stdev(rets20) * math.sqrt(252) * 100.0
     recent_low_60d = min(s_px[-60:])
@@ -886,7 +957,7 @@ def build_semiconductor_payload(
     above_ma20_3d = ma20_above_streak >= MA20_CONFIRM_DAYS
 
     # 5y Beta vs QQQ
-    s_r = [s_px[k] / s_px[k - 1] - 1.0 for k in range(1, len(s_px))]
+    s_r = [paired_s[k] / paired_s[k - 1] - 1.0 for k in range(1, len(paired_s))]
     q_r = [q_px[k] / q_px[k - 1] - 1.0 for k in range(1, len(q_px))]
     mq, ms = mean(q_r), mean(s_r)
     cov = sum((a - ms) * (b - mq) for a, b in zip(s_r, q_r))
@@ -905,10 +976,11 @@ def build_semiconductor_payload(
         "qqq_chg_5d_pct": _round2(qqq_chg_5d_pct),
         "ath_5y": _round2(s_ath),
         "dd_ath": _round2(s_dd_ath),
-        "dd_252": _round2(s_dd_252),
+        "dd_252": s_dd_252,
         "qqq_dd_252": _round2(q_dd_252),
-        "scissors_pp": _round2(scissors),
-        "vol20": _round2(vol20),
+        "comparison_date": common[-1].isoformat(),
+        "scissors_pp": scissors,
+        "vol20": vol20,
         "ma20": _round2(ma20),
         "ma20_up": ma20 > ma20_prev,
         "above_ma20": s_close > ma20,
@@ -918,7 +990,7 @@ def build_semiconductor_payload(
         "ma60": _round2(ma60),
         "ma60_dist_pct": _round2(ma60_dist_pct),
         "ma200": _round2(ma200),
-        "dev200": _round2(dev200),
+        "dev200": dev200,
         "recent_low_60d": _round2(recent_low_60d),
         "recent_high_60d": _round2(recent_high_60d),
         "ratio_smh_qqq": round(ratio_now, 4),
@@ -929,13 +1001,14 @@ def build_semiconductor_payload(
     signal = evaluate_semiconductor_signal(
         metrics, macro_state=macro_state, ccc_info=ccc_info, b_info=b_info, vix_ratio=vix_ratio,
     )
+    gates = signal.pop("buy_gates")
 
     # Live snapshot across all 5 comparison instruments
     bench_map = {r["symbol"]: r for r in RESEARCH_BENCHMARKS["instruments_2004_2026"]}
     instruments = []
     for sym in SEMI_SYMBOLS:
         bmap = bars_by_sym.get(sym)
-        if not bmap:
+        if not bmap or len(bmap) < 21:
             continue
         days_s = sorted(bmap)
         px_s = [bmap[d] for d in days_s]
@@ -970,30 +1043,33 @@ def build_semiconductor_payload(
     history_daily = []
     signal_markers = []
     base_idx = 200
-    daily_start = max(base_idx, len(common) - 260)
+    daily_start = max(base_idx, len(days) - 260)
     s0 = s_px[base_idx]
-    q0 = q_px[base_idx]
-    x0 = xlk.get(common[base_idx])
+    q0 = qqq.get(days[base_idx])
+    x0 = xlk.get(days[base_idx])
+    paired_index = {day: i for i, day in enumerate(common)}
     last_buy_i = -999
     last_sell_i = -999
     last_warm_i = -999
 
-    for i in range(base_idx, len(common)):
-        d = common[i]
+    for i in range(base_idx, len(days)):
+        d = days[i]
         lo252 = max(0, i - 251)
-        sd = (s_px[i] / max(s_px[lo252:i + 1]) - 1.0) * 100.0
-        qd = (q_px[i] / max(q_px[lo252:i + 1]) - 1.0) * 100.0
-        scis_i = qd - sd
+        sd = _deviation_pct(s_px[i], max(s_px[lo252:i + 1]))
+        j = paired_index.get(d)
+        scis_i = None
+        if j is not None:
+            both = slice(max(0, j - 251), j + 1)
+            scis_i = _deviation_pct(q_px[j], max(q_px[both])) - _deviation_pct(paired_s[j], max(paired_s[both]))
         v20_i = stdev([math.log(s_px[k] / s_px[k - 1]) for k in range(i - 19, i + 1)]) * math.sqrt(252) * 100.0
         ma20_i = mean(s_px[i - 19:i + 1])
         ma20_prev_i = mean(s_px[i - 20:i])
         ma60_i = mean(s_px[i - 59:i + 1])
         ma200_i = mean(s_px[i - 199:i + 1])
-        dev200_i = (s_px[i] / ma200_i - 1.0) * 100.0
-        above_ma20_i = s_px[i] > ma20_i
+        dev200_i = _deviation_pct(s_px[i], ma200_i)
         above_ma20_3d_i = all(s_px[i - k] > mean(s_px[i - k - 19:i - k + 1]) for k in range(MA20_CONFIRM_DAYS))
         ma20_up_i = ma20_i > ma20_prev_i
-        repair_i = sd <= -20.0 and v20_i < VOL_RED_THRESHOLD and above_ma20_3d_i and ma20_up_i
+        repair_i = sd <= DEEP_DROP_DEV and v20_i < VOL_RED_THRESHOLD and above_ma20_3d_i and ma20_up_i
 
         if dev200_i >= OVERHEAT_RED_DEV:
             st_i = "red"
@@ -1004,14 +1080,14 @@ def build_semiconductor_payload(
         else:
             st_i = "green"
 
-        if i == len(common) - 1:
+        if i == len(days) - 1:
             st_i = signal["state"]
 
         # Record non-overlapping V2.0 Buy/Sell markers (strictly using data up to day i)
         if repair_i and (i - last_buy_i) >= 45:
             last_buy_i = i
-            f6, _ = _event_outcome(common, s_px, smh_opens, i, 126)
-            f12, _ = _event_outcome(common, s_px, smh_opens, i, 252)
+            f6, _ = _event_outcome(days, s_px, smh_opens, i, 126)
+            f12, _ = _event_outcome(days, s_px, smh_opens, i, 252)
             signal_markers.append({
                 "type": "BUY",
                 "label": "技术修复（未核历史信用）",
@@ -1027,7 +1103,7 @@ def build_semiconductor_payload(
         elif dev200_i >= OVERHEAT_RED_DEV and (i - last_sell_i) >= 45:
             last_sell_i = i
             last_warm_i = i
-            f6, mae6 = _event_outcome(common, s_px, smh_opens, i, 126)
+            f6, mae6 = _event_outcome(days, s_px, smh_opens, i, 126)
             signal_markers.append({
                 "type": "SELL",
                 "label": "红灯极热卖点(+40%)",
@@ -1042,7 +1118,7 @@ def build_semiconductor_payload(
             })
         elif dev200_i >= OVERHEAT_WATCH_DEV and (i - last_warm_i) >= 60 and (i - last_sell_i) >= 45:
             last_warm_i = i
-            f6, mae6 = _event_outcome(common, s_px, smh_opens, i, 126)
+            f6, mae6 = _event_outcome(days, s_px, smh_opens, i, 126)
             signal_markers.append({
                 "type": "TRIM",
                 "label": "偏热逢高收口(+25%)",
@@ -1064,19 +1140,19 @@ def build_semiconductor_payload(
                 round(ma60_i, 2),
                 round(ma200_i, 2),
                 round(v20_i, 2),
-                round(scis_i, 2),
+                _round2(scis_i),
                 st_i,
             ])
 
-        is_week_end = (i == len(common) - 1) or (d.isocalendar()[:2] != common[i + 1].isocalendar()[:2])
+        is_week_end = (i == len(days) - 1) or (d.isocalendar()[:2] != days[i + 1].isocalendar()[:2])
         if is_week_end:
             x_val = round(100.0 * xlk[d] / x0, 2) if (x0 and d in xlk) else None
             history_weekly.append([
                 d.isoformat(),
                 round(100.0 * s_px[i] / s0, 2),
-                round(100.0 * q_px[i] / q0, 2),
+                round(100.0 * qqq[d] / q0, 2) if q0 and d in qqq else None,
                 x_val,
-                round(scis_i, 2),
+                _round2(scis_i),
                 round(v20_i, 2),
                 round(s_px[i], 2),
                 round(ma200_i, 2),
@@ -1091,35 +1167,35 @@ def build_semiconductor_payload(
             "name": "信用双灯（BAA10Y 与 NFCI）",
             "current": {"green": "双绿", "red": "有红灯"}.get(macro_state, "待核"),
             "target": "两项均绿",
-            "passed": macro_state == "green",
+            "passed": gates["baa_green"],
         },
         {
             "id": "deep_dd",
             "name": "处于深跌高赔率区（52周回撤 ≤ −20%）",
             "current": f"{s_dd_252:.1f}%",
             "target": "≤ −20.0%",
-            "passed": s_dd_252 <= -20.0,
+            "passed": gates["deep_dd"],
         },
         {
             "id": "vol_calm",
             "name": "波动率退出黑洞（20日波 < 45%）",
             "current": f"{vol20:.1f}%",
             "target": "< 45.0%",
-            "passed": vol20 < VOL_RED_THRESHOLD,
+            "passed": gates["vol_calm"],
         },
         {
             "id": "above_ma20_3d",
             "name": "连续 3 日收盘站稳 20 日均线",
             "current": f"${s_close:.2f}（连站 {ma20_above_streak}/3 天）",
             "target": f"> ${ma20:.2f} 满 3 天",
-            "passed": above_ma20_3d,
+            "passed": gates["above_ma20_3d"],
         },
         {
             "id": "ma20_up",
             "name": "20 日均线拐头向上",
             "current": "上行" if (ma20 > ma20_prev) else "下行",
             "target": "拐头向上",
-            "passed": ma20 > ma20_prev,
+            "passed": gates["ma20_up"],
         },
     ]
 
@@ -1134,7 +1210,7 @@ def build_semiconductor_payload(
         smh_vol20=vol20,
     )
 
-    return {
+    payload = {
         "version": "V2.0",
         "checked": now.isoformat(),
         "as_of": last_day.isoformat(),
@@ -1168,10 +1244,20 @@ def build_semiconductor_payload(
         "instruments": instruments,
         "history_daily": history_daily,
         "history_weekly": history_weekly,
+        "ohlcv_daily": _compact_ohlcv(days, smh, smh_ohlcv),
+        "ohlcv_weekly": _compact_ohlcv_weekly(days, smh, smh_ohlcv),
         "marker_basis": "next_open_complete",
         "signal_markers": signal_markers,
         "research_benchmarks": RESEARCH_BENCHMARKS,
     }
+    try:
+        from desktop.v2_smh_view import build_smh_lei_view
+        payload["lei_view"] = build_smh_lei_view(days, s_px, smh_ohlcv, payload["triggers"], metrics)
+    except (ImportError, ArithmeticError, KeyError, TypeError, ValueError):
+        payload["lei_view"] = {"available": False, "reason": "SMH 量价指标暂不可用"}
+    for key in ("dd_252", "dev200", "scissors_pp", "vol20"):
+        metrics[key] = _round2(metrics[key])
+    return payload
 
 
 def collect_semiconductor(previous, snapshot, fred_feeds, now, *, cache_dir: Path | None = None, force: bool = False):
@@ -1193,13 +1279,18 @@ def collect_semiconductor(previous, snapshot, fred_feeds, now, *, cache_dir: Pat
         macro_state = expected if confirmed else "stale"
         checked = (previous or {}).get("checked")
         if (not force and checked and not previous.get("error") and previous.get("marker_basis") == "next_open_complete"
+                and isinstance(previous.get("lei_view"), dict) and previous["lei_view"].get("available") is True
+                and isinstance(previous.get("ohlcv_daily"), list) and len(previous["ohlcv_daily"]) > 0
+                and isinstance(previous.get("ohlcv_weekly"), list) and len(previous["ohlcv_weekly"]) > 0
                 and previous.get("as_of") == cutoff.isoformat() and macro_state in ("green", "red")
                 and previous.get("credit_ladder", {}).get("macro_state") == macro_state
                 and timedelta(0) <= now - datetime.fromisoformat(checked) < timedelta(hours=1)):
             return previous
         with ThreadPoolExecutor(max_workers=5) as pool:
             smh_opens = {}
-            etf_futs = {sym: pool.submit(fetch_yahoo_5y, sym, opens=smh_opens if sym == "SMH" else None)
+            smh_ohlcv = {}
+            etf_futs = {sym: (pool.submit(fetch_yahoo_5y, sym, opens=smh_opens, ohlcv_out=smh_ohlcv, include_partial=True)
+                              if sym == "SMH" else pool.submit(fetch_yahoo_5y, sym))
                         for sym in ALL_FETCH_SYMBOLS}
             fred_futs = {sym: pool.submit(fetch_credit_tier, sym, cache_dir) for sym in FRED_EXTRA}
             bars_by_sym = {}
@@ -1222,7 +1313,7 @@ def collect_semiconductor(previous, snapshot, fred_feeds, now, *, cache_dir: Pat
             "symbol": "BAA10Y",
             "date": baa_raw.get("date"),
             "value": baa_raw.get("value"),
-            "chg_20d_pp": _round2(baa_raw.get("change")),
+            "chg_20d_pp": baa_raw.get("change"),
             "state": baa_raw.get("state"),
         } if baa_raw else None
         vix_ratio = (snapshot.get("vol_stress") or {}).get("ratio")
@@ -1240,6 +1331,7 @@ def collect_semiconductor(previous, snapshot, fred_feeds, now, *, cache_dir: Pat
             ccc_series=ccc_series,
             nfci_val=nfci_val,
             smh_opens=smh_opens,
+            smh_ohlcv=[smh_ohlcv[d] for d in sorted(smh_ohlcv) if d <= cutoff],
             now=now,
         )
     except (HTTPException, OSError, ValueError, KeyError, TypeError):

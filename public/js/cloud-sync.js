@@ -443,7 +443,7 @@
   // Personal vault blind-ciphertext sync: only client-side AES-256-GCM ciphertext ever crosses the wire.
   async function fetchVaultBlob() {
     const base = apiBase();
-    if (!base || navigator.onLine === false) return null;
+    if (!base) return { ok: false, error: "未配置云同步服务" };
     try {
       const res = await fetch(`${base}/api/vault/blob`, {
         cache: "no-store",
@@ -451,12 +451,12 @@
         redirect: "error",
         signal: AbortSignal.timeout?.(6000),
       });
-      if (!res.ok) return null;
+      if (res.status !== 200) return { ok: false, error: `云端请求失败 (HTTP ${res.status})` };
       const data = await res.json();
-      if (!data?.ok) return null;
+      if (data?.ok !== true || typeof data.exists !== "boolean") return { ok: false, error: "云端返回格式异常" };
       return data;
     } catch {
-      return null;
+      return { ok: false, error: "云端网络异常或请求超时" };
     }
   }
 

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import worker from "../cloud/src/worker.js";
+import { encryptVaultPayload, pushEnvelopeToCloud } from "./vault-cli.mjs";
 
 const site = "https://otterwealth.win";
 const pages = "https://hertz-han.github.io/wealth-mobile";
@@ -142,7 +143,7 @@ test("D1 ledger create, update, recovery, admin list, edit and delete", async (t
   assert.equal((await read(recovered.deviceSecret)).exists, false);
 
   // Private vault blind-ciphertext sync slot
-  assert.deepEqual(await call("vault/blob"), { ok: true, exists: false });
+  assert.deepEqual(await call("vault/blob"), { ok: true, exists: false, revision: 0, vaultUpdatedAt: null });
   const validEnv = {
     format: "wealth-vault-enc-v1",
     configured: true,
@@ -155,12 +156,23 @@ test("D1 ledger create, update, recovery, admin list, edit and delete", async (t
     updatedAt: "2026-12-30T10:00:00.000Z",
   };
   await post("vault/blob", { envelope: validEnv }, 401);
+  await post("vault/blob", { envelope: validEnv }, 401, { Authorization: "Bearer invalid" });
+  await post("vault/blob", { envelope: validEnv, note: "plain" }, 400, headers);
+  for (const extra of [{ extra: "plain" }, { salt: "not-a-valid-salt" }, { iv: "too_short" },
+    { ciphertext: "!".repeat(64) }, { iterations: "310000" }, { updatedAt: "not a date" }]) {
+    await post("vault/blob", { envelope: { ...validEnv, ...extra } }, 400, headers);
+  }
+  const { salt, iv, ciphertext, ...common } = validEnv;
+  const v2 = { ...common, format: "wealth-vault-enc-v2", namespace: randomUUID(),
+    envelopes: { ["a".repeat(64)]: { salt, iv, ciphertext, updatedAt: validEnv.updatedAt, note: "plain" } } };
+  await post("vault/blob", { envelope: v2 }, 400, headers);
   await post("vault/blob", { envelope: { ...validEnv, financingV32: {} } }, 400, headers);
   const firstBlob = await post("vault/blob", { envelope: validEnv }, 200, headers);
   assert.equal(firstBlob.revision, 1);
   const readBlob = await call("vault/blob");
   assert.equal(readBlob.exists, true);
   assert.equal(readBlob.revision, 1);
+  assert.equal(readBlob.vaultUpdatedAt, validEnv.updatedAt);
   assert.deepEqual(readBlob.envelope, validEnv);
   // Optimistic locking prevents silent clobbering
   await post("vault/blob", { envelope: validEnv, expectedRevision: 0 }, 409, headers);
@@ -169,6 +181,32 @@ test("D1 ledger create, update, recovery, admin list, edit and delete", async (t
     expectedRevision: 1,
   }, 200, headers);
   assert.equal(secondBlob.revision, 2);
+  assert.equal((await call("vault/blob")).vaultUpdatedAt, secondBlob.vaultUpdatedAt);
+  delete v2.envelopes["a".repeat(64)].note;
+  const concurrent = await Promise.all([v2, validEnv].map(envelope => request("/api/vault/blob",
+    { method: "POST", headers, body: { envelope, expectedRevision: 2 } }, bindings)));
+  assert.deepEqual(concurrent.map(r => r.status).sort(), [200, 409]);
+  assert.equal((await call("vault/blob")).revision, 3);
+});
+
+test("Mac CLI can push and verify an expanded desktop vault through the Worker without caching", async t => {
+  const bindings = { ...env, DB: mockD1(t), ADMIN_PASSWORD: randomUUID() };
+  const envelope = encryptVaultPayload({
+    updatedAt: "2026-12-24T00:00:00.000+00:00",
+    decisionJournal: [{ note: "x".repeat(240 * 1024) }],
+  }, randomUUID());
+  assert.ok(envelope.ciphertext.length > 256 * 1024);
+  const calls = [];
+  const transport = async (url, options) => {
+    calls.push(options.method);
+    const response = await worker.fetch(new Request(url, options), bindings);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    return response;
+  };
+  const result = await pushEnvelopeToCloud(envelope, bindings.ADMIN_PASSWORD, site, transport);
+  assert.equal(result.revision, 1);
+  assert.equal(result.vaultUpdatedAt, envelope.updatedAt);
+  assert.deepEqual(calls, ["POST", "POST", "GET"]);
 });
 
 // Deliberately historical times verify that the Worker never invents today's trade date.
@@ -379,6 +417,7 @@ test("static proxy keeps credentials local and sets the Pages cache policy per r
   });
   for (const [path, ttl, browser] of [
     ["/data/manifest.json?v=1", 15, "no-store"],
+    ["/data/vault.enc.json?t=1", 0, "no-store"],
     ["/data/snapshot-core.js", 30, "no-cache"],
     ["/data/desktop-snapshot.js?v=abc", 3600, "public, max-age=300"],
     ["/data/lei-snapshot.json?v=xyz", 3600, "public, max-age=300"],

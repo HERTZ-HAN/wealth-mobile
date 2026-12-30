@@ -37,8 +37,8 @@
 
   function fmtVolDisplay(vol, threshold = 30) {
     if (!finite(vol)) return "—";
-    if (vol < threshold && round2(vol) >= threshold) return (threshold - 0.01).toFixed(2) + "%";
-    return pct(vol);
+    return window.wealthEvCore?.formatVol(vol, threshold, 2) ??
+      (vol < threshold && round2(vol) >= threshold ? String(vol) + "%" : pct(vol));
   }
 
   function variance(trail) {
@@ -429,7 +429,10 @@
     const head = `<section class="lei-m-card" id="lei-m-spring">
       <div class="lei-m-head"><div><h2>均线聚散 · 弹簧松紧度${term("spring_z")}</h2>
         <small>周检 ${esc(data.weekly_date || weekly?.date || "待确认")}</small></div>${teachButton()}</div>`;
-    if (!valid(w)) return head + missing("周检数据待确认。分界 28.17%，暂用趋势 65% / 修复 75%。") + "</section>";
+    if (!valid(w) || snapshot.stale || snapshot.lei_radar?.audit?.ok === false ||
+        (data.weekly_date && data.weekly_date !== weekly?.date)) {
+      return head + missing("周检或压缩数据待核验，暂停执行。趋势两档分界为 28.17%。") + "</section>";
+    }
     const tight = w.state === "tight", color = tight ? "ok" : "warn";
     const scale = Math.max(w.month_vol || 0, w.bw_min20 || 0, .01);
     const ruler = (key, label, v, shade) => `<div class="lei-m-ruler">${pair(label + term(key), pct(v))}
@@ -720,7 +723,9 @@
 
   function advisor(m, snapshot, instrument = "QQQ") {
     const {entry_odds: odds} = m.node;
-    const stale = snapshot.error || snapshot.offline || Date.parse(snapshot.valid_until) <= Date.now();
+    const stale = snapshot.error || snapshot.offline || snapshot.stale || !(Date.now() < Date.parse(snapshot.valid_until)) ||
+      m.node.audit?.ok === false || m.node.as_of !== snapshot.readings?.QQQ?.close?.date;
+    if (stale) return missing("快照或雷达审计待核验，暂停执行。历史图表仅供回看。");
     if (m.defense) return terrainAdvice(m, snapshot.qqqm_system, stale);
     const release = m.future.find(f => Math.abs(f.drop) >= 2);
     if (!odds?.current || !odds.buckets) {
@@ -729,7 +734,8 @@
           "未来 10 日没有 ≥ 2% 的旧波动移出。") + "</div>";
     }
     const plan = snapshot.readings?.QQQ?.financing_plan;
-    const credit = plan?.macro?.state ?? plan?.usd?.light_state ?? odds.current.light_state;
+    const credit = plan?.macro?.state;
+    if (!["green", "red"].includes(credit)) return missing("信用双灯待核验，暂停执行。");
     return `<div class="lei-m-advisor">${entryHero(m, plan, credit, stale, instrument)}
       ${oddsBand(m)}${balance(m, credit, snapshot.vol_stress, release)}</div>`;
   }

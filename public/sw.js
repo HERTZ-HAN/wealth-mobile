@@ -1,22 +1,31 @@
 "use strict";
 
-const CACHE_NAME = "wealth-mobile-v450-shell-20261230";
-const DATA_CACHE = "wealth-mobile-v450-data-20261230";
+const CACHE_NAME = "wealth-mobile-v460-shell-20261230";
+const DATA_CACHE = "wealth-mobile-v460-data-20261230";
 const ROOT = new URL("./", self.location.href);
-const VERSION = "20261230-v4.5.0";
+const VERSION = "20261230-v4.6.0";
 const SHELL_ASSETS = [
   "index.html", "manifest.webmanifest", "favicon.ico",
   ...["icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
     "css/mobile-v2.css", "js/vault-core.js", "js/cloud-sync.js", "js/mobile-charts.js",
-    "js/mobile-lei-radar.js", "js/mobile-app-v2.js", "css/reader.css", "js/reader.js"].map(file => `${file}?v=${VERSION}`),
+    "js/vendor/v2-ev-core.js", "js/mobile-lei-radar.js", "js/mobile-app-v2.js", "css/reader.css", "js/reader.js"].map(file => `${file}?v=${VERSION}`),
 ];
-// 仅预缓存轻量核心首屏包与拟合/密文；超重历史回测包改为按需懒加载并缓存
-const DATA_ASSETS = ["data/snapshot-core.js", "data/analogs-public.js", "data/vault.enc.json"];
+// 仅预缓存轻量核心首屏包与拟合；超重历史回测包改为按需懒加载并缓存
+const DATA_ASSETS = ["data/snapshot-core.js", "data/analogs-public.js"];
 const LAZY_DATA_ASSETS = ["data/snapshot-replay.js", "data/snapshot-public.js"];
 
 async function precache(name, paths) {
   const cache = await caches.open(name);
-  await cache.addAll(paths.map(file => new Request(new URL(file, ROOT), { cache: "no-cache" })));
+  const data = name === DATA_CACHE;
+  const requests = paths.map(file => new Request(new URL(file, ROOT), {cache: data ? "no-store" : "no-cache"}));
+  if (!data) return cache.addAll(requests);
+  // Reject an empty or redirected install before caching either half of the pair.
+  const responses = await Promise.all(requests.map(async request => {
+    const response = await fetch(request, {redirect: "error"});
+    if (response.status !== 200 || !(await response.clone().arrayBuffer()).byteLength) throw new Error("Invalid data pack");
+    return response;
+  }));
+  await Promise.all(requests.map((request, i) => cache.put(request, responses[i])));
 }
 
 self.addEventListener("install", event => {
@@ -38,7 +47,8 @@ let pairWrites = Promise.resolve();
 self.addEventListener("message", event => {
   const { type, core, analogs, checked } = event.data || {};
   if (type !== "snapshot-pair" || !event.source?.url?.startsWith(ROOT.href)
-    || !(core instanceof ArrayBuffer) || !(analogs instanceof ArrayBuffer)) return;
+    || !(core instanceof ArrayBuffer) || !(analogs instanceof ArrayBuffer)
+    || !core.byteLength || !analogs.byteLength || !Number.isFinite(Date.parse(checked))) return;
   pairWrites = pairWrites.then(async () => {
     const cache = await caches.open(DATA_CACHE);
     const coreKey = new URL("data/snapshot-core.js", ROOT).href;
@@ -63,17 +73,19 @@ async function serve(request, key, isData, cacheFirst, explicitRefresh) {
   if (cacheFirst) {
     if (isData) await pairWrites;
     const hit = await cache.match(key);
-    if (hit) return hit;
+    if (hit && (!isData || (await hit.clone().arrayBuffer()).byteLength)) return hit;
   }
   let response;
   try {
     response = await fetch(request, { cache: isData ? "no-store" : "no-cache" });
+    if (isData && response.ok && (response.status !== 200 || response.redirected ||
+        !(await response.clone().arrayBuffer()).byteLength)) return Response.error();
     if (response.ok && response.type === "basic" && !response.redirected) {
       try { await cache.put(key, response.clone()); } catch {}
       return response;
     }
   } catch {}
-  if (explicitRefresh) {
+  if (explicitRefresh || (cacheFirst && isData)) {
     return response || Response.error();
   }
   return await cache.match(key) || response || Response.error();
@@ -85,6 +97,17 @@ self.addEventListener("fetch", event => {
   const url = new URL(request.url);
   if (url.origin !== ROOT.origin || !url.pathname.startsWith(ROOT.pathname)) return;
   const path = url.pathname.slice(ROOT.pathname.length) || "index.html";
+  // Never serve a cached envelope, including legacy unversioned requests.
+  if (path === "data/vault.enc.json") {
+    event.respondWith(fetch(request, { cache: "no-store", redirect: "error", credentials: "omit" })
+      .then(async response => {
+        if (response.status !== 200) return Response.error();
+        const payload = await response.clone().json();
+        return payload && typeof payload === "object" && !Array.isArray(payload) && Object.keys(payload).length
+          ? response : Response.error();
+      }).catch(() => Response.error()));
+    return;
+  }
   if (path.startsWith("api/") || path === "data/manifest.json") return;
   if (request.headers.has("X-WM-Pending-Pair")) return;
   const data = DATA_ASSETS.includes(path) || LAZY_DATA_ASSETS.includes(path);
@@ -95,6 +118,6 @@ self.addEventListener("fetch", event => {
   if (!data && !page && !cacheFirst && !SHELL_ASSETS.includes(path)
     && !/^(js|css)\/vendor\/[\w-]+\.(js|css)$/.test(path)) return;
   const key = new URL(path + (data || page ? "" : url.search), ROOT).href;
-  const explicitRefresh = data && path.endsWith(".js") && url.searchParams.has("t");
+  const explicitRefresh = data && Boolean(url.search);
   event.respondWith(serve(request, key, data, cacheFirst, explicitRefresh));
 });
