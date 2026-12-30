@@ -25,6 +25,20 @@ def _is_us_trading_day(d: date) -> bool:
     return d.weekday() < 5 and d.isoformat() not in US_MARKET_HOLIDAYS
 
 
+def require_recent_sessions(days, count):
+    """Check interior gaps only where the exchange calendar is known."""
+    recent = days[-count:]
+    if not recent:
+        return
+    observed = set(recent)
+    day = max(recent[0], date(2025, 1, 1))
+    end = min(recent[-1], date(2030, 12, 31))
+    while day <= end:
+        if _is_us_trading_day(day) and day not in observed:
+            raise ValueError(f"Missing US trading session {day} in last {count} closes")
+        day += timedelta(days=1)
+
+
 def us_week_lock_day(d: date) -> date:
     """Use the final trading session of the ISO week."""
     fri = d + timedelta(days=4 - d.weekday())

@@ -194,7 +194,11 @@ const testOne = async (browser, width, height, theme, privateMode) => {
           { nickname: "Bad data", deviceId: device + "x", store: { books: { x: { fills: [null] } } } },
         ],
       };
-    else if (path.endsWith("/sync")) {
+    else if (path.endsWith("/vault/blob")) {
+      res = { ok: true, exists: false };
+    } else if (path.endsWith("/live-quotes")) {
+      res = { ok: true, fetched_at: new Date().toISOString(), ttl_sec: 45, quotes: {}, cn_etfs: {} };
+    } else if (path.endsWith("/sync")) {
       guestPosts++;
       if (privateMode) issues.push("private POST");
       res = { ok: true };
@@ -711,6 +715,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
     await fill("#bk-name", "QA alpha");
     await tap("#bk-form button");
     await menu("clone");
+    await tap("#action-confirm");
     check((await text("#btn-book-picker")).includes("副本"), "clone");
     await menu("del");
     await tap("#bk-del-ok");
@@ -960,23 +965,40 @@ const testOne = async (browser, width, height, theme, privateMode) => {
         await tap('[data-v32-sym="QQQ"]');
       };
       const capValue = () => text(".v32-focus .hero-value");
-      await tap('[data-v32-set="flat"]');
+      const setV32 = async (status) => {
+        await tap(`[data-v32-set="${status}"]`);
+        await ensure("#v32-rec-confirm");
+        await tap("#v32-rec-confirm");
+      };
+      // Verify cancel does not mutate financing state or history
+      const beforeCancel = await p.evaluate(() => wealthVault.getItem("wealth-guide-financing-round.v3.2"));
+      await tap('[data-v32-set="held"]');
+      await ensure("#v32-rec-cancel");
+      await tap("#v32-rec-cancel");
+      check(
+        beforeCancel === (await p.evaluate(() => wealthVault.getItem("wealth-guide-financing-round.v3.2"))),
+        "cancel financing modal mutated state",
+      );
+      await setV32("flat");
       for (const status of ["wait_premium", "wait_macro", "wait_signal"]) {
         await setEntry(status, null);
         check(await capValue() === "待核", status + " displayed as zero");
       }
       await setEntry("ready", .715098295359);
       check(await capValue() === "71.51%", "premium cap rounded to whole percent");
-      await tap('[data-v32-set="held"]');
+      await setV32("held");
       await setEntry("ready", .6);
-      await tap('[data-v32-set="held"]');
+      await setV32("held");
       check(await capValue() === "71.51%", "repeat click overwrote held cap");
-      await tap('[data-v32-set="flat"]');
+      // Verify undo rolls back the last entry
+      await tap("#btn-v32-undo-latest");
+      await tap("#action-confirm");
+      await setV32("flat");
       await setEntry("wait_premium", null);
-      await tap('[data-v32-set="held"]');
+      await setV32("held");
       check(await capValue() === "持有·待核" && (await text("#app-content")).includes("已融资（额度待核）"), "fabricated cap");
       await layout("pending financing");
-      await tap('[data-v32-set="flat"]');
+      await setV32("flat");
       await setEntry("hold_only", 0);
       await tap("#more-back");
       await p.evaluate(() => {
@@ -985,7 +1007,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
         Object.assign(q.financing_plan, { start: false, keep: true });
       });
       await tap('button[data-detail="v32"]');
-      await tap('[data-v32-set="held"]');
+      await setV32("held");
       await tap("#more-back");
       check((await text("#brief-info")).includes("维持现有融资"), "hold-only action");
       await tap("#brief-info");
@@ -999,7 +1021,7 @@ const testOne = async (browser, width, height, theme, privateMode) => {
       await tab("today");
       check((await text("#brief-info")).includes("结清融资"), "repayment when held");
       await tap('button[data-detail="v32"]');
-      await tap('[data-v32-set="flat"]');
+      await setV32("flat");
       await tap("#more-back");
       check((await text("#brief-info")).includes("保留现货"), "no spot sale instruction");
       await tab("research");

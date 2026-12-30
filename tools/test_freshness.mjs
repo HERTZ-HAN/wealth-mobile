@@ -97,7 +97,8 @@ test("Published core and analogs are parseable and match the generated manifest"
 
 test("Cold boot uses cached packs once, then checks on foreground, focus, reconnect and timer", async () => {
   const h = harness();
-  h.now = Date.parse("2026-12-30T22:00:00Z");
+  // 2026-12-31T01:15:00Z = 20:15 ET (US post-market closed) / 09:15 BJT (CN pre-open)
+  h.now = Date.parse("2026-12-31T01:15:00Z");
   assert.equal(await h.app.loadPublicData(), true);
   h.app.startFreshness();
   await h.drain();
@@ -270,6 +271,31 @@ test("US and CN references are session-limited, throttled and never touch close 
   h.now = Date.parse(h.app.state.snapshot.updated) + 180000;
   await h.app.checkLiveQuotes();
   assert.equal(h.calls.length, 5, "No quote needed for a fresh snapshot");
+});
+
+test("Extended-hours US PRE and POST references render with 15-minute freshness and stay isolated", async () => {
+  const h = harness();
+  h.nodes["today-live"] = {};
+  h.nodes["today-live-title"] = {};
+  h.nodes["today-live-prices"] = {};
+  await h.app.loadPublicData();
+  // 2026-12-30T10:15:00Z = 05:15 ET (US pre-market)
+  h.now = Date.parse("2026-12-30T10:15:00Z");
+  h.app.state.snapshot.updated = "2026-12-30T09:46:00Z";
+  const preQ = { price: 676.49, changePct: -0.32, marketState: "PRE", marketTime: h.now / 1000 - 300, tradeDate: "2026-12-30" };
+  h.quotes = { ok: true, quotes: { QQQ: preQ, SMH: { ...preQ, price: 446.79, marketTime: h.now / 1000 - 901 } } };
+  await h.app.checkLiveQuotes();
+  assert.equal(h.nodes["market-live"].hidden, false);
+  assert.equal(h.nodes["today-live"].hidden, false);
+  assert.equal(h.nodes["today-live-title"].textContent, "美股盘前参考");
+  assert.match(h.nodes["today-live-prices"].innerHTML, /QQQ .*676\.49/);
+  assert.doesNotMatch(h.nodes["today-live-prices"].innerHTML, /SMH/, "PRE quote older than 15m must be hidden");
+  // 2026-12-30T22:00:00Z = 17:00 ET (US post-market)
+  h.now = Date.parse("2026-12-30T22:00:00Z");
+  h.quotes = { ok: true, quotes: { QQQ: { ...preQ, price: 680.12, marketState: "POST", marketTime: h.now / 1000 - 120 } } };
+  await h.app.checkLiveQuotes(true);
+  assert.equal(h.nodes["today-live-title"].textContent, "美股盘后参考");
+  assert.match(h.nodes["today-live-prices"].innerHTML, /QQQ .*680\.12/);
 });
 
 test("Service worker bypasses APIs and manifest, stores versioned data under bare paths and commits verified pairs", async () => {

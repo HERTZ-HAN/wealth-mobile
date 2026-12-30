@@ -25,12 +25,13 @@
   const AUTOLOCK_PREF_KEY = "wm_vault_autolock_min.v1";
   const REMOTE_VAULT_URL = "./data/vault.enc.json";
 
-  // 4 个受保险箱严格隔离托管的隐私业务存储键
+  // 5 个受保险箱严格隔离托管的隐私业务存储键
   const KEY_TO_FIELD = Object.freeze({
     "wealth-guide-financing-round.v3.2": "financingV32",
     "wealthGuideSemiPortfolioV1": "semiProfile",
     "wealth-guide-qqqm-books.v4": "qqqmStore",
     "wg_v2_decision_journal_v1": "decisionJournal",
+    "wealth-guide-credit-cushion.v1": "creditCushion",
   });
 
   // 闭包私密态（外部不可直接读取明文对象或密钥）
@@ -41,8 +42,12 @@
   let _sessionSlotId = null;      // v2 多账号模式下的匿名哈希槽位
   let _sessionFormat = VAULT_FORMAT;
   let _payload = null;            // 仅在解锁态存于内存
-  let _source = "none";           // "remote" | "device" | "imported" | "created"
+  let _source = "none";           // "cloud" | "remote" | "device" | "imported" | "created"
   let _remoteEnvelope = null;     // 已拉取的远端密文包缓存
+  let _remoteOrigin = "none";     // "cloud" | "static" | "none"
+  let _remoteRevision = null;     // 云端盲密文槽位乐观锁版本号
+  let _remoteUnlockedCandidate = null; // 解锁同时解出的远端主机最新明文（仅内存，供冲突一键回退）
+  let _hasConflict = false;       // 本机加密副本与远端主机版不一致
   let _remoteLoaded = false;
   let _guestMemory = Object.create(null);
   let _failedAttempts = 0;
@@ -142,8 +147,21 @@
       semiProfile: raw?.semiProfile && typeof raw.semiProfile === "object" ? raw.semiProfile : null,
       qqqmStore: raw?.qqqmStore && typeof raw.qqqmStore === "object" ? raw.qqqmStore : null,
       decisionJournal: Array.isArray(raw?.decisionJournal) ? raw.decisionJournal : [],
+      creditCushion: raw?.creditCushion && typeof raw.creditCushion === "object" ? raw.creditCushion : null,
       managedAccounts: isAdmin && Array.isArray(raw?.managedAccounts) ? raw.managedAccounts : [],
     };
+  }
+
+  function payloadContentDigest(p) {
+    if (!p || typeof p !== "object") return "";
+    return JSON.stringify({
+      financingV32: p.financingV32 || null,
+      semiProfile: p.semiProfile || null,
+      qqqmStore: p.qqqmStore || null,
+      decisionJournal: Array.isArray(p.decisionJournal) ? p.decisionJournal : [],
+      creditCushion: p.creditCushion || null,
+      managedAccounts: Array.isArray(p.managedAccounts) ? p.managedAccounts : [],
+    });
   }
 
   async function decryptEnvelopeWithPassword(envelope, password) {
@@ -228,17 +246,56 @@
 
   async function fetchRemoteEnvelope(force = false) {
     if (_remoteLoaded && !force) return _remoteEnvelope;
-    try {
-      const res = await fetch(`${REMOTE_VAULT_URL}?t=${Date.now()}`, { cache: "no-store" });
-      if (res.ok) {
-        const json = await res.json();
-        _remoteEnvelope = json && (json.format === VAULT_FORMAT || json.format === VAULT_FORMAT_V2) ? json : null;
-      }
-    } catch {
-      // Keep the last valid encrypted envelope during transient connection failures.
-    } finally {
-      _remoteLoaded = true;
+    let staticEnv = null;
+    let cloudEnv = null;
+    let cloudRev = null;
+    const tasks = [];
+    tasks.push((async () => {
+      try {
+        const res = await fetch(`${REMOTE_VAULT_URL}?t=${Date.now()}`, { cache: "no-store" });
+        if (res.ok) {
+          const json = await res.json();
+          if (json && (json.format === VAULT_FORMAT || json.format === VAULT_FORMAT_V2)) staticEnv = json;
+        }
+      } catch {}
+    })());
+    if (window.wealthCloudSync?.fetchVaultBlob) {
+      tasks.push((async () => {
+        try {
+          const blob = await window.wealthCloudSync.fetchVaultBlob();
+          const env = blob?.exists ? blob.envelope : null;
+          if (env && (env.format === VAULT_FORMAT || env.format === VAULT_FORMAT_V2)) {
+            cloudEnv = env;
+            cloudRev = Number(blob.revision) || null;
+          }
+        } catch {}
+      })());
     }
+    await Promise.all(tasks);
+    const hasCloud = isEnvelopeConfigured(cloudEnv);
+    const hasStatic = isEnvelopeConfigured(staticEnv);
+    if (hasCloud && hasStatic) {
+      const cTime = Date.parse(cloudEnv.updatedAt || "") || 0;
+      const sTime = Date.parse(staticEnv.updatedAt || "") || 0;
+      if (cTime >= sTime) {
+        _remoteEnvelope = cloudEnv;
+        _remoteOrigin = "cloud";
+        _remoteRevision = cloudRev;
+      } else {
+        _remoteEnvelope = staticEnv;
+        _remoteOrigin = "static";
+        _remoteRevision = cloudRev;
+      }
+    } else if (hasCloud) {
+      _remoteEnvelope = cloudEnv;
+      _remoteOrigin = "cloud";
+      _remoteRevision = cloudRev;
+    } else if (hasStatic) {
+      _remoteEnvelope = staticEnv;
+      _remoteOrigin = "static";
+      _remoteRevision = null;
+    }
+    _remoteLoaded = true;
     return _remoteEnvelope;
   }
 
@@ -299,6 +356,8 @@
     _payload = null;
     _source = "none";
     _dirtyDeviceSync = false;
+    _hasConflict = false;
+    _remoteUnlockedCandidate = null;
     _guestMemory = Object.create(null);
     emitVaultChanged(reason);
   }
@@ -378,16 +437,30 @@
     }
 
     let chosen = remoteRes;
-    let chosenSource = "remote";
+    let chosenSource = _remoteOrigin === "cloud" ? "cloud" : "remote";
+    let hasConflict = false;
     if (deviceRes && !remoteRes) {
       chosen = deviceRes;
       chosenSource = "device";
     } else if (deviceRes && remoteRes) {
-      const dTime = Date.parse(deviceRes.payload.updatedAt || "") || 0;
-      const rTime = Date.parse(remoteRes.payload.updatedAt || "") || 0;
-      if (dTime > rTime) {
-        chosen = deviceRes;
-        chosenSource = "device";
+      const sameContent = payloadContentDigest(deviceRes.payload) === payloadContentDigest(remoteRes.payload);
+      if (sameContent) {
+        chosen = remoteRes;
+        chosenSource = _remoteOrigin === "cloud" ? "cloud" : "remote";
+        try { localStorage.removeItem(getDeviceKeyForSlot(slotId)); } catch {}
+      } else {
+        const dTime = Date.parse(deviceRes.payload.updatedAt || "") || 0;
+        const rTime = Date.parse(remoteRes.payload.updatedAt || "") || 0;
+        if (dTime > rTime) {
+          chosen = deviceRes;
+          chosenSource = "device";
+          hasConflict = true;
+        } else {
+          // 远端主机数据更新于本机旧缓存：优先采用主机最新，自动淘汰过时本机覆盖
+          chosen = remoteRes;
+          chosenSource = _remoteOrigin === "cloud" ? "cloud" : "remote";
+          try { localStorage.removeItem(getDeviceKeyForSlot(slotId)); } catch {}
+        }
       }
     }
 
@@ -403,11 +476,104 @@
     _payload = chosen.payload;
     _source = chosenSource;
     _dirtyDeviceSync = chosenSource === "device";
+    _hasConflict = hasConflict;
+    _remoteUnlockedCandidate = remoteRes || null;
     _lastActivityAt = Date.now();
     _hiddenAt = 0;
 
     emitVaultChanged("unlock");
     return getStatus();
+  }
+
+  /**
+   * 丢弃本机加密覆盖层并立即回退到远端主机最新版本（尽量无需重输密码）
+   */
+  async function resetToRemote() {
+    if (!_unlocked) {
+      clearDeviceOverride();
+      return { ok: true, reloginRequired: false };
+    }
+    _saveEpoch += 1;
+    await _persistQueue;
+    try { localStorage.removeItem(getDeviceKeyForSlot(_sessionSlotId)); } catch {}
+    await fetchRemoteEnvelope(true);
+    const candidate = _remoteUnlockedCandidate;
+    const remoteEnv = _remoteEnvelope;
+    const slotEnv = remoteEnv?.format === VAULT_FORMAT_V2 && _sessionSlotId ? remoteEnv.envelopes?.[_sessionSlotId] : remoteEnv;
+    const sameSalt = Boolean(candidate && slotEnv && slotEnv.salt === candidate.saltB64 && slotEnv.iv && slotEnv.ciphertext);
+    if (sameSalt && candidate.key) {
+      try {
+        const plainBuf = await window.crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: base64ToBytes(slotEnv.iv) },
+          candidate.key,
+          base64ToBytes(slotEnv.ciphertext)
+        );
+        const parsed = normalizePayload(JSON.parse(new TextDecoder().decode(plainBuf)));
+        _sessionKey = candidate.key;
+        _sessionSaltB64 = candidate.saltB64;
+        _sessionIterations = candidate.iterations;
+        _payload = parsed;
+        _source = _remoteOrigin === "cloud" ? "cloud" : "remote";
+        _dirtyDeviceSync = false;
+        _hasConflict = false;
+        _remoteUnlockedCandidate = { ...candidate, payload: parsed };
+        _lastActivityAt = Date.now();
+        emitVaultChanged("reset-remote");
+        return { ok: true, reloginRequired: false };
+      } catch {}
+    }
+    if (candidate && (!slotEnv || slotEnv.updatedAt === candidate.payload?.updatedAt)) {
+      _sessionKey = candidate.key;
+      _sessionSaltB64 = candidate.saltB64;
+      _sessionIterations = candidate.iterations;
+      _payload = JSON.parse(JSON.stringify(candidate.payload));
+      _source = _remoteOrigin === "cloud" ? "cloud" : "remote";
+      _dirtyDeviceSync = false;
+      _hasConflict = false;
+      _lastActivityAt = Date.now();
+      emitVaultChanged("reset-remote");
+      return { ok: true, reloginRequired: false };
+    }
+    // 远端换了新盐值或更新了密码：锁定并提示重新输密码拉取主机最新
+    lock("relogin-remote");
+    return { ok: true, reloginRequired: true };
+  }
+
+  /**
+   * 管理员专用：将当前已解锁数据端到端重新加密后推送至云端盲密文槽位
+   */
+  async function pushToCloud({ force = false } = {}) {
+    if (!_unlocked || !_sessionKey || !_payload) {
+      return { ok: false, error: "请先解锁个人保险箱" };
+    }
+    if (_sessionFormat !== VAULT_FORMAT) {
+      return { ok: false, error: "多账号 v2 密文请在桌面主机统一加密推送" };
+    }
+    if (!window.wealthCloudSync?.pushVaultBlob) {
+      return { ok: false, error: "云同步服务不可用" };
+    }
+    await _persistQueue;
+    const env = await encryptPayloadWithSessionKey(_payload, _sessionKey, _sessionSaltB64, _sessionIterations);
+    const res = await window.wealthCloudSync.pushVaultBlob(env, {
+      expectedRevision: force ? null : _remoteRevision,
+      force,
+    });
+    if (!res.ok) return res;
+    _remoteEnvelope = env;
+    _remoteOrigin = "cloud";
+    _remoteRevision = res.revision;
+    _source = "cloud";
+    _dirtyDeviceSync = false;
+    _hasConflict = false;
+    _remoteUnlockedCandidate = {
+      payload: JSON.parse(JSON.stringify(_payload)),
+      key: _sessionKey,
+      saltB64: _sessionSaltB64,
+      iterations: _sessionIterations,
+    };
+    try { localStorage.removeItem(getDeviceKeyForSlot(_sessionSlotId)); } catch {}
+    emitVaultChanged("cloud-pushed");
+    return res;
   }
 
   /**
@@ -594,9 +760,12 @@
       updatedAt: _unlocked ? (_payload?.updatedAt || null) : null,
       hasRemoteVault: isEnvelopeConfigured(_remoteEnvelope),
       hasDeviceVault: isEnvelopeConfigured(deviceEnv),
+      remoteOrigin: _remoteOrigin,
+      remoteRevision: _remoteRevision,
       remoteUpdatedAt: _remoteEnvelope?.updatedAt || null,
       deviceUpdatedAt: deviceEnv?.updatedAt || null,
       dirtyDeviceSync: _dirtyDeviceSync,
+      hasConflict: _hasConflict,
       autoLockMinutes: _autoLockMinutes,
       remainingSeconds: getRemainingLockSeconds(),
       cryptoSupported: hasWebCrypto(),
@@ -653,6 +822,8 @@
     exportEncryptedEnvelope,
     changePassword,
     clearDeviceOverride,
+    resetToRemote,
+    pushToCloud,
     setAutoLockMinutes,
     getRemainingLockSeconds,
     fetchRemoteEnvelope,

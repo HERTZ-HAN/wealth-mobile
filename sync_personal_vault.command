@@ -27,7 +27,7 @@ if [ ! -f "$PLAIN_FILE" ]; then
   exit 0
 fi
 
-echo "1) 正在本地使用 PBKDF2-SHA256 (310,000次) + AES-256-GCM 加密你的持仓..."
+echo "1) 正在本地合并桌面主机最新状态并使用 PBKDF2-SHA256 (310,000次) + AES-256-GCM 加密..."
 node tools/vault-cli.mjs encrypt "$PLAIN_FILE" "$ENC_FILE"
 
 echo ""
@@ -35,17 +35,26 @@ echo "2) 正在执行隐私零泄露门禁审计..."
 node tools/audit_privacy.mjs
 
 echo ""
+read -r -p "3) 是否立即秒推盲密文至 otterwealth.win 云端（手机解锁即刻拉到最新，无需等 GitHub Pages）？[Y/n] " cloud_ans
+if [[ -z "$cloud_ans" || "$cloud_ans" =~ ^[Yy]$ ]]; then
+  node tools/vault-cli.mjs push-cloud "$ENC_FILE" || echo "⚠️  云端直推未完成，仍可通过下方 Git 静态兜底同步。"
+fi
+
+echo ""
 if [ -d ".git" ] && git remote get-url origin >/dev/null 2>&1; then
-  read -r -p "3) 检测到已绑定远程仓库，是否立即将加密密文推送上线？[y/N] " ans
+  read -r -p "4) 是否同时将静态密文兜底提交并推送至 GitHub 仓库？[y/N] " ans
   if [[ "$ans" =~ ^[Yy]$ ]]; then
     git add "$ENC_FILE"
-    git commit -m "chore: 更新端到端加密个人保险箱密文 $(date +'%Y-%m-%d %H:%M')"
-    git push
-    echo "✅ 已推送上线！约 1 分钟后在苹果/华为手机端刷新即可输入密码解锁最新版。"
+    if ! git diff --cached --quiet; then
+      git commit -m "chore: 更新端到端加密个人保险箱密文 $(date +'%Y-%m-%d %H:%M')"
+      git push
+      echo "✅ 已推送静态兜底副本上线！"
+    else
+      echo "ℹ️  密文未变化，无需重复提交。"
+    fi
   else
-    echo "ℹ️  已保留密文在本地 $ENC_FILE，你可稍后自行 git push 发布。"
+    echo "ℹ️  已保留静态密文在本地 $ENC_FILE。"
   fi
 else
   echo "✅ 加密完成！密文已生成在：$ENC_FILE"
-  echo "   将本仓库推送到 GitHub Pages 或 Cloudflare Pages 后，即可在华为/苹果手机访问。"
 fi

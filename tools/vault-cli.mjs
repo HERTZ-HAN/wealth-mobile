@@ -18,6 +18,7 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -35,6 +36,8 @@ export const MIN_PASSWORD_LEN = 6;
 const DEFAULT_PLAIN_PATH = path.join(ROOT, "tools", "personal-vault.local.json");
 const DEFAULT_MULTI_PLAIN_PATH = path.join(ROOT, "tools", "accounts-vault.local.json");
 const DEFAULT_ENC_PATH = path.join(ROOT, "public", "data", "vault.enc.json");
+const DEFAULT_HOST_STATE_PATH = path.join(os.homedir(), "Library", "Application Support", "WealthGuideV2", "user-state.json");
+const DEFAULT_CLOUD_API_BASE = (process.env.WEALTH_CLOUD_API_BASE || "https://otterwealth.win").replace(/\/+$/, "");
 
 export function normalizeAccountId(accountId) {
   return String(accountId || "").trim().toLowerCase();
@@ -131,6 +134,7 @@ export function encryptVaultPayload(payloadObj, password) {
     semiProfile: payloadObj?.semiProfile || null,
     qqqmStore: payloadObj?.qqqmStore || null,
     decisionJournal: Array.isArray(payloadObj?.decisionJournal) ? payloadObj.decisionJournal : [],
+    creditCushion: payloadObj?.creditCushion && typeof payloadObj.creditCushion === "object" ? payloadObj.creditCushion : null,
   };
 
   const enc = encryptRawObject(cleanPayload, password);
@@ -351,16 +355,76 @@ async function getPassword(confirm = false) {
   return p1;
 }
 
+export function mergeHostUserState(plainObj, hostStatePath = DEFAULT_HOST_STATE_PATH) {
+  const merged = { ...(plainObj || {}) };
+  if (!hostStatePath || !fs.existsSync(hostStatePath)) {
+    return { merged, hostMergedKeys: [] };
+  }
+  const host = JSON.parse(fs.readFileSync(hostStatePath, "utf8"));
+  if (!host || typeof host !== "object") return { merged, hostMergedKeys: [] };
+  const mergedKeys = [];
+  for (const key of ["financingV32", "decisionJournal", "creditCushion", "qqqmStore", "semiProfile"]) {
+    if (Object.hasOwn(host, key) && host[key] !== undefined && host[key] !== null) {
+      merged[key] = host[key];
+      mergedKeys.push(key);
+    }
+  }
+  const hostTs = Date.parse(host.updated_at || "") || 0;
+  const plainTs = Date.parse(merged.updatedAt || "") || 0;
+  if (hostTs > plainTs) merged.updatedAt = host.updated_at;
+  else if (!merged.updatedAt) merged.updatedAt = new Date().toISOString();
+  return { merged, hostMergedKeys: mergedKeys };
+}
+
+async function pushEnvelopeToCloud(envelope, adminPassword, apiBase = DEFAULT_CLOUD_API_BASE) {
+  const authRes = await fetch(`${apiBase}/api/admin/auth`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password: adminPassword }),
+  });
+  const authData = await authRes.json().catch(() => ({}));
+  if (!authRes.ok || !authData.token) {
+    throw new Error(authData.error || `云端管理员鉴权失败 (HTTP ${authRes.status})`);
+  }
+  const pushRes = await fetch(`${apiBase}/api/vault/blob`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${authData.token}`,
+    },
+    body: JSON.stringify({ envelope, force: true }),
+  });
+  const pushData = await pushRes.json().catch(() => ({}));
+  if (!pushRes.ok || !pushData.ok) {
+    throw new Error(pushData.error || `云端盲密文推送失败 (HTTP ${pushRes.status})`);
+  }
+  return pushData;
+}
+
 async function main() {
   const [cmd, arg1, arg2] = process.argv.slice(2);
-  if (!cmd || !["encrypt", "decrypt", "verify", "encrypt-multi", "verify-multi"].includes(cmd)) {
+  if (!cmd || !["encrypt", "decrypt", "verify", "encrypt-multi", "verify-multi", "push-cloud"].includes(cmd)) {
     console.log(`用法：
-  node tools/vault-cli.mjs encrypt       [单账号明文JSON] [密文输出路径]
+  node tools/vault-cli.mjs encrypt       [单账号明文JSON] [密文输出路径]（自动合并主机 user-state.json）
+  node tools/vault-cli.mjs push-cloud    [密文路径，默认 public/data/vault.enc.json]（秒推盲密文至 otterwealth.win）
   node tools/vault-cli.mjs encrypt-multi [多账号明文JSON，默认 tools/accounts-vault.local.json] [密文输出路径]
   node tools/vault-cli.mjs verify        [密文路径，默认 public/data/vault.enc.json]
   node tools/vault-cli.mjs verify-multi  [密文路径]（配合 WEALTH_VAULT_ACCOUNT 与 WEALTH_VAULT_PASSWORD）
   node tools/vault-cli.mjs decrypt       [密文路径，默认 public/data/vault.enc.json] [输出明文路径]`);
     process.exit(cmd ? 1 : 0);
+  }
+
+  if (cmd === "push-cloud") {
+    const encPath = path.resolve(arg1 || DEFAULT_ENC_PATH);
+    if (!fs.existsSync(encPath)) {
+      throw new Error(`找不到密文文件：${encPath}`);
+    }
+    const envelope = JSON.parse(fs.readFileSync(encPath, "utf8"));
+    const adminPwd = process.env.WEALTH_ADMIN_PASSWORD || process.env.WEALTH_VAULT_PASSWORD
+      || await promptHidden("请输入云端管理员密码（与主密码一致时直接输入，输入隐藏）：");
+    const res = await pushEnvelopeToCloud(envelope, adminPwd);
+    console.log(`✅ 盲密文已秒级推送至 ${DEFAULT_CLOUD_API_BASE}/api/vault/blob（revision=${res.revision}，时间 ${res.vaultUpdatedAt}）`);
+    return;
   }
 
   if (cmd === "encrypt-multi") {
@@ -413,8 +477,11 @@ async function main() {
       process.exit(1);
     }
     const rawObj = JSON.parse(fs.readFileSync(inputPath, "utf8"));
+    const skipHost = process.env.WEALTH_SKIP_HOST_MERGE === "1";
+    const { merged, hostMergedKeys } = skipHost ? { merged: rawObj, hostMergedKeys: [] } : mergeHostUserState(rawObj);
+    merged.updatedAt = new Date().toISOString();
     const password = await getPassword(true);
-    const envelope = encryptVaultPayload(rawObj, password);
+    const envelope = encryptVaultPayload(merged, password);
     // 立即自检一次解密一致性
     const check = decryptVaultEnvelope(envelope, password);
     if (check.schema !== "wealth-mobile-vault.v1") {
@@ -423,6 +490,9 @@ async function main() {
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     fs.writeFileSync(outputPath, JSON.stringify(envelope, null, 2) + "\n", "utf8");
     console.log(`✅ 端到端 AES-256-GCM 加密成功并完成自检！`);
+    if (hostMergedKeys.length) {
+      console.log(`   已自动合并桌面主机最新状态：${hostMergedKeys.join("、")}`);
+    }
     console.log(`   输出密文：${outputPath}`);
     console.log(`   迭代强度：PBKDF2-SHA256 × ${VAULT_ITERATIONS.toLocaleString()} 次`);
     console.log(`   提醒：请切勿将明文文件 ${path.basename(inputPath)} 上传到任何云端仓库。`);

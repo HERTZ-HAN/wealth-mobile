@@ -440,6 +440,62 @@
     }
   }
 
+  // Personal vault blind-ciphertext sync: only client-side AES-256-GCM ciphertext ever crosses the wire.
+  async function fetchVaultBlob() {
+    const base = apiBase();
+    if (!base || navigator.onLine === false) return null;
+    try {
+      const res = await fetch(`${base}/api/vault/blob`, {
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+        signal: AbortSignal.timeout?.(6000),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.ok) return null;
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  async function pushVaultBlob(envelope, { expectedRevision = null, force = false } = {}) {
+    const base = apiBase();
+    if (!base) return { ok: false, reason: "unconfigured", error: "云同步服务未配置" };
+    if (!isAdminAuthed()) return { ok: false, reason: "unauthorized", error: "请先连接云端管理员会话" };
+    const epoch = _adminEpoch;
+    try {
+      const body = { envelope, force: Boolean(force) };
+      if (expectedRevision !== null && expectedRevision !== undefined) body.expectedRevision = expectedRevision;
+      const res = await fetch(`${base}/api/vault/blob`, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout?.(15000),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${_adminToken}`,
+        },
+        body: JSON.stringify(body),
+      });
+      if (epoch !== _adminEpoch) return { ok: false, reason: "cancelled" };
+      if (res.status === 401) {
+        clearAdminSession();
+        return { ok: false, reason: "unauthorized", error: "云端管理员会话已过期，请重新连接" };
+      }
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        return { ok: false, conflict: true, revision: data?.revision, vaultUpdatedAt: data?.vaultUpdatedAt, error: data?.error || "云端已有更新版本" };
+      }
+      if (!res.ok || !data?.ok) {
+        return { ok: false, error: data?.error || `推送失败 (HTTP ${res.status})` };
+      }
+      return { ok: true, revision: data.revision, vaultUpdatedAt: data.vaultUpdatedAt, updatedAt: data.updatedAt };
+    } catch {
+      return { ok: false, reason: "network", error: "网络异常，盲密文未推送" };
+    }
+  }
+
   function getStatus() {
     const cred = getOrCreateDeviceCred();
     return {
@@ -493,5 +549,7 @@
     getCloudMembers: () => isAdminAuthed() ? JSON.parse(JSON.stringify(_cloudMembers)) : [],
     adminUpdateMember,
     adminDeleteMember,
+    fetchVaultBlob,
+    pushVaultBlob,
   });
 })();

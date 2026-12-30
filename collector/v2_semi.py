@@ -5,6 +5,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from http.client import HTTPException
 import json
 import math
@@ -16,7 +17,9 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from guide_sessions import confirmed_close_from_meta, expected_close as _last_complete_close, last_source_close
+from guide_sessions import (
+    confirmed_close_from_meta, expected_close as _last_complete_close, last_source_close, require_recent_sessions,
+)
 import v32_macro
 
 NY = ZoneInfo("America/New_York")
@@ -173,6 +176,16 @@ def fetch_credit_tier(symbol: str, cache_dir: Path | None = None) -> dict | None
     }
 
 
+def _deviation_pct(price, reference):
+    """Preserve exact decimal quote boundaries before converting to percent."""
+    ref = Decimal(str(reference))
+    return float((Decimal(str(price)) - ref) * 100 / ref)
+
+
+def _covered(*values):
+    return all(type(v) in (int, float) and math.isfinite(v) for v in values)
+
+
 def evaluate_semiconductor_signal(
     metrics: dict,
     *,
@@ -181,13 +194,17 @@ def evaluate_semiconductor_signal(
     b_info: dict | None = None,
     vix_ratio: float | None = None,
 ) -> dict:
-    """Pure deterministic 4-state Semiconductor Lighthouse state machine."""
+    """Evaluate the lighthouse and its checklist from unrounded measures."""
     dev200 = metrics["dev200"]
     vol20 = metrics["vol20"]
     dd252 = metrics["dd_252"]
-    above_ma20 = bool(metrics["above_ma20"])
-    above_ma20_3d = bool(metrics.get("above_ma20_3d", above_ma20))
-    ma20_up = bool(metrics["ma20_up"])
+    gates = dict(
+        baa_green=macro_state == "green",
+        deep_dd=dd252 <= DEEP_DROP_DEV,
+        vol_calm=vol20 < VOL_RED_THRESHOLD,
+        above_ma20_3d=metrics.get("above_ma20_3d") is True,
+        ma20_up=metrics["ma20_up"] is True,
+    )
     scissors = metrics["scissors_pp"]
 
     # Sub-lamp 1: Trend & Bubble Foam (MA200 deviation)
@@ -203,7 +220,7 @@ def evaluate_semiconductor_signal(
         l_trend = {"state": "blue", "label": "深度超跌区", "value": f"{dev200:+.1f}%", "detail": "低于 200 日线超 20%（历史 1Y 均涨 +34.9%，但须等波动退潮与连站 MA20）"}
 
     # Sub-lamp 2: Volatility Physics (45% compound cliff)
-    if vol20 >= VOL_RED_THRESHOLD:
+    if not gates["vol_calm"]:
         l_vol = {"state": "red", "label": "高波复利黑洞", "value": f"{vol20:.1f}%", "detail": "20日波动 ≥45%（历史几何年化 −17%~−25%），严禁左侧加仓与上杠杆"}
     elif vol20 >= VOL_WATCH_THRESHOLD:
         l_vol = {"state": "warn", "label": "波动过渡警戒", "value": f"{vol20:.1f}%", "detail": "20日波动 35%–45%，进入震荡观察期"}
@@ -211,8 +228,8 @@ def evaluate_semiconductor_signal(
         l_vol = {"state": "green", "label": "黄金低波区", "value": f"{vol20:.1f}%", "detail": "20日波动 <35%（25–35% 为历史 +36.6% 黄金主升区）"}
 
     # Sub-lamp 3: Relative Scissors & MA20 Right-Side Repair (V2.0: 3-day MA20 confirmation + BAA10Y green)
-    repair_ready = dd252 <= -20.0 and vol20 < VOL_RED_THRESHOLD and above_ma20_3d and ma20_up
-    if repair_ready and macro_state == "green":
+    repair_ready = all(gates.values())
+    if repair_ready:
         l_scis = {"state": "blue", "label": "右侧买点已点火", "value": f"剪刀差 {scissors:+.1f}pp", "detail": "连续 3 日站稳上行 20 日线 + 波动 <45% + 投资级信用绿灯"}
     elif scissors >= SCISSORS_WARN_PP:
         l_scis = {"state": "warn", "label": "高剪刀差 · 防W二探", "value": f"剪刀差 {scissors:+.1f}pp", "detail": "半导体比纳指多跌 ≥15pp：不建议地板盲割，但反弹后 6M W型二探概率 57%"}
@@ -231,10 +248,12 @@ def evaluate_semiconductor_signal(
         l_cred = {"state": "warn", "label": "信用待核", "value": "暂停", "detail": "双灯数据未确认，暂停买点"}
     elif (ccc_pct is not None and ccc_pct >= 90.0) or (b_pct is not None and b_pct >= 90.0):
         l_cred = {"state": "warn", "label": "垃圾债黄警·IG绿灯", "value": f"CCC {ccc_val:.2f}% ({ccc_pct:.0f}%)" if ccc_val else "CCC高位", "detail": "底层垃圾债杠杆出清，但投资级 BAA10Y 仍稳（绿灯防火墙未破）"}
+    elif not _covered(ccc_pct, b_pct):
+        l_cred = {"state": "warn", "label": "高收益信用待核", "value": "双灯绿灯", "detail": "投资级双灯已确认，CCC 或 B 级利差数据覆盖不足。"}
     else:
         l_cred = {"state": "green", "label": "信用传导通畅", "value": f"CCC {ccc_val:.2f}%" if ccc_val else "双灯绿灯", "detail": "高收益与投资级利差均处正常区间"}
 
-    # Overall 4-State Lighthouse Verdict
+    # Overheat and the volatility freeze take priority over credit restrictions.
     if dev200 >= OVERHEAT_RED_DEV:
         overall = {
             "state": "red",
@@ -243,7 +262,7 @@ def evaluate_semiconductor_signal(
             "action_summary": "MA200+40% 触发后，复核美元账户内实际超配、目标和税费。",
             "tax_note": "收益与税费取决于交易价格和实际成本。",
         }
-    elif vol20 >= VOL_RED_THRESHOLD:
+    elif not gates["vol_calm"]:
         overall = {
             "state": "orange",
             "badge": "橙灯 · 高波踩踏冻结",
@@ -251,10 +270,18 @@ def evaluate_semiconductor_signal(
             "action_summary": "当前 20 日波动率高于 45% 安全线，保持零操作，静待波动回落并连续 3 日站稳上行 MA20。注：港股 20% 税账户若年内无已实现盈利，切勿盲目割肉换仓以免落入「成本重置陷阱」（仅当同账户有年内盈利时方可年底互抵）。",
             "tax_note": "示例税制假设为 20% 年内互抵、不结转，实际税务另核。",
         }
-    elif macro_state not in ("red", "green"):
+    elif macro_state == "red":
+        overall = {
+            "state": "warn",
+            "badge": "警戒 · 信用红灯受限",
+            "headline": "投资级信用亮红，暂停回补",
+            "action_summary": "等待 BAA10Y 与 NFCI 恢复双绿后再核对买点。",
+            "tax_note": "仅供观察",
+        }
+    elif not gates["baa_green"]:
         overall = {"state": "stale", "badge": "信用待核", "headline": "暂停买点",
                    "action_summary": "等待 BAA10Y 和 NFCI 数据确认", "tax_note": "仅供观察"}
-    elif repair_ready and macro_state == "green":
+    elif repair_ready:
         overall = {
             "state": "blue",
             "badge": "蓝灯 · 深跌右侧修复",
@@ -273,6 +300,7 @@ def evaluate_semiconductor_signal(
 
     return {
         **overall,
+        "buy_gates": gates,
         "vix_ratio": _round2(vix_ratio),
         "lamps": {
             "trend_foam": l_trend,
@@ -465,7 +493,9 @@ def _load_26y_base() -> dict | None:
         return None
 
 
-def _score_4p_credit(b_val: float | None, b_chg: float | None, nfci: float | None, macro_state: str = "green") -> tuple[float, str]:
+def _score_4p_credit(b_val: float | None, b_chg: float | None, nfci: float | None, macro_state: str = "green") -> tuple[float | None, str]:
+    if macro_state not in ("green", "red") or not _covered(b_val, b_chg, nfci):
+        return None, "unknown"
     p1 = 0.0
     if b_val is not None:
         if b_val >= 3.00: p1 += 15.0
@@ -509,7 +539,9 @@ def _score_4p_breadth(br200_pct: float | None, br20_pct: float | None) -> tuple[
     return p3, ("red" if p3 >= 20.0 else ("warn" if p3 >= 9.0 else "green"))
 
 
-def _score_4p_cycle(inv_ship_yoy: float | None, caputil: float | None, ip_yoy: float | None, ppi_yoy: float | None) -> tuple[float, str]:
+def _score_4p_cycle(inv_ship_yoy: float | None, caputil: float | None, ip_yoy: float | None, ppi_yoy: float | None) -> tuple[float | None, str]:
+    if not _covered(inv_ship_yoy, caputil, ip_yoy, ppi_yoy):
+        return None, "unknown"
     p4 = 0.0
     if inv_ship_yoy is not None:
         if inv_ship_yoy >= 12.0: p4 += 9.0
@@ -665,8 +697,14 @@ def build_ecosystem_radar(
             "above_ma200": ab200,
         })
 
-    score = round(min(100.0, p1_pts + p2_pts + p3_pts + p4_pts), 1)
-    if score >= 60.0 or p1_state == "red":
+    known = [value for value in (p1_pts, p2_pts, p3_pts, p4_pts) if value is not None]
+    score = round(min(100.0, sum(known)), 1)
+    complete = len(known) == 4
+    if not complete:
+        regime_state = "red" if macro_state == "red" or p1_state == "red" else "unknown"
+        regime_label = ("信用红灯 · " if regime_state == "red" else "") + "风险分覆盖不足"
+        regime_summary = f"信用或实体周期数据待核验。仅列已确认的 {len(known)} 项合计，补齐前暂停综合评级。"
+    elif score >= 60.0 or p1_state == "red":
         regime_state = "red"
         regime_label = "高危红区 · 系统信用/深度衰退警报"
         regime_summary = "投资级信用、波动恐慌或实体周期已共振进入 26 年高危红区（如 2000/2008/2022），系统自动一票否决左侧与激进买点。"
@@ -748,6 +786,7 @@ def build_ecosystem_radar(
         "red_threshold": 60.0,
         "trap_auc_26y": (base26 or {}).get("composite_trap_auc", 0.686),
         "span_years": round(len(history) / 52.18, 1) if history else 0.0,
+        "coverage_complete": complete,
         "score": score,
         "state": regime_state,
         "label": regime_label,

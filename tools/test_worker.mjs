@@ -140,6 +140,35 @@ test("D1 ledger create, update, recovery, admin list, edit and delete", async (t
   await call("admin/ledger/" + auth.deviceId, { method: "DELETE" }, 401);
   await call("admin/ledger/" + auth.deviceId, { method: "DELETE", headers });
   assert.equal((await read(recovered.deviceSecret)).exists, false);
+
+  // Private vault blind-ciphertext sync slot
+  assert.deepEqual(await call("vault/blob"), { ok: true, exists: false });
+  const validEnv = {
+    format: "wealth-vault-enc-v1",
+    configured: true,
+    kdf: "PBKDF2-SHA256",
+    iterations: 310000,
+    cipher: "AES-256-GCM",
+    salt: "Y+JD+E+GJQFszBJbeIB50g==",
+    iv: "l2dGyvuxnGWlUiEQ",
+    ciphertext: "abcdefghijklmnopqrstuvwxyz0123456789ABCDEF==",
+    updatedAt: "2026-12-30T10:00:00.000Z",
+  };
+  await post("vault/blob", { envelope: validEnv }, 401);
+  await post("vault/blob", { envelope: { ...validEnv, financingV32: {} } }, 400, headers);
+  const firstBlob = await post("vault/blob", { envelope: validEnv }, 200, headers);
+  assert.equal(firstBlob.revision, 1);
+  const readBlob = await call("vault/blob");
+  assert.equal(readBlob.exists, true);
+  assert.equal(readBlob.revision, 1);
+  assert.deepEqual(readBlob.envelope, validEnv);
+  // Optimistic locking prevents silent clobbering
+  await post("vault/blob", { envelope: validEnv, expectedRevision: 0 }, 409, headers);
+  const secondBlob = await post("vault/blob", {
+    envelope: { ...validEnv, updatedAt: "2026-12-30T10:05:00.000Z" },
+    expectedRevision: 1,
+  }, 200, headers);
+  assert.equal(secondBlob.revision, 2);
 });
 
 // Deliberately historical times verify that the Worker never invents today's trade date.

@@ -17,3 +17,13 @@ CREATE TABLE IF NOT EXISTS user_ledgers (
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_ledgers_updated ON user_ledgers(updated_at DESC);
+
+-- 个人端到端加密保险箱盲密文槽位（仅存客户端 PBKDF2-SHA256 + AES-256-GCM 密文，零明文）
+-- 写入严格要求管理员 Bearer Token；读取返回纯密文包（无主密码不可解密）。
+CREATE TABLE IF NOT EXISTS private_vaults (
+  slot_key TEXT PRIMARY KEY,
+  envelope_json TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1,
+  vault_updated_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

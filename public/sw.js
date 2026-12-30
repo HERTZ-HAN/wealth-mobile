@@ -1,9 +1,9 @@
 "use strict";
 
-const CACHE_NAME = "wealth-mobile-v441-shell-20261230";
-const DATA_CACHE = "wealth-mobile-v441-data-20261230";
+const CACHE_NAME = "wealth-mobile-v450-shell-20261230";
+const DATA_CACHE = "wealth-mobile-v450-data-20261230";
 const ROOT = new URL("./", self.location.href);
-const VERSION = "20261230-v4.4.1";
+const VERSION = "20261230-v4.5.0";
 const SHELL_ASSETS = [
   "index.html", "manifest.webmanifest", "favicon.ico",
   ...["icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
@@ -74,7 +74,7 @@ async function serve(request, key, isData, cacheFirst, explicitRefresh) {
     }
   } catch {}
   if (explicitRefresh) {
-    return new Response("", { headers: { "Content-Type": "application/javascript" } });
+    return response || Response.error();
   }
   return await cache.match(key) || response || Response.error();
 }

@@ -2,16 +2,20 @@ name: 自动采集公开行情并发布手机版 PWA
 
 on:
   schedule:
-    # UTC. The last US close check also covers late provider revisions.
+    # UTC. Covers US close + late revisions, A-share open/midday/afternoon/close, and US intraday checkpoints.
     - cron: "35 21 * * 1-5"
     - cron: "35 22 * * 1-5"
     - cron: "15 23 * * 1-5"
     - cron: "45 1 * * 1-5"
     - cron: "35 2 * * 1-5"
+    - cron: "5 4 * * 1-5"
     - cron: "35 5 * * 1-5"
+    - cron: "15 6 * * 1-5"
     - cron: "15 7 * * 1-5"
     - cron: "30 14 * * 1-5"
+    - cron: "0 16 * * 1-5"
     - cron: "30 17 * * 1-5"
+    - cron: "0 19 * * 1-5"
     - cron: "5 1 * * 6"
   push:
     branches: ["main"]

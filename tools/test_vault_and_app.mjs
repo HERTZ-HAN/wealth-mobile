@@ -468,10 +468,95 @@ function testFinancingRecords() {
   console.log("✓ [PASS] Manual caps, missing data, repeat clicks and fractional precision");
 }
 
+async function testVaultCloudAndConflictResolution() {
+  const pwd = "Strong-Sync-Pass#2026!";
+  const oldStaticPayload = { ...SAMPLE_SECRET, updatedAt: "2026-12-19T03:00:00.000Z" };
+  const cloudPayload = {
+    ...SAMPLE_SECRET,
+    updatedAt: "2026-12-30T09:00:00.000Z",
+    creditCushion: { ratioPct: 245, debtWan: 50, refPrice: 675, refSymbol: "QQQ", updatedAt: "2026-12-30T08:00:00.000Z" },
+  };
+  const staticEnv = encryptVaultPayload(oldStaticPayload, pwd);
+  const cloudEnv = encryptVaultPayload(cloudPayload, pwd);
+  const storage = new Map();
+  let pushedBlob = null;
+  const ctxWindow = {
+    crypto: webcrypto,
+    addEventListener() {},
+    dispatchEvent() {},
+    wealthCloudSync: {
+      fetchVaultBlob: async () => ({ ok: true, exists: true, revision: 3, envelope: cloudEnv }),
+      pushVaultBlob: async (env, opts) => {
+        pushedBlob = { env, opts };
+        return { ok: true, revision: 4, vaultUpdatedAt: env.updatedAt };
+      },
+    },
+  };
+  const ctxDoc = { hidden: false, addEventListener() {} };
+  const localStorageMock = {
+    getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+    setItem: (k, v) => storage.set(k, String(v)),
+    removeItem: (k) => storage.delete(k),
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(PUBLIC_DIR, "js", "vault-core.js"), "utf8"), {
+    window: ctxWindow,
+    document: ctxDoc,
+    localStorage: localStorageMock,
+    CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    TextEncoder,
+    TextDecoder,
+    atob,
+    btoa,
+    setInterval() { return 0; },
+    fetch: async () => ({ ok: true, json: async () => staticEnv }),
+  });
+
+  // 1. 解锁时自动优先拉取更新的云端盲密文（含 creditCushion），忽略旧静态文件
+  const st1 = await ctxWindow.wealthVault.unlock(pwd);
+  assert.equal(st1.source, "cloud");
+  assert.equal(st1.remoteOrigin, "cloud");
+  assert.equal(st1.remoteRevision, 3);
+  assert.equal(st1.hasConflict, false);
+  const cushion = JSON.parse(ctxWindow.wealthVault.getItem("wealth-guide-credit-cushion.v1"));
+  assert.equal(cushion.ratioPct, 245);
+
+  // 2. 模拟本机修改后锁屏再解锁 -> 必须显式标记 hasConflict=true，不再悄悄盖掉
+  ctxWindow.wealthVault.setItem("wealth-guide-financing-round.v3.2", JSON.stringify({
+    symbol: "513390", positions: { "513390": { status: "flat", cap: 0 } }, history: [],
+  }));
+  // 等待本机重加密落盘
+  await new Promise((r) => setTimeout(r, 80));
+  ctxWindow.wealthVault.lock("manual");
+  const st2 = await ctxWindow.wealthVault.unlock(pwd);
+  assert.equal(st2.source, "device");
+  assert.equal(st2.hasConflict, true);
+  assert.equal(st2.dirtyDeviceSync, true);
+
+  // 3. 调用 resetToRemote() 一键丢弃本机脏覆盖并恢复主机云端最新版（无需重输密码）
+  const resetRes = await ctxWindow.wealthVault.resetToRemote();
+  assert.equal(resetRes.ok, true);
+  assert.equal(resetRes.reloginRequired, false);
+  const st3 = ctxWindow.wealthVault.getStatus();
+  assert.equal(st3.source, "cloud");
+  assert.equal(st3.hasConflict, false);
+  assert.equal(st3.dirtyDeviceSync, false);
+  const restoredFin = JSON.parse(ctxWindow.wealthVault.getItem("wealth-guide-financing-round.v3.2"));
+  assert.equal(restoredFin.positions["513100"].cap, 0.65);
+
+  // 4. 调用 pushToCloud() 加密推上云端并更新 revision
+  const pushRes = await ctxWindow.wealthVault.pushToCloud();
+  assert.equal(pushRes.ok, true);
+  assert.equal(pushRes.revision, 4);
+  assert.equal(pushedBlob.opts.expectedRevision, 3);
+  assert.equal(decryptVaultEnvelope(pushedBlob.env, pwd).creditCushion.ratioPct, 245);
+  console.log("✓ [PASS] 云端盲密文优先拉取、冲突显式检测、一键回退主机版与推送上云");
+}
+
 async function main() {
   await testNodeToWebCryptoInterop();
   testTamperAndWrongPasswordRejection();
   await testMultiAccountIsolationAndInterop();
+  await testVaultCloudAndConflictResolution();
   testPublicSnapshotIntegrity();
   testFinancingRecords();
   testPwaAssets();

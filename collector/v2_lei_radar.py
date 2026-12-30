@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 import json
 import math
 from pathlib import Path
@@ -104,9 +105,14 @@ def volatility(prices, k, target):
     return math.sqrt(252 * normal) * 100, math.sqrt(252 * raw) * 100
 
 
+def repair_drawdown_ok(price, peak):
+    """Compare decimal quotes directly at the inclusive ten-percent boundary."""
+    return Decimal(str(price)) * 10 <= Decimal(str(peak)) * 9
+
+
 def _switch(price, ma, peak, up, vol, threshold):
     lower, upper = .98 * ma["200"], 1.02 * ma["200"]
-    repair = price <= .90 * max(peak, price) and price >= ma["20"] and up
+    repair = price >= ma["20"] and up and repair_drawdown_ok(price, max(peak, price))
     start = vol < threshold and (price >= upper or repair)
     keep = vol < threshold and (price >= lower or repair)
     deviation = round((round(price, 2) / round(ma["200"], 2) - 1) * 100, 2)
@@ -565,18 +571,21 @@ def _prefix_signal(series, index):
                 dd=(prices[-1] / max(prices) - 1) * 100)
 
 
-def _entry_rounds(replay, signals):
-    series = replay["series"]
+def _entry_rounds(replay, signals, as_of):
+    series = [point for point in replay["series"] if point[0] <= as_of]
     positions = {}
     for i, point in enumerate(series):
-        if i and point[0] <= series[i - 1][0]:
+        if date.fromisoformat(point[0]).isoformat() != point[0] or (i and point[0] <= series[i - 1][0]):
             raise ValueError("Unordered replay sessions")
         positions[point[0]] = i
-    openings = {d["signal_date"]: d for d in replay["decisions"] if d.get("v2_action") == "open"}
+    openings = {d["signal_date"]: d for d in replay["decisions"]
+                if d.get("v2_action") == "open" and d["signal_date"] <= as_of}
     rounds = []
     for row in replay["rounds"]:
         sig, start, end = row["open_signal_date"], row["start_date"], row["end_date"]
-        if not sig < start <= end:
+        if sig > as_of or start > as_of or end > as_of:
+            continue
+        if not sig < start <= end or date.fromisoformat(sig).isoformat() != sig:
             raise ValueError("Invalid entry chronology")
         entry = openings.get(sig, {})
         signal = signals.get(sig) or _prefix_signal(series, positions.get(sig))
@@ -649,9 +658,10 @@ def _summarize_odds(subset, *, prior=None, kappa=8.0):
 
 
 def _current_entry(qqq):
-    weekly = (qqq.get("weekly") or [{}])[-1]
-    close = qqq.get("close") or weekly
-    usd = (qqq.get("financing_plan") or {}).get("usd") or {}
+    close = qqq["close"]
+    weekly = next((r for r in reversed(qqq.get("weekly") or []) if r.get("date", "") <= close["date"]), {})
+    plan = qqq.get("financing_plan") or {}
+    usd = (plan.get("usd") or {}) if plan.get("date", "") <= close["date"] else {}
     state = close.get("state")
     if state == "可开" or (not state and close.get("start")):
         state = "可开"
@@ -723,7 +733,7 @@ def _entry_buckets(closed, current):
                 strict_match=bucket(label, strict))
 
 
-def build_entry_odds(qqq, replay_signals=None):
+def build_entry_odds(qqq, replay_signals=None, *, as_of=None):
     """Join weekly features to the longest ledger before the mobile snapshot drops daily marks."""
     try:
         margin = qqq.get("margin") or {}
@@ -731,7 +741,8 @@ def build_entry_odds(qqq, replay_signals=None):
         replay = margin.get(source + "_replay") or {}
         if not replay.get("rounds"):
             return None
-        rounds = _entry_rounds(replay, (replay_signals or {}).get(source) or {})
+        cutoff = as_of or (qqq.get("close") or {}).get("date") or "9999-12-31"
+        rounds = _entry_rounds(replay, (replay_signals or {}).get(source) or {}, cutoff)
         closed = [r for r in rounds if r["status"] == "closed"]
         current = _current_entry(qqq)
         result = dict(rounds=rounds, current=current, buckets=_entry_buckets(closed, current))
